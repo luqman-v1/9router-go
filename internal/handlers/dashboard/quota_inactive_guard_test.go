@@ -11,7 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// insertUsageConn seeds a provider connection with an explicit isActive flag.
 func insertUsageConn(t *testing.T, repo *db.Repo, id, provider, authType, data string, active bool) {
 	t.Helper()
 	activeFlag := 1

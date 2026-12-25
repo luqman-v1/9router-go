@@ -12,16 +12,12 @@ import (
 // (HEADROOM_TOOL_OUTPUT_MAX_DEPTH upstream).
 const toolOutputMaxDepth = 8
 
-// toolOutputTarget is one projected leaf: the container that receives the
-// shorter text back, and the original text the compressor was given.
 type toolOutputTarget struct {
 	container any
 	key       string
 	text      string
 }
 
-// toolOutputProjection pairs the temporary OpenAI tool messages projected out
-// of a native body with the leaves they came from.
 type toolOutputProjection struct {
 	messages []any
 	targets  []toolOutputTarget
@@ -119,10 +115,6 @@ func collectNativeToolOutputText(reqMap map[string]any) *toolOutputProjection {
 	return proj
 }
 
-// visitToolOutputText walks one container slot. Strings become projection
-// leaves unless they parse as JSON; arrays are walked element-wise; objects
-// are entered only through their known text fields and only while they are
-// plain text containers ("text", "input_text").
 func visitToolOutputText(proj *toolOutputProjection, container any, key string, depth int) {
 	if depth > toolOutputMaxDepth {
 		return
@@ -175,10 +167,6 @@ func visitToolOutputValue(proj *toolOutputProjection, container any, key string,
 	}
 }
 
-// applyToolOutputText validates the compressor's response against the
-// projection: count, roles, tool_call_ids and string contents must line up,
-// and a leaf that comes back empty or longer is not written. It returns the
-// number of leaves updated, or -1 when the response does not match at all.
 func applyToolOutputText(proj *toolOutputProjection, respMessages []any) int {
 	if len(respMessages) != len(proj.messages) {
 		return -1

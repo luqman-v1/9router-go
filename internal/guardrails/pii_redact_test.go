@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// piiOn arms the pass for one test and restores the previous mode afterwards.
 func piiOn(t *testing.T, mode string) {
 	t.Helper()
 	t.Setenv(EnvPIIRedaction, "true")

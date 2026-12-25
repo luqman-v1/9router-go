@@ -17,8 +17,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// planOrderToken builds the smallest JWT the resolver accepts: a header, a
-// payload carrying the namespaced auth block, and a signature nobody checks.
 func planOrderToken(plan, accountID string) string {
 	auth := "{}"
 	if plan != "" || accountID != "" {
@@ -35,9 +33,6 @@ func planOrderToken(plan, accountID string) string {
 	return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
 }
 
-// seedPlanOrderConn inserts one Codex row with an explicit priority and data
-// blob, so a test controls the tier (token claim and/or stored value) and the
-// manual order the ranking must keep inside a tier.
 func seedPlanOrderConn(t *testing.T, database *sql.DB, id string, priority int, data string) {
 	t.Helper()
 	if _, err := database.Exec(`INSERT INTO providerConnections
@@ -90,8 +85,6 @@ func planOrderUpstream(t *testing.T) (*httptest.Server, func() []string) {
 	}
 }
 
-// planOrderEnv is the shared fixture: a real handler over a temp database, with
-// the seeded rows cleared so only the test's own Codex connections exist.
 func planOrderEnv(t *testing.T) (*ChatHandler, *db.Repo, *sql.DB) {
 	t.Helper()
 	ClearCodexQuotaCache()
@@ -105,12 +98,8 @@ func planOrderEnv(t *testing.T) (*ChatHandler, *db.Repo, *sql.DB) {
 	return NewChatHandler(repo), repo, database
 }
 
-// planOrderBody is a request body the Codex path accepts unchanged.
 var planOrderBody = []byte(`{"model":"gpt-6-astra","input":[{"role":"user","content":"hi"}]}`)
 
-// setCodexPlanOrder writes the two settings keys through the same store the
-// settings API uses, so a test cannot pass by setting a field the router never
-// reads.
 func setCodexPlanOrder(t *testing.T, repo *db.Repo, enabled bool, tiers ...string) {
 	t.Helper()
 	if err := repo.UpdateSettingsRaw(map[string]any{
@@ -133,8 +122,6 @@ func dialedIDs(tokens []string, byToken map[string]string) []string {
 	return out
 }
 
-// ctxWithSession is a request context carrying a session id, which is what the
-// affinity path reads.
 func ctxWithSession(session string) context.Context {
 	return handlerutil.WithSessionID(context.Background(), session)
 }

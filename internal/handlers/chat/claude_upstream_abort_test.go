@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// claudeAbortAfterEventReader yields one Claude Messages SSE event and then
-// fails the connection the way a stall watchdog, a reset or a deadline does —
-// a non-EOF read error mid-stream.
 type claudeAbortAfterEventReader struct {
 	data string
 	done bool

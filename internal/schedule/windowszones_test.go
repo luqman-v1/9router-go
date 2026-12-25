@@ -5,14 +5,6 @@ import (
 	"testing"
 )
 
-// The Windows registry records a Windows zone name, and the schedule needs an
-// IANA one. CLDR's windowsZones.xml is the mapping between them, compiled
-// into the binary (windowszones_gen.go).
-//
-// These assertions run on every OS, not only on Windows: the table itself is
-// platform-neutral, and a mapping that is wrong there is wrong everywhere the
-// gateway ships.
-
 // Every zone the table names must be one the tzdata can load. A zone that
 // cannot be loaded is dropped at lookup time, so a broken entry silently
 // costs the operator their local zone — which is exactly the bug this table

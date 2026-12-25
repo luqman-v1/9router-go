@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// responsesBody builds a /v1/responses request carrying one function tool and
-// forcing a call, which is the shape the issue reports.
 func responsesBody(model string, stream bool) map[string]any {
 	return map[string]any{
 		"model":       model,
@@ -36,8 +34,6 @@ func responsesBody(model string, stream bool) map[string]any {
 	}
 }
 
-// truncateAtToken cuts a complete argument payload between two tokens, which is
-// what a provider that drops the connection mid-arguments leaves behind.
 func truncateAtToken(full string) string {
 	return full[:strings.Index(full, `PY"}`)]
 }

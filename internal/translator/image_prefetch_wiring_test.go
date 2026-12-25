@@ -37,7 +37,6 @@ func TestPrefetchInlineImages_ProductionWiring(t *testing.T) {
 
 var tinyPNG = []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 120))
 
-// prefetchTestBody builds a one-image OpenAI-shaped request body.
 func prefetchTestBody(imageURL string) []byte {
 	return []byte(`{"model":"m","messages":[{"role":"user","content":[` +
 		`{"type":"image_url","image_url":{"url":"` + imageURL + `"}}]}]}`)

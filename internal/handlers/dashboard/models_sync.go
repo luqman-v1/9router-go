@@ -98,7 +98,6 @@ func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *ht
 	})
 }
 
-// errText renders an optional error for a JSON field.
 func errText(err error) string {
 	if err == nil {
 		return ""
@@ -186,9 +185,6 @@ func (h *DashboardHandler) fetchLiveModelIDs(r *http.Request, conn *models.Provi
 	return live, nil, true
 }
 
-// modelsCapture is a ResponseWriter that keeps what the discovery handler wrote
-// instead of sending it anywhere, so sync can reuse that handler and read the
-// catalogue off it.
 type modelsCapture struct {
 	header http.Header
 	status int

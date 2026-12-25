@@ -10,9 +10,6 @@ import (
 	"net/http/httptest"
 )
 
-// mcpRoundTrip performs one JSON-RPC request against the server and returns the
-// decoded response object. The response is decoded into a generic map because
-// a wire-level test is about the envelope, not about Go types.
 func mcpRoundTrip(t *testing.T, srv *MCPServer, method, body string) map[string]any {
 	t.Helper()
 	req := httptest.NewRequest(method, "/mcp", strings.NewReader(body))
@@ -32,7 +29,6 @@ func mcpRoundTrip(t *testing.T, srv *MCPServer, method, body string) map[string]
 	return out
 }
 
-// mcpError extracts the error object from a response.
 func mcpError(t *testing.T, out map[string]any) map[string]any {
 	t.Helper()
 	err, ok := out["error"].(map[string]any)
@@ -42,7 +38,6 @@ func mcpError(t *testing.T, out map[string]any) map[string]any {
 	return err
 }
 
-// mcpFirstText extracts the first text content block of a tool result.
 func mcpFirstText(t *testing.T, out map[string]any) string {
 	t.Helper()
 	result, ok := out["result"].(map[string]any)

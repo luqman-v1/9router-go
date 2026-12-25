@@ -147,17 +147,11 @@ func TestDailyUsageMemoDropForcesARead(t *testing.T) {
 	}
 }
 
-// TestGetJSONIntReadsWhatTheMemoWroteBack pins the bug the memo exposed: an
-// increment writes an int into the map, and the next update inside the memo's
-// window reads that int back. A reader that only accepted float64 — what a
-// fresh parse always produces — froze every counter at its first increment.
 func probeDailyKey(t *testing.T) string {
 	t.Helper()
 	return "2099-01-01"
 }
 
-// seedRow writes a row the memo can seat on: a missing day reads as an error and
-// returns an empty map that is deliberately not memoized.
 func seedRow(t *testing.T, h *ChatHandler, key string, requests float64) {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"requests": requests})

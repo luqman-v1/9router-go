@@ -24,13 +24,6 @@ import (
 
 const maxPersistedErrorLen = 512
 
-// LogFailure persists a bounded, credential-free diagnostic for a failed or
-// aborted request. It intentionally does not touch usageHistory/daily totals.
-//
-// ctx is the request context, and it is not optional: the abort verdict is
-// taken from it, so a call site that passes a nil context records a client
-// abort as an ordinary 502 while the response says 499. The same context and
-// the same classifier decide both, so the row and the response agree.
 func (h *ChatHandler) LogFailure(
 	ctx context.Context,
 	info *UsageLogInfo,
@@ -263,21 +256,6 @@ func sanitizeDetailError(message string) string {
 	return truncateDetailText(message, maxPersistedErrorLen, "...[truncated]")
 }
 
-// truncateDetailText bounds text stored in a request-detail row.
-//
-// The cut is by byte, so it can land inside a multi-byte rune and leave a
-// fragment that is no longer valid UTF-8. encoding/json/v2 — the marshaler
-// used for these rows — rejects such a string outright instead of replacing
-// the bad bytes as encoding/json v1 did, so one CJK or emoji character
-// straddling the limit used to fail the whole marshal and silently drop the
-// row, the daily aggregate and the recent-requests entry with it.
-//
-// Invalid bytes are scrubbed on the untruncated path too: a value that
-// arrived already malformed is just as fatal to the marshal as one this
-// function damaged. The ContainsFunc guard keeps that path free — measured
-// at 0 allocs/op — by returning the original string when nothing needs
-// fixing. The truncated path allocates once for the concatenated result,
-// which is what the bare s[:max] + suffix did as well.
 func truncateDetailText(s string, max int, suffix string) string {
 	if len(s) > max {
 		if !strings.ContainsFunc(s[:max], isInvalidRune) {
@@ -291,10 +269,8 @@ func truncateDetailText(s string, max int, suffix string) string {
 	return strings.ToValidUTF8(s, "")
 }
 
-// isInvalidRune reports whether r is a byte sequence Go could not decode.
 func isInvalidRune(r rune) bool { return r == utf8.RuneError }
 
-// extractRequestMessages extracts truncated messages from the request body for logging.
 func extractRequestMessages(body []byte) []loggedMessage {
 	var req translator.OpenAIRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -327,18 +303,12 @@ func extractMessagesForLogging(messages []translator.OpenAIMessage) []loggedMess
 	return msgs
 }
 
-// toolCallSignature renders one tool call as "name#hash8" for request-detail logs.
-// The full arguments can be large, secret-laden or schema-quirked, so the log
-// keeps only the name (what the loop detector actually reports) plus a short
-// hash of the arguments (enough to prove in the detail modal whether the
-// flagged calls were really identical, which is the stuck-loop definition).
 func toolCallSignature(name, args string) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(strings.TrimSpace(args)))
 	return fmt.Sprintf("%s#%08x", name, h.Sum32())
 }
 
-// extractContent handles content that is either a string or array of content blocks.
 func extractContent(content any) string {
 	// Compaction runs here, before the per-message truncation the caller
 	// applies, because that truncation cuts by byte: an inline image reaching it
@@ -402,12 +372,6 @@ func extractContent(content any) string {
 	}
 }
 
-// imageBlockPreview renders an inline media block as the compact reference
-// compaction produced, or "" when the block carries no inline image.
-// Without it the block loop appended nothing for image_url/file blocks, so an
-// image was dropped from the stored row before redaction ever ran and the row
-// kept no trace of it at all. A block at or under the limit renders nothing
-// here and keeps its ordinary path.
 func imageBlockPreview(m map[string]any) string {
 	if inner, ok := m["image_url"].(map[string]any); ok {
 		if ref, ok := inner["url"].(map[string]any); ok {
@@ -426,9 +390,6 @@ func imageBlockPreview(m map[string]any) string {
 	return ""
 }
 
-// writePreview appends one separator-prefixed fragment, cut to whatever is left
-// of the shared budget. The cut happens before the copy, so a fragment the
-// budget cannot hold is never built.
 func writePreview(b *strings.Builder, fragment string) {
 	remaining := constants.MaxMessageContentLen - b.Len()
 	if remaining <= 0 {
@@ -444,8 +405,6 @@ func writePreview(b *strings.Builder, fragment string) {
 	b.WriteString(fragment)
 }
 
-// blockType names a content block by its own type field, falling back to the
-// key that carries its payload for clients that omit it.
 func blockType(m map[string]any) string {
 	if t, ok := m["type"].(string); ok && t != "" {
 		return t
@@ -461,9 +420,6 @@ func blockType(m map[string]any) string {
 	return ""
 }
 
-// maskAPIKey returns a masked version of an API key for storage. The canonical
-// implementation lives in handlerutil so the usage-stats reader can derive the
-// same mask from a stored row to recover the key's name.
 func maskAPIKey(key string) string {
 	return handlerutil.MaskAPIKey(key)
 }

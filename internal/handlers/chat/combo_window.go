@@ -9,16 +9,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// comboWindow is what one combo member's quota window looks like from the
-// gateway's own records: how much of the node's quota is left, and when the
-// window that holds it renews.
-//
-// It is read from the provider limits the gateway already keeps —
-// `TokenQuota` for the window's size, the node's recorded usage for what is
-// spent, and `ContractExpiresAt` for when it renews — rather than introducing a
-// second accounting. A member the gateway has no window for carries the zero
-// value and keeps today's order, so a new connection is never starved by a
-// strategy that cannot see it.
 type comboWindow struct {
 	// Remaining is the quota left in the current window.
 	Remaining int
@@ -29,21 +19,10 @@ type comboWindow struct {
 	HasQuota bool
 }
 
-// usable reports whether this member's window can be compared at all. A member
-// with no quota, or no known renewal, has no window to rank and keeps today's
-// order.
 func (w comboWindow) usable() bool {
 	return w.HasQuota && !w.RenewsAt.IsZero()
 }
 
-// remainingPerHour is the pace figure: how much quota the window still holds,
-// per hour, until it renews.
-//
-// It is the quantity that makes a short window and a long one comparable: a
-// 5-hour window holding most of its quota untapped is a better target than a
-// week-long one that is nearly spent, because the short window cannot carry
-// what it does not spend forward. An hour is the floor, so a window that renews
-// within the hour is not divided toward zero.
 func (w comboWindow) remainingPerHour(now time.Time) float64 {
 	hours := w.RenewsAt.Sub(now).Hours()
 	if hours < 1 {
@@ -83,16 +62,6 @@ func OrderMembersBySmart(members []string, windows map[string]comboWindow, now t
 	})
 }
 
-// rankByWindow puts the members whose windows the strategy can compare at the
-// front, ranked by less, and leaves the rest behind in the order they arrived
-// in.
-//
-// That split is the safety property: a member with no window, or no quota left,
-// keeps its place relative to the other windowless members rather than being
-// dropped to the back of the chain, so a new or unconfigured connection is
-// served exactly as it is today. A combo whose members carry no usable windows
-// comes back in the order it arrived in, which is what the existing strategies
-// promise.
 func rankByWindow(members []string, windows map[string]comboWindow, now time.Time, less func(a, b comboWindow) bool) []string {
 	out := make([]string, 0, len(members))
 	var windowless []string
@@ -112,13 +81,6 @@ func rankByWindow(members []string, windows map[string]comboWindow, now time.Tim
 	return append(out, windowless...)
 }
 
-// comboWindowFor reads the window a combo member's provider node carries, from
-// the limits the gateway already stores. Usage since the node's quota watermark
-// is what the current window has spent, so what is left is the quota less that.
-//
-// A node with no quota, no watermark or no renewal timestamp has no window the
-// gateway can see, and reads as the zero value: usable() is false and the member
-// keeps today's order.
 func comboWindowFor(limits db.ProviderLimits, now time.Time) comboWindow {
 	w := comboWindow{HasQuota: limits.TokenQuota > 0}
 	if !w.HasQuota {
@@ -131,12 +93,6 @@ func comboWindowFor(limits db.ProviderLimits, now time.Time) comboWindow {
 	return w
 }
 
-// orderByWindow is the strategy-side entry point: it reads the windows the
-// gateway keeps for the combo's members and ranks them by the mode asked for.
-//
-// A read that fails, or a combo whose members have no recorded window, leaves
-// the order as it was — the strategy degrades to today's behaviour rather than
-// to a failure, which is the same rule the other strategies follow.
 func (h *ChatHandler) orderByWindow(strategy string, stateKey string, models []string) []string {
 	if h.Repo == nil || len(models) <= 1 {
 		out := make([]string, len(models))
@@ -156,9 +112,6 @@ func (h *ChatHandler) orderByWindow(strategy string, stateKey string, models []s
 	return OrderMembersByPace(models, windows, now)
 }
 
-// comboWindowsFor reads each member's window from the provider limits already
-// stored for its node. A member that is not a provider/model entry, or whose
-// node carries no limits, has no entry here and keeps today's order.
 func (h *ChatHandler) comboWindowsFor(members []string) (map[string]comboWindow, error) {
 	// The strategy chain does not carry a context, so this bounded, indexed read
 	// runs on its own. It is one short statement per member and a failure of it

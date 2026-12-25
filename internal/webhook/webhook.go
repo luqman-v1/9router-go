@@ -1,8 +1,3 @@
-// Package webhook delivers operator-configured outbound event notifications:
-// one generic webhook URL, per-event flags, HMAC-signed bodies and
-// credential masking (issues #2665, #2684). Delivery is fire-and-forget: a
-// failed POST is logged and retried once, never propagated to the request
-// that produced the event.
 package webhook
 
 import (
@@ -70,9 +65,6 @@ func ResetForTest() {
 	}
 }
 
-// current returns the cached settings, re-reading through source at most
-// once per configTTL. A read that fails is remembered as "no config" for the
-// window: an event is dropped rather than fanned out with stale state.
 func current() *db.SettingsData {
 	mu.Lock()
 	defer mu.Unlock()
@@ -86,7 +78,6 @@ func current() *db.SettingsData {
 	return cached
 }
 
-// eventEnabled reports whether the event type is switched on.
 func eventEnabled(s *db.SettingsData, event string) bool {
 	switch event {
 	case "usage":
@@ -136,18 +127,12 @@ func Notify(event string, payload map[string]any) {
 	}()
 }
 
-// quotaScope names the dedupe scope of a budget event: one key's ID plus the
-// event name. A payload without both is unscoped and delivers every time.
 func quotaScope(payload map[string]any) string {
 	id, _ := payload["apiKeyId"].(string)
 	name, _ := payload["name"].(string)
 	return id + "|" + name
 }
 
-// claimDedupe records a delivery for the scope and reports whether this
-// caller owns it: the first claim inside the window delivers, every later
-// one is suppressed. Expired entries are dropped on the same walk, so the
-// map stays one entry per scope+event.
 func claimDedupe(scope string) bool {
 	mu.Lock()
 	defer mu.Unlock()
@@ -164,9 +149,6 @@ func claimDedupe(scope string) bool {
 	return true
 }
 
-// deliver POSTs the body and retries once after a short backoff. It runs on
-// its own goroutine: a slow receiver must never extend the response that
-// produced the event. A 4xx is a permanent rejection and is not retried.
 func deliver(url, secret, event string, body []byte) {
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
@@ -202,25 +184,16 @@ func deliver(url, secret, event string, body []byte) {
 	}
 }
 
-// sensitiveKeys are the field names the masker replaces with "[masked]":
-// matched on the lower-cased key with separators stripped, so apiKey,
-// api_key and Api-Key all match. The masker is defense in depth — payload
-// builders never put a raw credential in anyway.
 var sensitiveKeys = map[string]bool{
 	"apikey": true, "key": true, "token": true, "secret": true,
 	"password": true, "authorization": true, "credential": true, "cookie": true,
 }
 
-// normalizeKey folds the spellings a payload builder might use onto one
-// masker key.
 func normalizeKey(k string) string {
 	k = strings.ReplaceAll(strings.ToLower(k), "_", "")
 	return strings.ReplaceAll(k, "-", "")
 }
 
-// maskPayload copies the payload, replacing the value of every key-like
-// field with "[masked]". Maps and slices are walked; the input is never
-// mutated, because the caller may still hold the map.
 func maskPayload(payload map[string]any, mask bool) map[string]any {
 	if !mask {
 		return payload

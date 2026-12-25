@@ -43,8 +43,6 @@ func intPtr(v int) *int { return &v }
 
 func strPtr(v string) *string { return &v }
 
-// --- text stream ---
-
 func TestTranslateOpenAIToResponses_TextStream(t *testing.T) {
 	s := respState()
 
@@ -136,8 +134,6 @@ func TestTranslateOpenAIToResponses_MessageItemOpenedOnce(t *testing.T) {
 		t.Errorf("buffered text = %v, want abc", done["text"])
 	}
 }
-
-// --- reasoning ---
 
 func TestTranslateOpenAIToResponses_ReasoningContent(t *testing.T) {
 	s := respState()
@@ -246,8 +242,6 @@ func TestTranslateOpenAIToResponses_CloseReasoningIsIdempotent(t *testing.T) {
 		t.Error("reasoning closed twice")
 	}
 }
-
-// --- tool calls ---
 
 func TestTranslateOpenAIToResponses_FunctionCall(t *testing.T) {
 	s := respState()
@@ -381,8 +375,6 @@ func TestExtractCustomToolInput(t *testing.T) {
 	}
 }
 
-// --- usage ---
-
 func TestTranslateOpenAIToResponses_UsageFromEmptyChoicesChunk(t *testing.T) {
 	s := respState()
 
@@ -432,8 +424,6 @@ func TestTranslateOpenAIToResponses_NoUsageOmitsUsageField(t *testing.T) {
 		t.Error("usage must be omitted when the upstream never reported any")
 	}
 }
-
-// --- completion deferral ---
 
 func TestTranslateOpenAIToResponses_DefersCompletionToFlush(t *testing.T) {
 	s := respState()
@@ -488,8 +478,6 @@ func TestTranslateOpenAIToResponses_EmptyChunkIsNoop(t *testing.T) {
 		t.Error("an empty chunk must not open the stream")
 	}
 }
-
-// --- issue #4307: response.completed must carry the output ---
 
 func TestResponsesCompletedCarriesOutput(t *testing.T) {
 	s := respState()
@@ -592,8 +580,6 @@ func TestCollectCompletedOutputItems_EmptyIsArrayNotNull(t *testing.T) {
 	}
 }
 
-// --- SSE rendering ---
-
 func TestFormatResponsesSSE(t *testing.T) {
 	frame := FormatResponsesSSE(ResponsesEvent{
 		Event: "response.created",
@@ -632,8 +618,6 @@ func TestFormatResponsesFailedSSE(t *testing.T) {
 	}
 }
 
-// --- helpers ---
-
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -646,9 +630,6 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
-// equalJSON compares two decoded values structurally. Marshaling to a string and
-// comparing bytes is not usable here: encoding/json/v2 does not promise a stable
-// key order, so the same map can render differently in two contexts.
 func equalJSON(t *testing.T, a, b any) bool {
 	t.Helper()
 	return reflect.DeepEqual(a, b)

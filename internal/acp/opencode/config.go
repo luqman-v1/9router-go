@@ -11,69 +11,20 @@ import (
 	"9router/proxy/internal/atomicfile"
 )
 
-// configFileName is the file the gateway merges its configuration into, inside
-// the isolated home the OpenCode CLI reads.
 const configFileName = "opencode.json"
 
-// toolServerName is the MCP server name the client's own tools are published
-// under. The OpenCode CLI namespaces a server's tools with its name, so the
-// model sees `router_client_tools_<tool>`.
 const toolServerName = "router_client_tools"
 
-// configDir is the CLI's configuration directory inside the isolated home.
 func configDir(home string) string {
 	return filepath.Join(home, ".config", "opencode")
 }
 
-// configPath is the file the gateway writes.
 func configPath(home string) string {
 	return filepath.Join(configDir(home), configFileName)
 }
 
-// gatewayAgentName is the agent the gateway's turns run under. It is
-// deliberately obscure so it never collides with an agent the operator
-// defined, and it is selected through default_agent in the turn home's copy
-// of the configuration only — the operator's own file keeps its default.
 const gatewayAgentName = "9router-gateway"
 
-// gatewayConfig is the part of the configuration the gateway owns.
-//
-// It does three things:
-//
-//   - it publishes the client's own tools as an MCP server, so the agent can
-//     call the tools the caller declared and nothing else;
-//   - it defines a confined agent that denies every host-reaching tool by
-//     name, which keeps a coding agent with shell and filesystem access from
-//     touching the host behind the gateway's back;
-//   - it turns off the CLI's background features, which only add work and
-//     state to a turn the gateway drives.
-//
-// The bridge endpoint is per turn, so it is written into the per-turn home
-// the CLI runs in (see turn.go), never a home turns share: concurrent turns
-// would race on the shared file and a CLI could read another turn's bridge.
-// The CLI also ignores the mcpServers of session/new — verified against
-// opencode 2.5.1 — so the config file is the only delivery that reaches it.
-
-// gatewayAgentPermissions is the confined agent's ruleset. The rules are
-// appended after the agent defaults and the match is last-wins, so every
-// host-reaching tool is denied by name and the tool server's allow comes
-// last.
-//
-// There is deliberately no blanket "*" deny. Against opencode 2.5.1 a
-// blanket deny (top-level or agent-scoped) also blocks the reads the CLI
-// itself performs while resolving the signed-in connection, and the turn
-// then falls back to the shared anonymous key whose free-tier bucket is the
-// first thing to exhaust — the same model that answers when the CLI runs
-// directly refuses with the free-usage limit through the gateway. Denying
-// the dangerous tools by name keeps the confinement without trading away the
-// operator's identity.
-//
-// read is the one action denied universally. A path-based rule only matches
-// the name the caller supplied, which is a weaker guarantee than removing
-// the tool entirely. A universal read deny removes the tool from the CLI's
-// dispatch tables, so no resource name can reach it. It does not block the
-// reads the CLI itself performs while resolving the signed-in connection,
-// so the operator's identity survives.
 func gatewayAgentPermissions() []map[string]any {
 	rules := []map[string]any{
 		{"action": "shell", "resource": "*", "effect": "deny"},
@@ -141,18 +92,6 @@ func gatewayConfig(bridgeURL string) map[string]any {
 	return cfg
 }
 
-// mergeConfig folds the gateway's configuration into the operator's own.
-//
-// The operator's configuration is theirs: the providers they added, the model
-// they default to and their agents carry into the turn copy. The gateway
-// adds what it owns — its confined agent, the default_agent selection for
-// the turn home, and its tool server — and drops the operator's MCP servers
-// from the copy (never from the operator's own file): a gateway turn is
-// driven by API clients, and an operator MCP server with host-reaching
-// tools would be callable by any of them through the model. The operator's
-// top-level permission rules keep whatever they do in their own sessions;
-// the gateway's confinement lives on its own agent, so it never has to
-// append to (or fight) the operator's ruleset.
 func mergeConfig(existing, gateway map[string]any) map[string]any {
 	if existing == nil {
 		existing = map[string]any{}
@@ -181,8 +120,6 @@ func mergeConfig(existing, gateway map[string]any) map[string]any {
 	return out
 }
 
-// mergeMaps overlays gateway keys on the operator's map, keeping the
-// operator's other keys.
 func mergeMaps(existing, gateway any) any {
 	out := map[string]any{}
 	if m, ok := existing.(map[string]any); ok {
@@ -198,7 +135,6 @@ func mergeMaps(existing, gateway any) any {
 	return out
 }
 
-// mergeAgents keeps the operator's agents and adds the gateway's own.
 func mergeAgents(existing, gateway any) any {
 	agents := map[string]any{}
 	if m, ok := existing.(map[string]any); ok {
@@ -214,13 +150,6 @@ func mergeAgents(existing, gateway any) any {
 	return agents
 }
 
-// stripGatewayOwn removes what an earlier gateway write added, so merging
-// again converges instead of accumulating: the confined agent and the
-// default_agent selection from an earlier turn, the blanket-deny rules an
-// older gateway version appended to the top level, and every MCP server
-// entry (the gateway's own from an earlier turn, and the operator's, which
-// never travel into a turn — see mergeConfig). The operator's own agents
-// and top-level rules are untouched.
 func stripGatewayOwn(existing map[string]any) map[string]any {
 	out := make(map[string]any, len(existing))
 	for k, v := range existing {
@@ -262,8 +191,6 @@ func stripGatewayOwn(existing map[string]any) map[string]any {
 	return out
 }
 
-// isGatewayRule reports whether a top-level permission rule is one of the
-// two rules an older gateway version appended.
 func isGatewayRule(rule any) bool {
 	m, ok := rule.(map[string]any)
 	if !ok {
@@ -278,21 +205,6 @@ func isGatewayRule(rule any) bool {
 	return action == toolServerName+"_*" && effect == "allow"
 }
 
-// writeConfig merges the gateway's configuration into the home's
-// configuration file and returns the path it wrote. bridgeURL is this turn's
-// tool bridge, empty for a text-only turn.
-//
-// The file is written atomically: the CLI reads it while it starts, and a
-// half-written file would make the CLI refuse to start.
-//
-// A configuration the operator wrote but the gateway cannot parse refuses
-// the turn instead of being replaced: overwriting it would silently drop
-// the operator's providers, agents and MCP servers.
-//
-// The merged JSON it returns is what the turn hands the CLI through
-// OPENCODE_CONFIG_CONTENT (see gatewayConfigJSON): that source loads after
-// the global file and after any project configuration, so a project-level
-// opencode.json cannot restore a tool the gateway denied (notably read).
 func writeConfig(home, bridgeURL string) (string, []byte, error) {
 	dir := configDir(home)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -322,10 +234,6 @@ func writeConfig(home, bridgeURL string) (string, []byte, error) {
 	return path, raw, nil
 }
 
-// gatewayConfigJSON is the gateway-owned part of the configuration as the CLI
-// receives it through OPENCODE_CONFIG_CONTENT. Only the gateway's own keys
-// travel — the operator's providers and other settings stay in the file — so
-// the value stays small enough for the process environment.
 func gatewayConfigJSON(bridgeURL string) ([]byte, error) {
 	raw, err := json.Marshal(gatewayConfig(bridgeURL))
 	if err != nil {
@@ -334,15 +242,6 @@ func gatewayConfigJSON(bridgeURL string) ([]byte, error) {
 	return raw, nil
 }
 
-// copyServiceRegistrations copies the CLI's managed-service registrations
-// (service.json and its per-channel service-<channel>.json siblings) from
-// the base home's state and config dirs into the turn home. That registration
-// is how a spawned CLI finds the operator's already-authenticated managed
-// service; without it the turn starts anonymous and lands on the free-tier
-// gate even when the operator is signed in. Only the registration files
-// travel — the rest of the state dir (history, locks, ptys) stays behind.
-// Best effort: a registration that cannot be read or written simply leaves
-// the turn anonymous, as it was before this seeding existed.
 func copyServiceRegistrations(base, turn string) {
 	for _, rel := range []string{
 		filepath.Join(".local", "state", "opencode"),
@@ -362,14 +261,6 @@ func copyServiceRegistrations(base, turn string) {
 	}
 }
 
-// seedTurnHome creates a disposable home for one turn under base and seeds it
-// from the operator's state in base: the configuration file (providers,
-// agents, default model — writeConfig merges the gateway's rules into the
-// copy) and the signed-in account state, shared by symlink where the
-// platform allows so token refreshes persist in base, copied otherwise with
-// the copy written back on cleanup (best effort).
-//
-// The returned cleanup removes the turn home; call it when the turn ends.
 func seedTurnHome(base string) (string, func(), error) {
 	turn, err := os.MkdirTemp(base, ".turn-*")
 	if err != nil {

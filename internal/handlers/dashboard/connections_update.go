@@ -16,8 +16,6 @@ import (
 	"9router/proxy/internal/usagetracker"
 )
 
-// HandleUpdateConnection handles PUT /api/connections/{id}.
-// Parses name, priority, isActive, data and calls UpdateProviderConnection or SetConnectionStatus.
 func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {

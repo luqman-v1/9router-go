@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// resetModelsCatalog swaps in a fresh cache so each test starts empty.
 func resetModelsCatalog(t *testing.T) {
 	t.Helper()
 	prev := liveModelsCatalog
@@ -237,7 +236,6 @@ func TestModelsCatalogInvalidatedByConnectionEditAndDelete(t *testing.T) {
 	}
 }
 
-// modelsCatalogHas reports whether a connection has a live cache entry.
 func modelsCatalogHas(connID string) bool {
 	liveModelsCatalog.mu.Lock()
 	defer liveModelsCatalog.mu.Unlock()

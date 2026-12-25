@@ -18,7 +18,6 @@ import (
 // These tests exercise the pre-existing entry points only, so they compile
 // against the unfixed tree and fail there at runtime.
 
-// qoderCountingDoer serves one canned model-list answer and counts calls.
 type qoderCountingDoer struct {
 	calls atomic.Int64
 	body  string

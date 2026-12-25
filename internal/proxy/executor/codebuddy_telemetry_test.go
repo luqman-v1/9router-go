@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// codebuddyLifecycleCopy snapshots the lifecycle-dedup map under its lock, so
-// tests can restore the pre-test state without racing the telemetry goroutines.
 func codebuddyLifecycleCopy() map[string]bool {
 	codebuddyLifecycleMu.Lock()
 	defer codebuddyLifecycleMu.Unlock()

@@ -13,15 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// deepSeekFirstMessageFingerprint is the stable identity of a conversation
-// that sent no client session id: the account plus the conversation's first
-// user message. The system prompt never stands in for it — most clients lead
-// every conversation with the same system message, and keying on that would
-// put all of a client's conversations on one fallback key where each
-// divergent turn evicts the other's chain, leaving every turn a fresh session
-// carrying the full transcript. Identical first user messages still collide,
-// which is why the session store pairs this with an idle TTL and a tail check
-// that opens a fresh session the moment the prompts diverge.
 func deepSeekFirstMessageFingerprint(messages []deepSeekMessage) string {
 	for _, message := range messages {
 		if message.Role != "user" {
@@ -271,8 +262,6 @@ func deepSeekTurnPrompt(envelope deepSeekRequestEnvelope, req *Request, stealth 
 	return deepSeekRenderTools(envelope.Tools) + "\n\n" + prompt
 }
 
-// deepSeekSession is the session one turn runs against, and the claim that
-// produced it.
 type deepSeekSession struct {
 	// id is the upstream chat session the completion call names.
 	id string
@@ -290,13 +279,6 @@ type deepSeekSession struct {
 	createdHere bool
 }
 
-// deepSeekAcquireSession resolves the session one turn runs against.
-//
-// With session persistence on, the conversation's pinned session is reused and
-// only the new tail of the prompt is sent. Every case that cannot reuse —
-// no conversation id, another turn holding the session, a prompt that does not
-// extend what was sent — falls back to a fresh session carrying the whole
-// prompt, which is the plain behaviour and always correct.
 func deepSeekAcquireSession(
 	ctx context.Context,
 	turn deepSeekTurn,
@@ -376,10 +358,6 @@ func deepSeekAbandonSession(session deepSeekSession, ctx context.Context, turn d
 	}
 }
 
-// deepSeekBaseURL reads the endpoint this connection dials. A connection may
-// override it, and the sibling endpoints are derived from whatever it names —
-// a request that left for a configured host while the headers and sibling
-// calls named the public site would be both detectable and incoherent.
 func deepSeekBaseURL(cfg *providers.ProviderConfig) string {
 	if cfg == nil || strings.TrimSpace(cfg.BaseURL) == "" {
 		return deepSeekWebBase + deepSeekCompletionPath
@@ -387,8 +365,6 @@ func deepSeekBaseURL(cfg *providers.ProviderConfig) string {
 	return cfg.BaseURL
 }
 
-// deepSeekHistoryWindow reads the optional per-connection replay bound. Zero
-// means the executor applies its own default.
 func deepSeekHistoryWindow(connData map[string]any) int {
 	if connData == nil {
 		return 0

@@ -157,11 +157,49 @@ export interface PickerModel {
   deprecated?: boolean
 }
 
+export interface PickerConnectionOption {
+  id: string
+  label: string
+}
+
 export interface PickerGroup {
   id: string
   name: string
   color?: string
   models: PickerModel[]
+  connections?: PickerConnectionOption[]
+}
+
+/**
+ * Replaces the provider prefix of a picker model value with a connection ID so
+ * the combo pins that specific account (<uuid>/<model>), splitting on the first
+ * slash only so nested model IDs stay intact.
+ */
+export function pinModelValueToConnection(modelValue: string, connectionId: string): string {
+  if (!connectionId) return modelValue
+  const slash = modelValue.indexOf('/')
+  const modelId = slash >= 0 ? modelValue.slice(slash + 1) : modelValue
+  return modelId ? `${connectionId}/${modelId}` : modelValue
+}
+
+function activeConnectionsForProvider(
+  connections: ProviderConnection[],
+  providerIds: string[],
+): PickerConnectionOption[] {
+  const ids = new Set(providerIds.filter(Boolean))
+  const out: PickerConnectionOption[] = []
+  const seen = new Set<string>()
+  for (const c of connections) {
+    if (!c.id || !c.provider || !ids.has(c.provider)) continue
+    if (c.isActive === 0) continue
+    if (seen.has(c.id)) continue
+    seen.add(c.id)
+    out.push({
+      id: c.id,
+      label: c.name || c.email || c.id,
+    })
+  }
+  return out
 }
 
 export interface PickerExtras {
@@ -323,11 +361,17 @@ export function resolveModelPickerGroups(
 
     if (visible.length > 0) {
       seenGroupIds.add(catItem.id)
+      const groupConns = activeConnectionsForProvider(connections, [
+        catItem.id,
+        catItem.alias || '',
+        PROVIDER_ID_TO_ALIAS[catItem.id] || '',
+      ])
       groups.push({
         id: catItem.id,
         name: catItem.name || catItem.id,
         color: catItem.color,
         models: visible,
+        ...(groupConns.length > 0 ? { connections: groupConns } : {}),
       })
     }
   }
@@ -397,10 +441,12 @@ export function resolveModelPickerGroups(
           ]
 
     seenGroupIds.add(node.id)
+    const groupConns = activeConnectionsForProvider(connections, [node.id])
     groups.push({
       id: node.id,
       name: displayName,
       models: modelsToShow,
+      ...(groupConns.length > 0 ? { connections: groupConns } : {}),
     })
   }
 

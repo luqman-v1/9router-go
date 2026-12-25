@@ -14,49 +14,14 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// The renewal of a DeepSeek Web credential.
-//
-// This provider's credential cannot be renewed by a client, and that is a
-// measured fact rather than a guess. The site's API authenticates with a
-// `userToken` that only a real sign-in issues — there is no refresh token
-// to exchange — and the WAF's token is renewed by the browser running the
-// WAF's JavaScript challenge. A plain request that presents a valid cookie
-// is answered with HTTP 200 and NO `Set-Cookie` at all: the site does not
-// re-issue the WAF token to a client that did not solve the challenge.
-//
-// So a renewal has two halves and both of them need a browser:
-//
-//   - the `userToken`, which a sign-in mints; and
-//   - the site's cookies, which the WAF's challenge renews.
-//
-// The renewal therefore drives a browser: it opens a throwaway profile,
-// waits for the sign-in, and reads both halves out of it. The operator is
-// in the loop because a sign-in needs a human.
-//
-// The credential is persisted back to the row, so a renewal is a one-click
-// operation rather than a paste.
-
 // ErrDeepSeekRenewalUnavailable means the renewal cannot run on this
 // machine.
 var ErrDeepSeekRenewalUnavailable = errors.New("this machine cannot run the DeepSeek renewal")
 
-// deepSeekRenewalTimeout bounds the whole renewal.
-//
-// A sign-in that takes longer than this is a sign-in that is not going to
-// happen, and the operator needs the connection back rather than a request
-// that never returns.
 const deepSeekRenewalTimeout = 4 * time.Minute
 
-// deepSeekRenewalOpen is the flow that opens the browser and reads the
-// credential out of it.
-//
-// It is a variable so a test can stand in for the browser, the way the other
-// outbound calls in this package are.
 var deepSeekRenewalOpen = browserlogin.RunDeepSeek
 
-// deepSeekRenewalConn is the connection the renewal reads.
-//
-// It is a variable so a test can drive the renewal without a database.
 var deepSeekRenewalConn = func(repo *db.Repo, id string) (*models.ProviderConnection, error) {
 	return repo.GetProviderConnectionByID(id)
 }
@@ -120,12 +85,6 @@ func RenewDeepSeekCredential(ctx context.Context, repo *db.Repo, connectionID st
 	}, nil
 }
 
-// deepSeekStoreCredential writes a renewed credential back to the row.
-//
-// The row's data is read, the two credential fields are replaced, and the
-// whole thing is written back. Only the data column is written: a full-row
-// update would write back the name, priority and active flag the row had
-// when it was read, which reverts a change the operator just made.
 func deepSeekStoreCredential(ctx context.Context, repo *db.Repo, conn *models.ProviderConnection, result *browserlogin.DeepSeekResult) error {
 	raw := map[string]any{}
 	if conn.Data != "" {

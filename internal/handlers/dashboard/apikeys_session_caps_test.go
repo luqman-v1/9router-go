@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// The per-session cap fields (#2721) ride PUT /api/keys/{id} like every other
-// governance column: an omitted field keeps what is stored, an explicit
-// 0/false clears the axis, and a negative value is refused.
-
 func putSessionCaps(t *testing.T, router http.Handler, id string, payload map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	body, _ := json.Marshal(payload)

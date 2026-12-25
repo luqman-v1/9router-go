@@ -19,9 +19,6 @@ import (
 	"9router/proxy/internal/schedule"
 )
 
-// newReactiveAdapterEnv boots a real ChatHandler over a temporary SQLite
-// database, so the adapter is exercised through the same repo and refresh path
-// production uses.
 func newReactiveAdapterEnv(t *testing.T) (*chat.ChatHandler, *db.Repo, func()) {
 	t.Helper()
 	f, err := os.CreateTemp("", "test_reactive_*.sqlite")

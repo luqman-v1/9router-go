@@ -5,19 +5,6 @@ import (
 	"time"
 )
 
-// rootFS is the filesystem seam the write path runs on.
-//
-// It exists because a dry-run has to *measure* the writes it forbids, and a
-// measurement that cannot sit in the write path measures nothing. The write
-// path took a concrete *os.Root, so there was nowhere to put a counter: the
-// wrapper was a dead end, and the "0 disk writes" guarantee of §5.1 had no
-// enforcement mechanism.
-//
-// The interface is deliberately the *mutating* surface only. Reads are not
-// counted, and every method here changes the filesystem — so an implementation
-// cannot forget to count a write by forgetting to implement a method.
-//
-// *os.Root satisfies it unchanged; countingRoot wraps it and counts.
 type rootFS interface {
 	// OpenFile opens a file. O_WRONLY/O_RDWR/O_CREATE/O_APPEND/O_TRUNC count as
 	// writes.
@@ -55,8 +42,6 @@ type rootFS interface {
 	Close() error
 }
 
-// osRootFS adapts *os.Root to rootFS. It is a thin pass-through: the wrapper
-// adds no behaviour of its own.
 type osRootFS struct {
 	root *os.Root
 }

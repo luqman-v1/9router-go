@@ -65,10 +65,6 @@ func TestQueueIsFIFO(t *testing.T) {
 	}
 }
 
-// waitParked blocks until the queue for key holds at least want waiters. It is
-// white-box on purpose: the only observable "this request is queued" state is
-// the queue itself, and a timing assumption here would test the scheduler
-// rather than the limiter.
 func waitParked(t *testing.T, rl *RateLimiter, key string, want int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

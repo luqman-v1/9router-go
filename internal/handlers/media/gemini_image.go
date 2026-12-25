@@ -28,7 +28,6 @@ import (
 // not a URL is treated as raw image bytes (PNG assumption, as upstream does).
 var geminiImageDataURI = regexp.MustCompile(`^data:(image/[^;]+);base64,(.+)$`)
 
-// resolveGeminiImageInput converts one reference image into an inlineData part.
 func resolveGeminiImageInput(input string) map[string]any {
 	if input == "" {
 		return nil
@@ -235,8 +234,6 @@ func geminiQuotaResetSeconds(body []byte) (int64, bool) {
 	return 0, false
 }
 
-// geminiImageResponseBody converts the native response into the OpenAI image
-// shape: every inlineData part becomes a b64_json image.
 func geminiImageResponseBody(body []byte, prompt string) ([]byte, error) {
 	var parsed struct {
 		Candidates []struct {

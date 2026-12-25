@@ -255,8 +255,16 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 		ThreadID string `json:"threadId"`
 	}
 	_ = json.Unmarshal(reqBody, &envelope)
+	// Clients without a threadId must not send an empty Session-Id (review
+	// #3018); mirror the goat lane's deterministic-UUID fallback.
+	threadID := envelope.ThreadID
+	if !validCommandcodeSessionID(threadID) {
+		if rawKey := commandcodeSessionKey(reqBody, "", req.ConnectionID); rawKey != "" {
+			threadID = commandcodeSessionUUID(rawKey)
+		}
+	}
 	for attempt := 0; ; attempt++ {
-		err = forwardCommandcodeOnce(ctx, w, req, reqBody, envelope.ThreadID, oreq.Model)
+		err = forwardCommandcodeOnce(ctx, w, req, reqBody, threadID, oreq.Model)
 		if attempt >= commandcodeMaxRetries || !isCommandcodeRetryable(err) {
 			return err
 		}
@@ -289,12 +297,15 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	r.Header.Set("Authorization", "Bearer "+req.APIKey)
 	// x-session-id mirrors the body's threadId, as the official CLI does.
 	r.Header.Set("x-session-id", threadID)
+	// The CLI also sends its thread id under this explicit header; the
+	// provider 403s requests that omit it.
+	r.Header.Set("CommandCode-Session-Id", threadID)
 	r.Header.Set("x-project-slug", commandcodeProjectSlug)
-	// Defaults mirror the registry StaticHeaders (command-code@1.96.1,
-	// upstream decolua/9router@de47e14a); the loop below lets a configured
+	// Defaults mirror the registry StaticHeaders (command-code@1.100.1,
+	// the current npm-published CLI build); the loop below lets a configured
 	// value win.
 	r.Header.Set("User-Agent", "cli")
-	r.Header.Set("x-command-code-version", "1.96.1")
+	r.Header.Set("x-command-code-version", "1.100.1")
 	r.Header.Set("x-cli-environment", "production")
 	r.Header.Set("x-cli-surface", "cli")
 	r.Header.Set("x-taste-learning", "false")
@@ -327,5 +338,3 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	}
 	return handleCommandcodeStream(w, req, resp.Body, model)
 }
-
-// ForwardOpencode handles requests for opencode (free tier).

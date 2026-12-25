@@ -198,8 +198,6 @@ func TestExportedWrappers(t *testing.T) {
 	}
 }
 
-// ---- Fusion tests ----
-
 func TestFlattenToolHistory_noTools(t *testing.T) {
 	input := []any{
 		map[string]any{"role": "user", "content": "hello"},
@@ -434,8 +432,6 @@ func TestResponseBufferImplementsResponseWriter(t *testing.T) {
 		t.Error("responseBuffer does not implement http.ResponseWriter")
 	}
 }
-
-// ---- helpers ----
 
 func assertMsgContent(t *testing.T, msg any, expectedRole, expectedContent string) {
 	t.Helper()
@@ -940,8 +936,6 @@ func TestComboRespectsStoredOrder(t *testing.T) {
 	}
 }
 
-// setupComboFlagRepo opens a real database so the settings read exercises the
-// same code path production does.
 func setupComboFlagRepo(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	tmpFile, err := os.CreateTemp("", "combo-flag-*.sqlite")

@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// terraform apply output in the shape of terraform's documented plan-then-apply
-// transcript (no terraform binary on the capture host): the resource-change
-// list, the error payload and the apply summary must survive byte-identical.
 const terraformApplyOkFixture = "Terraform used the selected providers to generate the following execution plan.\n" +
 	"Resource actions are indicated with the following symbols:\n" +
 	"  + create\n" +
@@ -39,7 +36,6 @@ const terraformApplyOkFixture = "Terraform used the selected providers to genera
 	"\n" +
 	"Apply complete! Resources: 1 added, 0 changed, 0 destroyed.\n"
 
-// Apply with a provider error: the error payload and its source span stay.
 const terraformApplyFailFixture = "Terraform used the selected providers to generate the following execution plan.\n" +
 	"\n" +
 	"Terraform will perform the following actions:\n" +

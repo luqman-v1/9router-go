@@ -37,17 +37,6 @@ var v2ChatKeyOrder = []string{
 	"max_completion_tokens",
 }
 
-// marshalOpenCodeV2Chat serializes a Chat Completions body with the v2 gate's
-// leading key order, then the remaining keys alphabetically.
-//
-// The leading keys are written one at a time rather than through the map
-// marshaler, because json.Deterministic(true) sorts members — handing it a map
-// whose insertion order encodes the requirement would silently discard it (the
-// first version of this function did exactly that).
-//
-// A key absent from m is skipped rather than emitted as null: the gate
-// distinguishes "no budget" from "budget null", and clampOutputBudget
-// deliberately never invents a ceiling the caller did not set.
 func marshalOpenCodeV2Chat(m map[string]any) ([]byte, error) {
 	buf := make([]byte, 0, 512)
 	buf = append(buf, '{')
@@ -118,11 +107,6 @@ func containsKey(keys []string, key string) bool {
 	return false
 }
 
-// marshalOpenCodeFreeChatBody serializes a free-lane Chat Completions body.
-//
-// The reference key order is applied only when the reference fingerprint is
-// enabled, so the default lane keeps the exact bytes it has always sent. Both
-// orders are deterministic; only the position of the leading block differs.
 func marshalOpenCodeFreeChatBody(m map[string]any) ([]byte, error) {
 	if opencodeReferenceFingerprint() {
 		return marshalOpenCodeV2Chat(m)

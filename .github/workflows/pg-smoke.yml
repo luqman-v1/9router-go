@@ -37,7 +37,7 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go (pinned by go.mod toolchain)
         uses: ./.github/actions/setup-go-pinned

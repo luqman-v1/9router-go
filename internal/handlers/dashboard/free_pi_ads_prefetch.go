@@ -52,12 +52,6 @@ const (
 	freePiAdPrefetchConcurrency = 4
 )
 
-// freePiWarmAd is a prefetched creative, stored so the dashboard endpoint can
-// hand it over without waiting on the ad network.
-//
-// The map key is the connection id and freePiAd carries its own FetchedAt, so
-// the struct holds only the creative — a copy of either would be a second
-// version of the truth to keep in step.
 type freePiWarmAd = freePiAd
 
 var (
@@ -65,12 +59,6 @@ var (
 	freePiWarmCache = make(map[string]freePiWarmAd, freePiAdPrefetchEntries)
 )
 
-// freePiWarmAdFor returns a prefetched creative for a connection, when one is
-// cached and still fresh.
-//
-// Freshness is judged against the ad's own fetch time rather than the cache's,
-// because a creative that was fetched 20 minutes ago is stale however recently it
-// was copied into the map.
 func freePiWarmAdFor(connID string) (freePiAd, bool) {
 	freePiWarmMu.Lock()
 	defer freePiWarmMu.Unlock()
@@ -86,8 +74,6 @@ func freePiWarmAdFor(connID string) (freePiAd, bool) {
 	return warm, true
 }
 
-// freePiStoreWarmAd records a prefetched creative, evicting expired entries and
-// the oldest if still at capacity.
 func freePiStoreWarmAd(connID string, ad freePiAd) {
 	freePiWarmMu.Lock()
 	defer freePiWarmMu.Unlock()
@@ -111,26 +97,18 @@ func freePiStoreWarmAd(connID string, ad freePiAd) {
 	freePiWarmCache[connID] = ad
 }
 
-// freePiWarmAdCount reports the cache size, for tests and the dashboard.
 func freePiWarmAdCount() int {
 	freePiWarmMu.Lock()
 	defer freePiWarmMu.Unlock()
 	return len(freePiWarmCache)
 }
 
-// freePiResetWarmAdsForTest clears the warm cache.
 func freePiResetWarmAdsForTest() {
 	freePiWarmMu.Lock()
 	defer freePiWarmMu.Unlock()
 	freePiWarmCache = make(map[string]freePiWarmAd, freePiAdPrefetchEntries)
 }
 
-// freePiPrefetchPass fetches one creative for every free-pi connection that has
-// a credential, storing it for the dashboard to serve.
-//
-// Each connection is independent: one failure must not stop the pass, so every
-// error is logged and skipped. This is decoration, and a provider that refuses
-// an ad fetch must never make the prefetch loop look broken.
 func freePiPrefetchPass(ctx context.Context, repo providerConnectionReader) {
 	conns, err := repo.GetProviderConnections(providers.FreePiProviderID, true)
 	if err != nil {
@@ -183,19 +161,10 @@ func freePiPrefetchPass(ctx context.Context, repo providerConnectionReader) {
 	wg.Wait()
 }
 
-// providerConnectionReader is the slice of the repository the prefetch needs.
-// An interface rather than *db.Repo so a test can drive the loop without a
-// database.
 type providerConnectionReader interface {
 	GetProviderConnections(provider string, activeOnly bool) ([]*models.ProviderConnection, error)
 }
 
-// freePiConnectionAdTarget resolves one connection's ad endpoint, credential and
-// session id. It is the prefetch's copy of the dashboard handler's lookup,
-// because the prefetch runs without an HTTP request in hand.
-//
-// The row is passed in rather than re-read: GetProviderConnections already
-// returns hydrated connections (§4.A — one read per page, never one per row).
 func freePiConnectionAdTarget(conn *models.ProviderConnection) (baseURL, token, sessionID string, ok bool) {
 	if conn == nil || conn.Provider != providers.FreePiProviderID {
 		return "", "", "", false
@@ -240,7 +209,6 @@ var (
 	freePiAdPrefetchWorker *freePiAdPrefetch
 )
 
-// Start runs the initial pass after a short delay, then once per interval.
 func (p *freePiAdPrefetch) Start(ctx context.Context) {
 	go func() {
 		select {

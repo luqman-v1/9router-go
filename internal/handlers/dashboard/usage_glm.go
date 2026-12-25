@@ -87,9 +87,6 @@ func fetchGLMUsage(ctx context.Context, provider, token string) usageResult {
 	return res
 }
 
-// fetchGLMResetCards calls the international reset-card list endpoint and
-// returns a serialisable {availableCount, cards} map. Returns nil (not error)
-// when the API is unreachable so the quota read still surfaces.
 func fetchGLMResetCards(ctx context.Context, token string) (map[string]any, error) {
 	url := glmResetListURL + "?targetType=PERSONAL"
 	headers := map[string]string{
@@ -109,11 +106,6 @@ func fetchGLMResetCards(ctx context.Context, token string) (map[string]any, erro
 	return parseGLMResetCardsResponse(usageJSON(body))
 }
 
-// parseGLMResetCardsResponse turns the API payload into the dashboard shape.
-// Buckets fiveHourResets (type FIVE_HOUR) and weekResets (type WEEK) are merged,
-// only available cards with a non-empty recordId are kept, expireTime is parsed
-// tolerantly (Beijing UTC+08:00 naive datetimes as well as ISO8601), and the
-// final list is sorted by expiresAt ascending.
 func parseGLMResetCardsResponse(payload map[string]any) (map[string]any, error) {
 	if payload == nil {
 		return nil, fmt.Errorf("GLM reset cards: nil response")
@@ -183,10 +175,6 @@ type bucketPair struct {
 	cardType string
 }
 
-// parseGLMResetExpireTime handles the two formats the GLM list endpoint
-// returns: ISO8601 with explicit timezone and Beijing naive datetimes like
-// "2006-01-02 15:04:05" (stored without zone, meaning UTC+08:00).
-// Returns the formatted UTC RFC3339 string and the parsed time.Time (or zero time.Time if invalid).
 func parseGLMResetExpireTime(v any) (string, time.Time) {
 	s, _ := v.(string)
 	if s == "" {
@@ -208,7 +196,6 @@ func parseGLMResetExpireTime(v any) (string, time.Time) {
 	return "", time.Time{}
 }
 
-// beijingZone is fixed UTC+08:00. Used for naive GLM expireTime strings.
 var beijingZone = time.FixedZone("CST", 8*60*60)
 
 func parseGLMQuotaResponse(json map[string]any) usageResult {

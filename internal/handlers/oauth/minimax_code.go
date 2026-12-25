@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// --- minimax-code: PKCE S256 device flow against MiniMax's account hosts ---
-
 // MiniMax Code's own sign-in (client mcode-public, PKCE S256), run with our
 // own tokens: ~/.minimax is never read or written, so signing in here does not
 // sign the CLI out and several accounts can coexist. Port of upstream
@@ -48,15 +46,10 @@ const (
 	miniMaxCodePollByUser = "minimaxPollByUser"
 )
 
-// miniMaxCodeSite is one mcode site's OAuth host.
 type miniMaxCodeSite struct {
 	accountBase string
 }
 
-// miniMaxCodeSites maps each mcode provider id to its account host. The two
-// sites hold separate sign-ins — an account on account.minimax.cn says
-// nothing about account.minimax.io — so they are never cross-falled
-// (AGENTS.md §3.A).
 var miniMaxCodeSites = map[string]miniMaxCodeSite{
 	"minimax-code":        {accountBase: "https://account.minimax.cn"},
 	"minimax-code-global": {accountBase: "https://account.minimax.io"},
@@ -67,9 +60,6 @@ func miniMaxCodeSiteFor(provider string) (miniMaxCodeSite, bool) {
 	return site, ok
 }
 
-// minimaxCodeStart requests a device code. The PKCE verifier rides along in
-// the session so the poll can present it: MiniMax's device grant requires a
-// code_verifier, and the dashboard has no other place to keep it.
 func minimaxCodeStart(ctx context.Context, provider string) (map[string]any, error) {
 	site, ok := miniMaxCodeSiteFor(provider)
 	if !ok {
@@ -123,9 +113,6 @@ func minimaxCodeStart(ctx context.Context, provider string) (map[string]any, err
 	}, nil
 }
 
-// miniMaxCodeDeadline normalizes the device code's end to seconds. MiniMax
-// states it in odd units: expired_in may be a millisecond epoch or a plain
-// number of seconds, and expires_in is always seconds.
 func miniMaxCodeDeadline(data map[string]any, now time.Time) int {
 	if secs, ok := positiveInt(data, "expires_in"); ok {
 		return secs
@@ -148,8 +135,6 @@ func miniMaxCodeDeadline(data map[string]any, now time.Time) int {
 	return int(math.Ceil(remaining.Seconds()))
 }
 
-// miniMaxCodeInterval normalizes the poll cadence to seconds: the standard
-// device shape states seconds, MiniMax's user-code variant states milliseconds.
 func miniMaxCodeInterval(data map[string]any, pollByUser bool) int {
 	raw, ok := positiveInt(data, "interval")
 	if !ok {
@@ -164,8 +149,6 @@ func miniMaxCodeInterval(data map[string]any, pollByUser bool) int {
 	return raw
 }
 
-// firstNonEmptyStr returns the first non-blank value, for a field MiniMax
-// publishes under any of several names across its two sites.
 func firstNonEmptyStr(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
@@ -175,7 +158,6 @@ func firstNonEmptyStr(vals ...string) string {
 	return ""
 }
 
-// positiveInt reads a strictly positive finite number field as an int.
 func positiveInt(data map[string]any, key string) (int, bool) {
 	f, ok := data[key].(float64)
 	if !ok || f <= 0 || f != f {
@@ -184,8 +166,6 @@ func positiveInt(data map[string]any, key string) (int, bool) {
 	return int(f), true
 }
 
-// positiveIntOr reads a numeric field, falling back when it is absent or
-// non-positive.
 func positiveIntOr(data map[string]any, key string, fallback int) int {
 	if v, ok := positiveInt(data, key); ok {
 		return v
@@ -193,8 +173,6 @@ func positiveIntOr(data map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-// minimaxCodePoll exchanges the device code for tokens, or reports that the
-// user has not finished signing in yet.
 func minimaxCodePoll(ctx context.Context, provider, code string, session map[string]any) (deviceTokens, error) {
 	var t deviceTokens
 	site, ok := miniMaxCodeSiteFor(provider)
@@ -260,13 +238,11 @@ func minimaxCodePoll(ctx context.Context, provider, code string, session map[str
 	return t, nil
 }
 
-// pollByUserCode reports whether this poll targets MiniMax's user-code variant.
 func pollByUserCode(session map[string]any) bool {
 	v, _ := session[miniMaxCodePollByUser].(bool)
 	return v
 }
 
-// psdStr reads a trimmed string field from a session blob.
 func psdStr(session map[string]any, key string) string {
 	s, _ := session[key].(string)
 	return strings.TrimSpace(s)

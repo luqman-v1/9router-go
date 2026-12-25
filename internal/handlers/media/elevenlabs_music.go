@@ -27,8 +27,6 @@ type MusicGenerationRequest struct {
 	Model           string   `json:"model,omitempty"`
 }
 
-// HandleAudioMusic handles POST /audio/music and POST /v1/audio/music
-// for ElevenLabs music generation.
 func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/resilience"
 )
 
-// loggedStalledLoop reports whether entries contain the guard's warning for
-// this tool and model, in either the text or the JSON log format.
 func loggedStalledLoop(entries []log.ConsoleEntry, tool, model string, count int) bool {
 	for _, e := range entries {
 		l := e.Line

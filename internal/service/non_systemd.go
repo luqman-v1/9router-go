@@ -9,21 +9,13 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// openRCServicePath is the service script location on OpenRC hosts. It is a
-// var so tests can redirect the system-owned path onto a temp dir.
 var openRCServicePath = "/etc/init.d/9router-go"
 
-// runitSystemDir and runitSystemLink are the root-owned runit locations: the
-// supervised service directory and its /var/service activation symlink. They
-// are vars so tests can exercise the root branch without privileges.
 var (
 	runitSystemDir  = "/etc/sv/9router-go"
 	runitSystemLink = "/var/service/9router-go"
 )
 
-// renderOpenRCScript renders the OpenRC service script. It supervises the
-// gateway directly instead of forking a `9router-go start` daemon, so there
-// is exactly one supervisor and one pid file owner.
 func renderOpenRCScript(exe string, args []string) string {
 	return "#!/sbin/openrc-run\n" +
 		"# 9router-go gateway — managed by `9router-go service install/uninstall`.\n" +
@@ -90,8 +82,6 @@ func statusOpenRC() (Info, bool) {
 	return Info{Backend: BackendOpenRC, Path: openRCServicePath, Enabled: true, Active: active}, true
 }
 
-// runitServiceDir resolves the service directory: the system tree when root,
-// a ~/service tree otherwise (supervised by the user's own runsvdir).
 func runitServiceDir() string {
 	if geteuid() == 0 {
 		return runitSystemDir
@@ -103,8 +93,6 @@ func runitServiceDir() string {
 	return filepath.Join(home, "service", "9router-go")
 }
 
-// runitTarget is the argument sv takes: the service name under the system
-// supervisor, the service directory under a user's own runsvdir.
 func runitTarget() string {
 	if geteuid() == 0 {
 		return "9router-go"
@@ -112,8 +100,6 @@ func runitTarget() string {
 	return runitServiceDir()
 }
 
-// renderRunitRun renders the runit run script, which must exec the supervised
-// process in the foreground.
 func renderRunitRun(exe string, args []string) string {
 	return "#!/bin/sh\n" +
 		"# 9router-go gateway — managed by `9router-go service install/uninstall`.\n" +

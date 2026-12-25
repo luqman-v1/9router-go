@@ -77,9 +77,6 @@ type JailbreakDoc struct {
 	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
-// EffectiveEnabled reports whether a preset may inject. Explicit choices win;
-// a synced preset with no choice stays inert until the operator enables it,
-// and a hand-written one keeps the behaviour it had before the switch existed.
 func (d *JailbreakDoc) EffectiveEnabled() bool {
 	if d == nil {
 		return false
@@ -110,8 +107,6 @@ const (
 	jailbreakExcludeKey = "exclude"
 )
 
-// GetJailbreakDoc returns the default saved document, or zero values when none was
-// saved yet — no doc means no injection anywhere.
 func (r *Repo) GetJailbreakDoc() (*JailbreakDoc, error) {
 	return r.GetJailbreakPreset("default")
 }
@@ -123,7 +118,6 @@ func (r *Repo) SaveJailbreakDoc(d *JailbreakDoc) error {
 	return r.SaveJailbreakPreset(d)
 }
 
-// GetJailbreakPreset loads a preset by ID. "default" checks both doc:default and default.
 func (r *Repo) GetJailbreakPreset(id string) (*JailbreakDoc, error) {
 	if id == "" || id == "default" {
 		doc, err := r.getJailbreakDocByKey(jailbreakDocKey)
@@ -216,15 +210,10 @@ func (r *Repo) lookupJailbreakDocByKey(key string) (*JailbreakDoc, bool, error) 
 	return &d, true, nil
 }
 
-// SaveJailbreakPreset saves or updates a preset.
 func (r *Repo) SaveJailbreakPreset(d *JailbreakDoc) error {
 	return r.SaveJailbreakPresetContext(context.Background(), d)
 }
 
-// SaveJailbreakPresetContext is the same write with the caller's context, for
-// the background sync worker. The sync-specific fields on the doc (SyncOrigin,
-// SyncPath) are carried through untouched: they are what a later pass reads to
-// tell its own work from the operator's.
 func (r *Repo) SaveJailbreakPresetContext(ctx context.Context, d *JailbreakDoc) error {
 	// ctx is accepted for signature parity with the read paths and for a future
 	// cancellable write; this store writes synchronously, so honouring a caller
@@ -280,7 +269,6 @@ func (r *Repo) SaveJailbreakPresetContext(ctx context.Context, d *JailbreakDoc) 
 	return err
 }
 
-// DeleteJailbreakPreset removes a preset by ID and unbinds every model armed to it.
 func (r *Repo) DeleteJailbreakPreset(id string) error {
 	if id == "" {
 		return nil
@@ -334,13 +322,10 @@ func (r *Repo) DeleteJailbreakPreset(id string) error {
 	return nil
 }
 
-// ListJailbreakPresets returns all available presets.
 func (r *Repo) ListJailbreakPresets() ([]*JailbreakDoc, error) {
 	return r.ListJailbreakPresetsContext(context.Background())
 }
 
-// ListJailbreakPresetsContext is the same read with the caller's context, for
-// the background sync worker whose pass must stop when the gateway shuts down.
 func (r *Repo) ListJailbreakPresetsContext(ctx context.Context) ([]*JailbreakDoc, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -394,9 +379,6 @@ func (r *Repo) ListJailbreakPresetsContext(ctx context.Context) ([]*JailbreakDoc
 	return presets, rows.Err()
 }
 
-// parseJailbreakPresetRow decodes one kv row into a preset with a normalized
-// id, or nil when the row is not a preset. Both the "default" key and the
-// "doc:default" key name the same preset.
 func parseJailbreakPresetRow(k, raw string) *JailbreakDoc {
 	var d JailbreakDoc
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
@@ -423,27 +405,12 @@ func parseJailbreakPresetRow(k, raw string) *JailbreakDoc {
 	return &d
 }
 
-// JailbreakModelEnabled reads one model's toggle. The key is the model id as
-// it appears in /v1/models and as the client sends it. A missing entry means
-// off: injection is opt-in per model, never a side effect of existing.
-
-// GetJailbreakDocForModel returns the resolved preset document for a single
-// model id: an exact binding first, then a keyword rule. Requests that also
-// carry forwarded leg ids (combo and fusion) resolve through
-// ResolveJailbreakDoc, which takes every candidate id.
 func (r *Repo) GetJailbreakDocForModel(modelID string) (*JailbreakDoc, error) {
 	return r.ResolveJailbreakDoc("", modelID)
 }
 
-// jailbreakUsagePrefix marks the per-preset injection counters. The key is
-// "usage:<preset id>", the value a JSON int. A counter is written on the
-// request path (one UPDATE per injected request) and read by the dashboard's
-// preset list, so an operator can see which presets actually earn their keep.
 const jailbreakUsagePrefix = "usage:"
 
-// RecordJailbreakUsage bumps the injection counter for one preset. It is
-// best-effort: a failed write must never fail the request that was already
-// injected, so the error is swallowed by the caller's log line.
 func (r *Repo) RecordJailbreakUsage(presetID string) error {
 	if presetID == "" {
 		return nil
@@ -468,9 +435,6 @@ func (r *Repo) RecordJailbreakUsage(presetID string) error {
 	return err
 }
 
-// JailbreakUsage returns the injection counter for every preset that has one,
-// keyed by preset id. A preset with no counter is absent rather than zero, so
-// the dashboard can tell "never used" from "counter cleared".
 func (r *Repo) JailbreakUsage() (map[string]int64, error) {
 	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
@@ -493,9 +457,6 @@ func (r *Repo) JailbreakUsage() (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// ReorderJailbreakPresets stores the operator's arrangement. order is the full
-// preset id list in display order; a preset absent from it keeps its stored
-// position, so a partial payload never resets the rest of the library.
 func (r *Repo) ReorderJailbreakPresets(order []string) error {
 	for i, id := range order {
 		if id == "" {
@@ -523,9 +484,6 @@ func (r *Repo) ReorderJailbreakPresets(order []string) error {
 	return nil
 }
 
-// DeleteJailbreakModel removes one binding outright. Turning a binding off is a
-// stored state the operator toggles back; this is the only path that drops the
-// row, which is what the dashboard's delete button calls.
 func (r *Repo) DeleteJailbreakModel(modelID string) error {
 	if modelID == "" {
 		return fmt.Errorf("empty model id")
@@ -538,10 +496,6 @@ func (r *Repo) DeleteJailbreakModel(modelID string) error {
 	return err
 }
 
-// DeleteJailbreakKeyModel removes one key-scoped binding outright. It is the
-// per-key twin of DeleteJailbreakModel: the stored row is "<apiKeyID>:<modelID>",
-// so the dashboard's per-key delete button drops exactly that row and leaves
-// the same model's global binding untouched.
 func (r *Repo) DeleteJailbreakKeyModel(apiKeyID, modelID string) error {
 	if apiKeyID == "" {
 		return fmt.Errorf("empty api key id")

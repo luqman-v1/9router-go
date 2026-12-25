@@ -17,23 +17,8 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Gemini TTS is a native generateContent model, not an OpenAI audio/speech
-// endpoint: the generic forward dialled …/openai/v1/audio/speech, which
-// Google answers 404 under every credential. The native shape is the same
-// contents/parts body the image lane speaks, with responseModalities AUDIO
-// and the voice under generationConfig.speech_config, and audio back as an
-// inlineData part. Vendor docs (ai.google.dev/gemini-api/docs/speech-
-// generation): model gemini-2.5-flash-preview-tts, voice_name e.g. "Kore".
-
-// geminiTTSDefaultVoice is the voice used when the client names none. Kore is
-// the vendor's documented example voice and one of the catalog's prebuilt
-// voices (gemini-tts-voices).
 const geminiTTSDefaultVoice = "Kore"
 
-// geminiTTSVoice resolves the prebuilt voice for one request: the OpenAI
-// voice field wins unless it is a placeholder (alloy/default/empty), in which
-// case the model id's voice segment (model/voice, the MiMo-style spelling) is
-// honoured, then the default.
 func geminiTTSVoice(voice, model string) string {
 	v := strings.TrimSpace(voice)
 	if v == "" || v == "alloy" || v == "default" {
@@ -46,8 +31,6 @@ func geminiTTSVoice(voice, model string) string {
 	return v
 }
 
-// geminiTTSModelID strips a model/voice segment back to the bare model id the
-// native route addresses.
 func geminiTTSModelID(model string) string {
 	if before, _, ok := strings.Cut(model, "/"); ok && before != "" {
 		return before
@@ -55,7 +38,6 @@ func geminiTTSModelID(model string) string {
 	return model
 }
 
-// geminiTTSPayload builds the native generateContent body for one utterance.
 func geminiTTSPayload(input, voice string) ([]byte, error) {
 	return json.Marshal(map[string]any{
 		"contents": []any{map[string]any{"parts": []any{map[string]string{"text": input}}}},
@@ -70,8 +52,6 @@ func geminiTTSPayload(input, voice string) ([]byte, error) {
 	})
 }
 
-// geminiAudioFromGenerateContent extracts the audio bytes from a native
-// generateContent response: candidates[].content.parts[].inlineData.
 func geminiAudioFromGenerateContent(body []byte) ([]byte, string, error) {
 	var parsed struct {
 		Candidates []struct {

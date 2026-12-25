@@ -19,8 +19,6 @@ import (
 	"time"
 )
 
-// autoclawTestCredential is the credential shape the operator supplies:
-// refresh_token|device_id|app_key.
 func autoclawTestCredential() string { return "rt-test|device-9|app-key-1" }
 
 func TestAutoclawSignerHeaders(t *testing.T) {
@@ -131,8 +129,6 @@ func TestAutoclawBodyForcesStream(t *testing.T) {
 		t.Errorf("model = %v, want preserved", m["model"])
 	}
 }
-
-// md5Sum is defined in autoclaw.go (same package); tests use it directly.
 
 func TestAutoclawExecutorWireShape(t *testing.T) {
 	var gotModelHeader string

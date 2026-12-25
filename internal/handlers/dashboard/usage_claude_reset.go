@@ -13,13 +13,10 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// claudeProfileURL fetches the OAuth profile including organization UUID.
 var claudeProfileURL = "https://api.anthropic.com/api/oauth/profile"
 
-// claudeResetClaimBase is the base URL for the reset_rate_limits endpoint.
 var claudeResetClaimBase = "https://api.anthropic.com"
 
-// claudeResetTarget resolves connection details for Claude reset credits.
 type claudeResetTarget struct {
 	ConnectionID string
 	AccessToken  string
@@ -115,7 +112,6 @@ func fetchClaudeOrgUUID(ctx context.Context, accessToken string) (string, error)
 	return resp.Organization.UUID, nil
 }
 
-// HandleListClaudeResetCredits handles GET /api/usage/{connectionId}/claude-reset-credits.
 func (h *DashboardHandler) HandleListClaudeResetCredits(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.resolveClaudeResetTarget(w, r)
 	if !ok {
@@ -208,7 +204,6 @@ func (h *DashboardHandler) HandleListClaudeResetCredits(w http.ResponseWriter, r
 	})
 }
 
-// HandleConsumeClaudeResetCredit handles POST /api/usage/{connectionId}/claude-reset-credits/consume.
 func (h *DashboardHandler) HandleConsumeClaudeResetCredit(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.resolveClaudeResetTarget(w, r)
 	if !ok {

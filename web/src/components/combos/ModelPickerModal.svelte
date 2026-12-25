@@ -14,6 +14,7 @@
   import {
     LIVE_CATALOG_PROVIDERS,
     fetchLiveProviderModels,
+    pinModelValueToConnection,
     resolveFilteredCombos,
     resolveFilteredGroups,
     resolveModelPickerGroups,
@@ -79,11 +80,13 @@
   })
   let searchQuery = $state('')
   let parsedQuery = $derived(parseSearchQuery(searchQuery))
+  let pinnedConnectionByGroup = $state<Record<string, string>>({})
   let fetchedExtras = $state<ResolvedPickerExtras>(cachedPickerExtras ?? EMPTY_PICKER_EXTRAS)
 
   $effect(() => {
     if (isOpen) {
       searchQuery = ''
+      pinnedConnectionByGroup = {}
       // Upstream parity (ComboFormModal fetchModalData): aliases drive
       // passthrough + custom-node rows; customs/disabled complete the merge.
       // One batch, one write: three chained fetches each published their own
@@ -264,26 +267,50 @@
 
         <!-- Provider sections -->
         {#each filteredGroups as group (group.id)}
+          {@const selectedConn = pinnedConnectionByGroup[group.id] ?? ''}
           <div>
-            <div class="flex items-center gap-1.5 mb-1.5 sticky top-0 bg-surface py-0.5 z-10">
-              <ProviderArtwork
-                id={group.id}
-                alt={group.name}
-                class="w-3.5 h-3.5 object-contain rounded-sm text-[9px] leading-none font-semibold"
-              />
-              <span class="text-xs font-medium text-brand-500">
-                {formatEmailLabel(group.name, $emailPrivacy)}
-              </span>
-              <span class="text-[10px] text-text-muted">
-                ({group.models.length})
-              </span>
+            <div class="flex items-center justify-between gap-2 mb-1.5 sticky top-0 bg-surface py-0.5 z-10">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <ProviderArtwork
+                  id={group.id}
+                  alt={group.name}
+                  class="w-3.5 h-3.5 object-contain rounded-sm text-[9px] leading-none font-semibold"
+                />
+                <span class="text-xs font-medium text-brand-500">
+                  {formatEmailLabel(group.name, $emailPrivacy)}
+                </span>
+                <span class="text-[10px] text-text-muted">
+                  ({group.models.length})
+                </span>
+              </div>
+              {#if target === 'combo' && group.connections && group.connections.length > 0}
+                <select
+                  aria-label={`Pin account for ${group.name}`}
+                  value={selectedConn}
+                  onchange={(e) => {
+                    pinnedConnectionByGroup = {
+                      ...pinnedConnectionByGroup,
+                      [group.id]: e.currentTarget.value,
+                    }
+                  }}
+                  class="text-[11px] bg-surface-2 border border-border rounded px-1.5 py-0.5 text-text-main max-w-[150px] truncate focus:outline-none focus:ring-1 focus:ring-brand-500/50"
+                >
+                  <option value="">Any account</option>
+                  {#each group.connections as conn (conn.id)}
+                    <option value={conn.id}>{formatEmailLabel(conn.label, $emailPrivacy)}</option>
+                  {/each}
+                </select>
+              {/if}
             </div>
             <div class="flex flex-wrap gap-1.5">
               {#each group.models as model (model.value)}
+                {@const effectiveValue = selectedConn
+                  ? pinModelValueToConnection(model.value, selectedConn)
+                  : model.value}
                 <ModelPill
                   label={model.name}
-                  value={model.value}
-                  isAdded={addedModelValues.includes(model.value)}
+                  value={effectiveValue}
+                  isAdded={addedModelValues.includes(effectiveValue)}
                   vision={model.caps.vision}
                   reasoning={model.caps.reasoning}
                   deprecated={model.deprecated}

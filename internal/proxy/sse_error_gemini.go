@@ -80,8 +80,6 @@ func parseGeminiRPCError(raw string) (geminiRPCErrorDetail, bool) {
 	return detail, true
 }
 
-// geminiErrorMessage pulls the provider's own message out of a non-Gemini JSON
-// body. Text that is not JSON is already the message.
 func geminiErrorMessage(raw string) (string, bool) {
 	var nested struct {
 		Error struct {
@@ -112,8 +110,6 @@ func marshalGeminiRPCError(detail geminiRPCErrorDetail) []byte {
 	return encoded
 }
 
-// geminiRPCStatus maps an HTTP status onto the vocabulary the SDK switches on
-// (google.rpc.Code). 499 is the gateway's own client-abort status.
 func geminiRPCStatus(code int) string {
 	switch code {
 	case http.StatusBadRequest:
@@ -147,9 +143,6 @@ func geminiRPCStatus(code int) string {
 	}
 }
 
-// mustMarshal re-encodes a value that came out of a successful Unmarshal, so
-// the error is unreachable; a nil result keeps the caller's "not an envelope"
-// verdict.
 func mustMarshal(v geminiRPCError) []byte {
 	encoded, err := json.Marshal(v)
 	if err != nil {

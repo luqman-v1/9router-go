@@ -9,11 +9,6 @@ import (
 	"testing"
 )
 
-// Model access groups (#2717): named pattern sets an API key's allowlist
-// references as `group:<name>`. The dashboard surface is the group CRUD plus
-// the two editor doors accepting `group:` entries; the expansion itself is
-// pinned at the db layer and in the chat gate.
-
 func putModelGroup(t *testing.T, router http.Handler, name string, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)

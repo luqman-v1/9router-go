@@ -20,9 +20,6 @@ import (
 	"time"
 )
 
-// ---- Interactions response fold ----
-
-// gaipEvent is one Interactions stream event.
 type gaipEvent struct {
 	EventType   string           `json:"event_type"`
 	Index       *int             `json:"index"`
@@ -68,7 +65,6 @@ type (
 	}
 )
 
-// gaipEmittedPart is one part of a Gemini response candidate.
 type gaipEmittedPart struct {
 	Text             string           `json:"text,omitempty"`
 	Thought          bool             `json:"thought,omitempty"`
@@ -82,7 +78,6 @@ type gaipEmittedCall struct {
 	Args map[string]any `json:"args"`
 }
 
-// gaipChunk is one Gemini generateContent response chunk.
 type gaipChunk struct {
 	Candidates    []gaipCandidate `json:"candidates"`
 	UsageMetadata *gaipUsageMeta  `json:"usageMetadata,omitempty"`
@@ -109,7 +104,6 @@ type (
 	}
 )
 
-// gaipOpenStep is a step whose stop event has not arrived yet.
 type gaipOpenStep struct {
 	kind      string // thought | text | call
 	signature string
@@ -142,7 +136,6 @@ func newGaipFold(model string) *gaipFold {
 	}
 }
 
-// gaipChunkFor builds one Gemini chunk from parts.
 func (f *gaipFold) chunkFor(parts []gaipEmittedPart, finishReason string, usage *gaipUsage) gaipChunk {
 	chunk := gaipChunk{
 		Candidates:   []gaipCandidate{{Content: gaipContent{Role: "model", Parts: parts}, Index: 0}},
@@ -169,8 +162,6 @@ func (f *gaipFold) emit(part gaipEmittedPart) gaipChunk {
 	return f.chunkFor([]gaipEmittedPart{part}, "", nil)
 }
 
-// gaipOpenStepAt returns the open step at index, creating it from the step's
-// own type when none exists yet (a delta can arrive before its step.start).
 func (f *gaipFold) openStepAt(index int, typ string, step *gaipEventStep) *gaipOpenStep {
 	if existing, ok := f.open[index]; ok {
 		return existing
@@ -201,8 +192,6 @@ func (f *gaipFold) openStepAt(index int, typ string, step *gaipEventStep) *gaipO
 	return entry
 }
 
-// closeStep flushes the step at index: a thought collects its signature, a
-// call emits the functionCall part with the thoughts packed onto it.
 func (f *gaipFold) closeStep(index int) []gaipChunk {
 	entry, ok := f.open[index]
 	if !ok {
@@ -244,7 +233,6 @@ func (f *gaipFold) closeAll() []gaipChunk {
 	return out
 }
 
-// push folds one Interactions event into Gemini chunks.
 func (f *gaipFold) push(event *gaipEvent) []gaipChunk {
 	if event == nil {
 		return nil
@@ -349,8 +337,6 @@ func (f *gaipFold) push(event *gaipEvent) []gaipChunk {
 	return nil
 }
 
-// gaipDeltaStepType names the step a delta belongs to when its step.start has
-// not arrived yet.
 func gaipDeltaStepType(deltaType string) string {
 	switch deltaType {
 	case "text":
@@ -363,8 +349,6 @@ func gaipDeltaStepType(deltaType string) string {
 	return ""
 }
 
-// toJSON merges adjacent text and thought deltas into the single Gemini
-// response a non-stream client reads.
 func (f *gaipFold) toJSON() gaipChunk {
 	var merged []gaipEmittedPart
 	for _, part := range f.parts {
@@ -405,9 +389,6 @@ func gaipParseSSELine(line string) *gaipEvent {
 	return &event
 }
 
-// gaipReadEvents reads the SSE body of an Interactions stream, yielding the
-// parsed events. The final read is flushed so a body that ends without a
-// trailing newline still delivers its last frame.
 type gaipSSEReader struct {
 	src     io.Reader
 	scanner *bufio.Scanner
@@ -428,8 +409,6 @@ func (r *gaipSSEReader) next() (*gaipEvent, bool) {
 	return nil, false
 }
 
-// gaipErrorStatus names the HTTP status an Interactions error carries, from
-// its numeric code or its google.rpc status name.
 func gaipErrorStatus(err *gaipRPCError) int {
 	if err == nil {
 		return http.StatusBadGateway
@@ -447,7 +426,6 @@ func gaipErrorStatus(err *gaipRPCError) int {
 	return http.StatusBadGateway
 }
 
-// gaipStreamFrames renders chunks as Gemini SSE frames.
 func gaipStreamFrames(chunks []gaipChunk) []byte {
 	var out []byte
 	for _, chunk := range chunks {
@@ -462,9 +440,6 @@ func gaipStreamFrames(chunks []gaipChunk) []byte {
 	return out
 }
 
-// gaipFoldSource converts an Interactions SSE body into Gemini SSE frames on
-// a pipe, so the head-buffering read can be bounded by a deadline while the
-// fold itself keeps running in the background.
 type gaipFoldSource struct {
 	pipe   *io.PipeWriter
 	reader *io.PipeReader
@@ -481,7 +456,6 @@ func newGaipFoldSource(body io.Reader, model string) *gaipFoldSource {
 	return src
 }
 
-// reader is the end the stream writer consumes.
 func (s *gaipFoldSource) run(body io.Reader) {
 	reader := newGaipSSEReader(body)
 	for {
@@ -509,10 +483,8 @@ func (s *gaipFoldSource) run(body io.Reader) {
 	}
 }
 
-// errGaipStreamEnded marks a stream that stopped before interaction.completed.
 var errGaipStreamEnded = fmt.Errorf("google-ai-plan: stream ended before the interaction completed")
 
-// gaipHeadResult is one bounded read of the pipe.
 type gaipHeadResult struct {
 	n   int
 	err error
@@ -537,8 +509,6 @@ func gaipReadBounded(r io.Reader, buf []byte, deadline time.Duration) (int, erro
 	}
 }
 
-// errGaipHeadTimeout marks a first chunk that took longer than the head
-// buffer allows. The stream is served anyway: a long first thought is normal.
 var errGaipHeadTimeout = fmt.Errorf("google-ai-plan: no first chunk within the head buffer")
 
 // gaipFoldError renders the fold's failure as an upstream error the fallback
@@ -622,8 +592,6 @@ func gaipClassifyStatusError(status int, body []byte, header http.Header) gaipCl
 	return gaipClassifiedError{Status: status, Message: message}
 }
 
-// gaipRetryDelayMs reads the Retry-After or google.rpc.RetryInfo delay from a
-// refusal, in milliseconds.
 func gaipRetryDelayMs(err *gaipRPCError, header http.Header) int {
 	if err != nil {
 		for _, detail := range err.Details {
@@ -662,7 +630,6 @@ func gaipRetryDelayMs(err *gaipRPCError, header http.Header) int {
 	return 0
 }
 
-// gaipQuotaViolation reads the QuotaFailure detail a 429 carries.
 func gaipQuotaViolation(err *gaipRPCError) (allowance bool, value int, present bool) {
 	if err == nil {
 		return false, 0, false
@@ -707,9 +674,6 @@ func gaipQuotaViolation(err *gaipRPCError) (allowance bool, value int, present b
 	return false, 0, false
 }
 
-// gaipClassifyQuota splits a 429 into "unavailable" (the plan lacks the
-// model or feature), "allowance" (monthly, account-wide) and "burst"
-// (per-minute).
 func gaipClassifyQuota(err *gaipRPCError, message string, waitMs int) string {
 	allowanceText := googleAiPlanAllowanceText.MatchString(message)
 	limit := ""
@@ -797,10 +761,6 @@ func ForwardGoogleAiPlan(w http.ResponseWriter, req *Request) error {
 	return gaipNonStreamGemini(req.Ctx, w, resp.Body, strings.TrimPrefix(model, "models/"))
 }
 
-// gaipDoWithPermissionRetry dials the Interactions endpoint. 502/503/504 are
-// replayed by the shared transient policy inside proxy.DoRequest; the
-// provisioning 403 is the one this lane retries itself, because it is the
-// only failure an extra attempt actually fixes.
 func gaipDoWithPermissionRetry(
 	ctx context.Context, client *http.Client, headers map[string]string, body []byte,
 ) (*http.Response, error) {
@@ -845,10 +805,6 @@ func gaipClassifiedUpstreamError(err error) error {
 	return &proxy.UpstreamError{StatusCode: classified.Status, Body: body, Header: ue.Header}
 }
 
-// gaipStreamGemini folds the Interactions stream into Gemini chunks and
-// streams them through the shared Gemini writer. The first frames are held
-// until they arrive or the head buffer expires, so an upfront `error` event
-// reaches the client as an HTTP error instead of a 200 stream carrying it.
 func gaipStreamGemini(w http.ResponseWriter, body io.Reader, req *Request, model string) error {
 	source := newGaipFoldSource(body, model)
 	var head []byte
@@ -884,8 +840,6 @@ func gaipSourceError(source *gaipFoldSource, pipeErr error) error {
 	return fmt.Errorf("ForwardGoogleAiPlan: %w", pipeErr)
 }
 
-// gaipNonStreamGemini folds the whole Interactions stream into one Gemini
-// response for a non-stream client.
 func gaipNonStreamGemini(ctx context.Context, w http.ResponseWriter, body io.Reader, model string) error {
 	fold := newGaipFold(model)
 	reader := newGaipSSEReader(io.LimitReader(body, constants.MaxUpstreamBodyBytes))

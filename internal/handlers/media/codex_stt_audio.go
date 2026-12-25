@@ -25,7 +25,6 @@ const (
 	codexSampleRate = 24000
 )
 
-// codexSTTError carries the HTTP status a caller must answer with.
 type codexSTTError struct {
 	status  int
 	message string
@@ -37,8 +36,6 @@ func codexSTTFailure(status int, message string) *codexSTTError {
 	return &codexSTTError{status: status, message: message}
 }
 
-// buildWav wraps raw mono 24 kHz PCM16 samples in the 44-byte canonical WAV
-// header the transcription endpoint expects.
 func buildWav(pcm []byte) []byte {
 	wav := make([]byte, 44+len(pcm))
 	copy(wav[0:], "RIFF")
@@ -108,8 +105,6 @@ func decodePCMAudio(ctx context.Context, fileBytes []byte, sampleRate int) ([]by
 	return out, nil
 }
 
-// convertAudio decodes the uploaded file to mono 24 kHz PCM16 with ffmpeg and
-// wraps it in a WAV container.
 func convertAudio(fileBytes []byte) ([]byte, error) {
 	pcm, err := decodePCMAudio(context.Background(), fileBytes, codexSampleRate)
 	if err != nil {

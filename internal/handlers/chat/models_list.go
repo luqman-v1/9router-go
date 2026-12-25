@@ -78,8 +78,6 @@ func (h *ChatHandler) buildModelsList(ctx context.Context) []ModelInfoObject {
 	return h.buildModelsListForMode(ctx, modeListAll, conns, activeConnections(conns), nil)
 }
 
-// buildModelsListForMode is the shared builder. usable may be nil for
-// modeListAll, in which case no provider filtering is applied.
 func (h *ChatHandler) buildModelsListForMode(
 	ctx context.Context,
 	mode ModelsListMode,
@@ -222,12 +220,6 @@ func (h *ChatHandler) buildModelsListForMode(
 	return finalizeModels(data)
 }
 
-// appendNoAuthCatalogModels publishes the static catalog of every noAuth
-// registry provider that has no active connection row. Connected mode lists
-// connections only, so without this pass a single configured connection would
-// make every noAuth provider (opencode and friends) vanish from the response
-// while the dashboard picker still shows them. Providers in `connected` are
-// skipped because their connection already decided the model set.
 func appendNoAuthCatalogModels(
 	data []ModelInfoObject,
 	seen map[string]bool,
@@ -278,7 +270,6 @@ func appendNoAuthCatalogModels(
 	return data
 }
 
-// appendStaticModel emits one static-registry entry (fresh-install path).
 func appendStaticModel(data []ModelInfoObject, seen map[string]bool, alias, modelID string) []ModelInfoObject {
 	fullID := alias + "/" + modelID
 	if seen[fullID] {
@@ -319,7 +310,6 @@ func finalizeModels(data []ModelInfoObject) []ModelInfoObject {
 	return data
 }
 
-// providerNodePrefixMap maps providerNode.id → its registered display prefix.
 func (h *ChatHandler) providerNodePrefixMap() map[string]string {
 	if h.Repo == nil {
 		return nil
@@ -331,8 +321,6 @@ func (h *ChatHandler) providerNodePrefixMap() map[string]string {
 	return prefixMap
 }
 
-// customModelsByProvider indexes kv.customModels rows by their stored
-// providerAlias so a connection can pick up the models registered for it.
 func (h *ChatHandler) customModelsByProvider() map[string][]*db.CustomModel {
 	out := make(map[string][]*db.CustomModel)
 	if h.Repo == nil {
@@ -421,11 +409,6 @@ func (h *ChatHandler) modelAliasTargets() map[string]string {
 	return out
 }
 
-// BuildModelsListResult exposes the model-list builder to the dashboard, which
-// needs the same catalog the engine route serves but without the per-key
-// access filter: a dashboard session is not an engine API key, so the engine
-// route answers 401 to the SPA. mode is the caller's choice; the dashboard
-// uses ListModeCatalog to see every model the gateway can route.
 func (h *ChatHandler) BuildModelsListResult(ctx context.Context, mode ModelsListMode) ModelsListResult {
 	return h.buildModelsListResult(ctx, mode)
 }

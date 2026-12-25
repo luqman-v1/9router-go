@@ -184,8 +184,6 @@ func TestPeriodBudgetPlanAppliesToKey(t *testing.T) {
 	}
 }
 
-// budgetReadResponse is the shape GET /api/keys/{id}/budget answers with. The
-// one field the test depends on is status; the rest is decoded and discarded.
 type budgetReadResponse struct {
 	Status string `json:"status"`
 }

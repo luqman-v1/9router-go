@@ -4,10 +4,6 @@ import (
 	"testing"
 )
 
-// InvalidateLiveCatalogPersisted must scope the KV purge to the named
-// provider's connections (review round 4, major 3): deleting one provider's
-// models must not wipe sibling providers' persisted catalogs.
-
 func TestInvalidateLiveCatalogPersisted_ScopedToProvider(t *testing.T) {
 	repo := newTestRepo(t)
 

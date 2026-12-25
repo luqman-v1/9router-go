@@ -12,7 +12,6 @@ import "strings"
 // WebSocket instead of a whole-file REST transcription.
 const TransportGeminiLive = "gemini-live"
 
-// modelTransports maps provider → model → transport marker.
 var modelTransports = map[string]map[string]string{
 	"gemini": {
 		// Realtime transcription over BidiGenerateContent; the REST path can

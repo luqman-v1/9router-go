@@ -34,7 +34,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # fetch-depth 0 so the baseline rev below is resolvable: a PR needs
           # origin/<base> for the merge-base, and a push needs HEAD~1, which a
@@ -55,7 +55,7 @@ jobs:
       # release must not redden this job without a commit here.
       - name: Cache lint tool binaries
         id: toolcache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/lint-tools
           key: lint-tools-govulncheck-1.9.0-actionlint-1.7.12-${{ runner.os }}
@@ -174,7 +174,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The three-dot diff below needs a merge base, which a depth-1 clone
           # does not have.
@@ -241,7 +241,13 @@ jobs:
             exit 0
           fi
 
-          if ! printf '%s\n' "${CHANGED}" | grep -qE '^\.changes/[^/]+\.md$'; then
+          # grep -q exits at the first match; with a changed-file list larger
+          # than the pipe buffer that SIGPIPEs the producer, and under
+          # pipefail the pipeline reports 141 — inverting the match into a
+          # false "no fragment" for any large PR. grep -c consumes the whole
+          # stream, so the count is SIGPIPE-safe.
+          FRAG_COUNT="$(printf '%s\n' "${CHANGED}" | grep -cE '^\.changes/[^/]+\.md$' || true)"
+          if [ "${FRAG_COUNT}" -eq 0 ]; then
             echo "::error::no changelog fragment in .changes/."
             echo "Add one named after this PR, containing the entry as it would"
             echo "appear under ## [Unreleased]:"
@@ -255,7 +261,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -336,7 +342,7 @@ jobs:
       # drop is deliberate; this artifact is what makes that decision
       # reviewable.
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-profile
           path: coverage.out
@@ -399,7 +405,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -446,7 +452,7 @@ jobs:
     name: Service tests (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Stub, not a build: this job tests internal/service, which does not
       # import web at all (verified: `go list -test -deps` is clean). The
@@ -523,7 +529,7 @@ jobs:
     name: Race detector
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history on PRs: the resolution step below merges against
           # the base branch. A conditional depth expression evaluated to
@@ -665,7 +671,7 @@ jobs:
     name: Integration tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history: the race-flag step below merges against the base
           # branch. A conditional expression evaluated to "1" on PRs
@@ -762,9 +768,9 @@ jobs:
     name: Build Docker image (verify only)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Resolve pinned Go version from go.mod
         id: goversion
@@ -811,7 +817,7 @@ jobs:
     name: Cross-compile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # web/dist is embedded into every one of the release binaries, and
       # `make cross` depends on the Makefile's web-build target. Seeding a
@@ -960,7 +966,7 @@ jobs:
     name: Portability sweep
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # `make cross-check` depends on the Makefile's web-build target, which
       # rebuilds the SPA when the fingerprint is absent (always, on a fresh

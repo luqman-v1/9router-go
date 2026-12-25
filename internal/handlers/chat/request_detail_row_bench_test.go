@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// benchRowFixture builds the typed row the success path stores, with the values
-// a real logged request carries.
 func benchRowFixture() requestDetailRow {
 	row := requestDetailRow{
 		ID:             "1796000000000-gpt-test",
@@ -37,8 +35,6 @@ func benchRowFixture() requestDetailRow {
 	return row
 }
 
-// benchMapRow builds the row the way the map-based path built it, so the two
-// paths are measured against the same fixture.
 func benchMapRow() map[string]any {
 	row := benchRowFixture()
 	return map[string]any{

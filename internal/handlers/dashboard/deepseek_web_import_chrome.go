@@ -12,49 +12,16 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// The import of a DeepSeek Web credential from a browser that is already
-// signed in.
-//
-// This is the convenient way in, and it is the one that matches how the
-// credential is actually held: the site keeps the API's `userToken` in
-// localStorage and the WAF's cookie in the cookie jar, and a browser the
-// operator is already signed in to has both.
-//
-// The trade against the throwaway browser is stated rather than hidden. A
-// browser that is running keeps the same session the router is about to
-// renew, and the two cancel each other out. The answer therefore says so
-// when it finds a browser that is running, and names the throwaway browser as
-// the way to avoid it.
-//
-// The credential is read, never written: the caller decides which connection
-// it belongs to.
-
-// deepSeekImportTimeout bounds the read of a browser profile.
-//
-// The read is a file copy and a decryption, not a network call, so it is
-// quick. The bound is there so a profile on a slow disk cannot hold the
-// request open.
 const deepSeekImportTimeout = 60 * time.Second
 
-// deepSeekLocalStorageRead reads one value out of a profile's localStorage.
-//
-// It is a variable so a test can stand in for the read, the way the other
-// outbound calls in this package are.
 var deepSeekLocalStorageRead = browsercookies.ReadLocalStorage
 
-// deepSeekCookieDomain is the domain the credential's cookies belong to.
 const deepSeekCookieDomain = "deepseek"
 
-// deepSeekLocalStorageOrigin is the origin the token is stored under.
 const deepSeekLocalStorageOrigin = "https://chat.deepseek.com"
 
-// deepSeekLocalStorageKey is the name the site stores the token under.
 const deepSeekLocalStorageKey = "userToken"
 
-// HandleDeepSeekWebImportChrome reads the credential out of a browser that
-// is already signed in to chat.deepseek.com.
-//
-// The answer is the credential the caller pastes into the connection form.
 func (h *DashboardHandler) HandleDeepSeekWebImportChrome(w http.ResponseWriter, r *http.Request) {
 	request, ok := decodeImportChromeRequest(w, r)
 	if !ok {

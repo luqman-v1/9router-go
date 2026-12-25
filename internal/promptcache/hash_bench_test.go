@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// benchBody builds a chat-completions body with n messages of msgLen bytes
-// each, in the shape the exact-prompt cache hashes once per non-streaming
-// request (internal/handlers/chat/chat.go). Sizes span a one-line prompt,
-// a handful of normal messages, and a long-context prompt.
 func benchBody(n, msgLen int) []byte {
 	var b strings.Builder
 	b.WriteString(`{"model":"m","messages":[`)

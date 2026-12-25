@@ -13,17 +13,6 @@ import (
 	"time"
 )
 
-// AutoClaw credits — the overseas identity gateway's asset wallets, read the
-// way the desktop client reads its Credits panel:
-// GET /agent-assetmgr/api/v2/wallets?biz_app_id=autoclaw answers per-bucket
-// balances (daily / reward / subscription / fuel_pack / other), and
-// GET /agent-assetmgr/api/v1/wallet-instances?wallet_type=all&wallet_scope=all
-// breaks the buckets down by scope (daily / monthly / long_term / campaign)
-// with effective dates. Both need the managed MD5 sign envelope + bearer.
-//
-// Balances are credits, not a spend window, so every row is rendered as a
-// credit balance (isCreditBalance) rather than a percentage: there is no cap
-// to divide by, and a 0 balance is still a row the operator must see.
 const (
 	autoclawAppID       = "100003"
 	autoclawAppKey      = "38d2391985e2369a5fb8227d8e6cd5e5"
@@ -33,16 +22,10 @@ const (
 	autoclawLedgersPath = "/agent-assetmgr/api/v1/ledgers_std"
 )
 
-// autoclawUsageOrigin is a var, not a const, so a test can point the fetcher
-// at an httptest server. Same shape as zcodeBillingOrigin.
 var autoclawUsageOrigin = "https://autoglm-api.autoglm.ai"
 
 var autoclawNewUserDayRe = regexp.MustCompile(`Day (\d+)/7`)
 
-// autoclawSplitCredential splits the stored `refresh_token|device_id|app_key`
-// apiKey triple, mirroring the executor's splitAutoclawCredential. The
-// refresher needs deviceID for its body; the usage read only needs it as a
-// fallback when providerSpecificData carries none.
 func autoclawSplitCredential(cred string) (refreshToken, deviceID, appKey string) {
 	parts := strings.SplitN(strings.TrimSpace(cred), "|", 3)
 	refreshToken = strings.TrimSpace(parts[0])
@@ -67,10 +50,6 @@ func autoclawBearer(token string) string {
 	return "Bearer " + token
 }
 
-// autoclawHeaders builds the managed sign envelope every identity_gateway
-// call carries. The app's own client sends X-Version from its build and
-// X-Tm from the platform; the refresher already proves "2.6.1"/"win" is
-// accepted here, so the usage read keeps the same identity.
 func autoclawHeaders(accessToken, appKey string) map[string]string {
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	if strings.TrimSpace(appKey) == "" {
@@ -90,14 +69,6 @@ func autoclawHeaders(accessToken, appKey string) map[string]string {
 	}
 }
 
-// fetchAutoclawUsage reads one connection's AutoClaw wallets and renders one
-// credit-balance row per bucket the gateway reports. The daily bucket is
-// always present (balance 0 / display false once the daily campaign ends),
-// so a dead daily grant still renders its row instead of vanishing.
-//
-// The campaign day (Day N/7) is derived from the newest ledger credit when
-// the instances payload does not carry it: the ledger description is the
-// only surface that names the day, and the instances effective_at has no day.
 func fetchAutoclawUsage(ctx context.Context, accessToken, deviceID, appKey string) usageResult {
 	accessToken = strings.TrimSpace(accessToken)
 	if accessToken == "" {
@@ -216,9 +187,6 @@ func autoclawInstanceRows(body []byte) map[string]autoclawInstance {
 	return out
 }
 
-// dayLabel derives the campaign day ("Day 4/7") from the newest ledger
-// credit. The ledger is newest-first, so the first credit whose description
-// matches wins; anything else answers "" and the plan falls back to bare.
 func (in autoclawInstance) dayLabel(ctx context.Context, headers map[string]string, deviceID string) string {
 	_ = deviceID
 	url := autoclawUsageOrigin + autoclawLedgersPath + "?asset_type=point&wallet_type=all&page_size=50"
@@ -249,11 +217,6 @@ func (in autoclawInstance) dayLabel(ctx context.Context, headers map[string]stri
 	return ""
 }
 
-// autoclawQuotaRows renders one credit-balance row per wallet bucket, in the
-// gateway's own priority order. A bucket with an instance row borrows its
-// effective date as resetAt so the expiry countdown the other providers
-// show keeps working; display:false buckets still render (a drained daily
-// grant must not vanish).
 func autoclawQuotaRows(wallets []autoclawWallet, instances map[string]autoclawInstance, day string) map[string]any {
 	quotas := map[string]any{}
 	for _, w := range wallets {

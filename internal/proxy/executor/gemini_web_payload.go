@@ -7,14 +7,8 @@ import (
 	"strings"
 )
 
-// geminiWebInnerSlots is the width of the StreamGenerate request array. The
-// site's client sends a fixed-width array with a few named slots and the rest
-// left null; the width itself is part of what it validates, so it is named
-// rather than written as a literal at each use.
 const geminiWebInnerSlots = 81
 
-// Slots the request actually sets. Every other slot stays null, which is what
-// the site's own client sends.
 const (
 	// geminiWebSlotPrompt holds [text, …]. The prompt is the whole flattened
 	// conversation; see geminiWebMessagesToPrompt.
@@ -33,22 +27,12 @@ const (
 	geminiWebSlotThinkingLevel = 80
 )
 
-// geminiWebThinkingLevels maps a requested effort onto the enum the site uses.
-// The values are not ordered: the site's own "standard" level is 1, "extended"
-// is 2 and "medium" is 4, so they are named rather than computed.
 var geminiWebThinkingLevels = map[string]int{
 	"low":    1,
 	"medium": 4,
 	"high":   2,
 }
 
-// geminiWebThinkingLevel resolves the reasoning level for a turn from the body's
-// reasoning fields. An absent or unrecognized value means the model's own
-// default rather than a guess.
-//
-// The budget is a client's own unit and the site has no budget field, so it
-// is mapped onto the three levels the site does have: a budget under 4096 is
-// the site's low, one under 16384 its medium, and anything larger its high.
 func geminiWebThinkingLevel(body geminiWebRequestEnvelope, model *geminiWebModel) int {
 	if level, ok := geminiWebThinkingLevels[strings.ToLower(strings.TrimSpace(body.ReasoningEffort))]; ok {
 		return level
@@ -72,16 +56,6 @@ func geminiWebThinkingLevel(body geminiWebRequestEnvelope, model *geminiWebModel
 	return geminiWebDefaultThinkingLevel(model)
 }
 
-// geminiWebBuildInner renders the request array for one turn.
-//
-// Slot 7 asks the site to stream tokens, slot 27 to return routing early, and
-// slot 11 to strip the consumer extensions (Workspace, Maps, YouTube) so they
-// cannot answer in place of the model.
-//
-// Slot 79 names the model of the account's tier. It used to be hardcoded to
-// 1, which is the Flash-Lite number every anonymous session serves; a
-// signed-in session has other models and the registry reports their numbers,
-// so the resolved model's number goes here.
 func geminiWebBuildInner(prompt string, thinkingLevel int, modelNumber int, attachments []geminiWebAttachment) []any {
 	if thinkingLevel <= 0 {
 		thinkingLevel = geminiWebThinkingLevels["low"]
@@ -114,11 +88,6 @@ func geminiWebBuildInner(prompt string, thinkingLevel int, modelNumber int, atta
 	return inner
 }
 
-// geminiWebAttachmentSlot renders the attachments for slot 0.
-//
-// The slot holds a list of [path, filename] tuples, or nothing at all when
-// the turn has no image — the site's own client sends null there, not an
-// empty list.
 func geminiWebAttachmentSlot(attachments []geminiWebAttachment) any {
 	if len(attachments) == 0 {
 		return nil
@@ -162,13 +131,6 @@ func geminiWebBuildModelHeader(model geminiWebModel, thinkingLevel int, fSid str
 	return string(encoded)
 }
 
-// geminiWebRequestEnvelope is the subset of the inbound body this executor
-// reads. Everything outside it is dropped: the site accepts only the prompt, so
-// temperature, top_p and the rest have nowhere to go.
-//
-// Messages reuse deepseek-web's shape and its transcript builder renders the
-// prompt, so both web providers read a client's history the same way instead of
-// each inventing a rendering.
 type geminiWebRequestEnvelope struct {
 	Model           string             `json:"model"`
 	Messages        []deepSeekMessage  `json:"messages"`
@@ -179,18 +141,6 @@ type geminiWebRequestEnvelope struct {
 	ThinkingBudget  *int               `json:"thinking_budget"`
 }
 
-// geminiWebMessagesToPrompt renders the conversation as the single prompt string
-// StreamGenerate accepts.
-//
-// The auto history window applies: a genuinely multi-turn conversation replays a
-// transcript, while a single-turn request collapses to just its user message. This
-// provider's turns are self-contained (see geminiWebSlotMetadata), so nothing here
-// needs the frozen-transcript rendering that a session-persisting caller does.
-//
-// The turns are sanitized on the way in. The site takes one flat prompt, so a
-// line that claims a role reads as that role's turn, and a replayed assistant
-// turn that carries the model's own reasoning makes the model continue that
-// reasoning rather than answer.
 func geminiWebMessagesToPrompt(messages []deepSeekMessage) string {
 	sanitized := make([]deepSeekMessage, 0, len(messages))
 	for _, message := range messages {
@@ -207,7 +157,6 @@ func geminiWebMessagesToPrompt(messages []deepSeekMessage) string {
 	return strings.TrimSpace(deepSeekMessagesToPrompt(sanitized, 0, false))
 }
 
-// geminiWebTextContent puts a plain string back into the content slot.
 func geminiWebTextContent(text string) jsontext.Value {
 	encoded, err := json.Marshal(text)
 	if err != nil {
@@ -216,16 +165,6 @@ func geminiWebTextContent(text string) jsontext.Value {
 	return jsontext.Value(encoded)
 }
 
-// geminiWebCatalogAlias maps the catalog model ids this provider advertises onto
-// the distinguishing token of the model the site's registry reports.
-//
-// The catalog names a model by product line ("gemini-3.1-flash-lite"), while the
-// registry reports a hex id, a category ("Flash-Lite") and a display name
-// ("3.5 Flash-Lite"). There is no shared identifier to join on, so the match is
-// on the trailing product tokens — the one part both spellings agree on. A model
-// that does not appear in the registry is refused rather than sent: the site
-// answers an unknown model with a silent substitution, so sending one and hoping
-// returns another model's answer under the requested model's name.
 func geminiWebCatalogAlias(model string) string {
 	trimmed := strings.TrimSpace(strings.ToLower(model))
 	trimmed = strings.TrimPrefix(trimmed, "gemini-")
@@ -241,8 +180,6 @@ func geminiWebCatalogAlias(model string) string {
 	return strings.Join(tokens, "-")
 }
 
-// geminiWebModelMatches reports whether a registry entry is the model a catalog
-// id names.
 func geminiWebModelMatches(model geminiWebModel, alias string) bool {
 	if alias == "" {
 		return false
@@ -260,9 +197,6 @@ func geminiWebModelMatches(model geminiWebModel, alias string) bool {
 	return false
 }
 
-// geminiWebResolveModel picks the registry entry a request should be answered
-// by. It returns nil when the site does not offer the model, which the caller
-// reports with the list it does offer.
 func geminiWebResolveModel(models []geminiWebModel, requested string) *geminiWebModel {
 	alias := geminiWebCatalogAlias(requested)
 	for i := range models {
@@ -273,8 +207,6 @@ func geminiWebResolveModel(models []geminiWebModel, requested string) *geminiWeb
 	return nil
 }
 
-// geminiWebAvailableModels renders the registry's model list for an error
-// message, so a refusal names what the account can actually answer with.
 func geminiWebAvailableModels(models []geminiWebModel) string {
 	names := make([]string, 0, len(models))
 	for _, model := range models {
@@ -322,8 +254,6 @@ func geminiWebComputeCapacity(tierFlags, capFlags []int) (capacity, capacityFiel
 	}
 }
 
-// geminiWebIntList reads a numeric list field, ignoring anything that is not a
-// number. A registry that grows a field here must not fail the turn.
 func geminiWebIntList(value any) []int {
 	items, ok := value.([]any)
 	if !ok {
@@ -338,7 +268,6 @@ func geminiWebIntList(value any) []int {
 	return out
 }
 
-// geminiWebStringAt reads a string field with bounds checking.
 func geminiWebStringAt(arr []any, index int) string {
 	if index < 0 || index >= len(arr) {
 		return ""
@@ -347,7 +276,6 @@ func geminiWebStringAt(arr []any, index int) string {
 	return value
 }
 
-// geminiWebIntAt reads a numeric field with bounds checking.
 func geminiWebIntAt(arr []any, index int) (int, bool) {
 	if index < 0 || index >= len(arr) {
 		return 0, false
@@ -356,9 +284,6 @@ func geminiWebIntAt(arr []any, index int) (int, bool) {
 	return int(value), ok
 }
 
-// geminiWebParseModelRegistry reads the otAQ7b payload into the model list, the
-// tier flags that decide the capacity field, and the thinking policy that
-// says which levels each model offers.
 func geminiWebParseModelRegistry(payload any) ([]geminiWebModel, []int, []int, bool) {
 	arr, ok := payload.([]any)
 	if !ok || len(arr) <= 15 {
@@ -417,7 +342,6 @@ func geminiWebParseModelRegistry(payload any) ([]geminiWebModel, []int, []int, b
 	return models, tierFlags, capFlags, true
 }
 
-// geminiWebModel is one entry of the account's live model registry.
 type geminiWebModel struct {
 	ID            string
 	Category      string
@@ -438,7 +362,6 @@ type geminiWebModel struct {
 	ThinkingPolicyKnown bool
 }
 
-// geminiWebPayloadAt reads one field of a payload array, bounds-checked.
 func geminiWebPayloadAt(arr []any, index int) any {
 	if index < 0 || index >= len(arr) {
 		return nil
@@ -446,9 +369,6 @@ func geminiWebPayloadAt(arr []any, index int) any {
 	return arr[index]
 }
 
-// geminiWebRequestID mints the _reqid the site expects to increase per call.
-// It only has to be distinctive and increasing, so a counter seeded from the
-// clock is enough.
 func geminiWebRequestID() string {
 	return strconv.FormatInt(geminiWebReqID.Add(7), 10)
 }

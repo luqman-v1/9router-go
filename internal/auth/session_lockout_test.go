@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// lockIP drives a bucket into its first lockout (5 failures).
 func lockTestIP(t *testing.T, ip string) {
 	t.Helper()
 	for range 5 {

@@ -10,10 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Tail sampling keeps the traces an operator diagnoses from — errors and slow
-// turns — in full, and samples routine successes by rate. Settings keys:
-// traceTailSamplingEnabled / traceTailSampleRate / traceTailSlowMs.
-
 func tailSamplingSettings(rate float64) map[string]any {
 	return map[string]any{
 		"traceTailSamplingEnabled": true,

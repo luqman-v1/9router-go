@@ -31,10 +31,6 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	return sendGeminiNative(ctx, client, cfg, apiKey, body, sendBody, isStream, projectID, modelName, apiKeyID)
 }
 
-// geminiNativeRequestBody translates an OpenAI-format body into the
-// Gemini-native body the lane sends — the plain request, the Cloud Code
-// envelope or the Antigravity envelope — and reports whether the request still
-// streams after the lane's own rewrite (an image request never does).
 func geminiNativeRequestBody(ctx context.Context, cfg *providers.ProviderConfig, apiKey string, body []byte, isStream bool, projectID, modelName, apiKeyID string) ([]byte, bool, error) {
 	if projectID != "" {
 		// Body-inspecting tier resolution (upstream getModelUpstreamId): an
@@ -394,10 +390,6 @@ func ForwardGeminiContinuation(ctx context.Context, client *http.Client, cfg *pr
 	return sendGeminiNative(ctx, client, cfg, apiKey, body, injectGeminiContinuationToken(sendBody, continuationToken), isStream, projectID, modelName, apiKeyID)
 }
 
-// injectGeminiContinuationToken adds continuationToken to a Gemini-native body:
-// inside request for the Cloud Code / Antigravity envelopes, at the top level
-// for a plain Gemini body. Every other member keeps its original bytes — a
-// thought signature must never be re-encoded.
 func injectGeminiContinuationToken(geminiBody []byte, token string) []byte {
 	if token == "" {
 		return geminiBody

@@ -12,16 +12,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// workerBaseURL is the service that maps a shortId onto its tunnel URL, which
-// is what makes the public URL stable while the quick tunnel's own hostname
-// rotates. Overridable through the `tunnelWorkerUrl` setting so an operator
-// can self-host the mapping service instead of depending on the default.
-//
-// It is a variable rather than read from settings on every call because
-// registerURL runs on the tunnel's hot path — including on every URL rotation —
-// and a settings read per registration would put a database query between the
-// operator's tunnel and its public URL. The value is refreshed by
-// SetWorkerURL when the operator changes it.
 var workerBaseURL = "https://abc-tunnel.us"
 
 // SetWorkerURL replaces the mapping service the tunnel registers with. An
@@ -113,9 +103,6 @@ type EnableResult struct {
 	AlreadyRun bool   `json:"alreadyRunning,omitempty"`
 }
 
-// service holds the in-process tunnel state. It is a singleton because there
-// is exactly one cloudflared per gateway: two would race for the same origin
-// port and the same registered shortId.
 type service struct {
 	mu sync.Mutex
 
@@ -167,8 +154,6 @@ func (s *service) cancelled() bool {
 	return s.cancelToken.cancelled
 }
 
-// localPort is the origin cloudflared forwards to. The gateway's own port is
-// the only correct answer: the tunnel exists to expose this process.
 func localPort() int {
 	if p := config.LoadConfig().Port; p > 0 {
 		return p

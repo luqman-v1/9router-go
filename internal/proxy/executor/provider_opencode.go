@@ -158,16 +158,6 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	return jsonResponse(req.Ctx, w, bytes.NewReader(data), req.TranslateResp, req.ResponseBuf)
 }
 
-// forwardOpencodeResponses serves a model whose only live API is the
-// inference gate's /responses endpoint. A Chat Completions body is converted
-// here rather than forwarded: the gate's chat adapter turns a `tool` message
-// into a function_call_output it cannot fill, so every tool round-trip fails
-// `input/N/output: must be string; must be array` while the Responses body
-// carries the result in output[] and validates.
-//
-// responsesURL is the lane URL derived from the provider's own base
-// (opencodeInferenceBase for the free lane, opencodeGoInferenceBase for free
-// ids reached through the go provider).
 func opencodeInferenceBase(base string) string {
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimSuffix(base, "/chat/completions")
@@ -185,11 +175,6 @@ func opencodeInferenceBase(base string) string {
 	}
 }
 
-// opencodeMessagesInferenceBase keeps a zen-layout base URL on the legacy
-// /inference/v1 prefix: the v2 gate's /inference/openai/v1 surface has no
-// /messages route (404), while the legacy prefix still serves Claude
-// Messages. Mirrors opencodeInferenceBase, keyed off the prefix rather than
-// the host.
 func opencodeMessagesInferenceBase(base string) string {
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimSuffix(base, "/chat/completions")
@@ -222,11 +207,6 @@ func opencodeChatURL(base string) string {
 	return base
 }
 
-// isOpencodeFreeModel reports whether a bare model id belongs to the OpenCode
-// free tier. Keyed zen requests for these ids answer 403 ("free tier can only
-// be used from within OpenCode"), so the zen lane forwards them to the
-// keyless /inference/v1 gate with public credentials. The source of truth is
-// the curated registry and -free suffix matching (providers.IsOpencodeFreeTierModel).
 func isOpencodeFreeModel(cleanModel string) bool {
 	base := cleanModel
 	if parenIdx := strings.IndexByte(base, '('); parenIdx != -1 {

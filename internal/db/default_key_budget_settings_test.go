@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// The defaultKeyBudgetMicros / defaultKeyBudgetPeriod settings pair
-// (issue #2724) is stored as raw JSON in the settings row and parsed through
-// the per-section applies. A field on SettingsData without an apply case reads
-// back as its zero value even though UpdateSettingsRaw stored it — these tests
-// pin the parse case through the real write/read path.
-
 func TestDefaultKeyBudgetSettingsRoundTrip(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	defer cleanup()

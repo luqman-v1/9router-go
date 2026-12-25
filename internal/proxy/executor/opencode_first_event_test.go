@@ -16,7 +16,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// bodyFunc adapts a function to io.ReadCloser so a test can script reads.
 type bodyFunc struct {
 	read  func([]byte) (int, error)
 	close func() error
@@ -34,8 +33,6 @@ func readerBody(s string) io.ReadCloser {
 	return io.NopCloser(strings.NewReader(s))
 }
 
-// sseResponse wraps body in a 200 response carrying the SSE content type, which
-// is what the gate keys on.
 func sseResponse(body io.ReadCloser) *http.Response {
 	return &http.Response{
 		StatusCode: http.StatusOK,

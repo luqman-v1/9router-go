@@ -11,23 +11,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Ledger retention actions.
-//
-// These are deliberately separate from /prune above, which trims requestDetails
-// — diagnostics nothing bills from, and therefore something the background loop
-// is allowed to do on its own. usageHistory is the billing ledger: it is what a
-// per-key tokenQuota is measured from and what the `all` usage period reports, so
-// a deletion there is an operator's explicit act with a visible size attached,
-// never a side effect of pressing "Prune Expired Records".
-//
-// The retention *window* is a setting (usageHistoryRetentionDays), so the
-// background loop can honour it; the *action* here takes the window from the
-// request body and falls back to that setting, which lets an operator do a
-// one-off trim without changing configuration.
-
-// ledgerDaysCeiling bounds the window a request may name. It exists so a typo
-// in the ?days parameter cannot be read as "delete nothing" — a nonsense value is
-// refused rather than silently rounded into a no-op that looks like success.
 const ledgerDaysCeiling = 36500 // 100 years
 
 var (
@@ -46,12 +29,6 @@ type pruneUsageRequest struct {
 	Before string `json:"before"`
 }
 
-// HandlePruneUsageHistory handles POST /api/settings/database/prune-usage.
-//
-// ?dryRun=1 reports what would be removed without removing it. The dry run is
-// the point of the endpoint's shape: an operator about to delete millions of
-// billing rows can see the row count, the window and the token total that will
-// be carried into per-key budgets before committing to it.
 func (h *DashboardHandler) HandlePruneUsageHistory(w http.ResponseWriter, r *http.Request) {
 	if h.Repo == nil {
 		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "database repo unavailable")
@@ -98,10 +75,6 @@ func (h *DashboardHandler) HandlePruneUsageHistory(w http.ResponseWriter, r *htt
 	})
 }
 
-// ledgerRetention resolves the window the request asks for: its own body or
-// query parameter first, then the configured setting, and only then the
-// dashboard's default. A request that names neither is not an error — it means
-// "use my configured window", which is what the button next to the setting sends.
 func (h *DashboardHandler) ledgerRetention(r *http.Request) (time.Duration, error) {
 	days, err := requestedLedgerDays(r)
 	if err != nil {
@@ -118,10 +91,6 @@ func (h *DashboardHandler) ledgerRetention(r *http.Request) (time.Duration, erro
 	return time.Duration(days) * 24 * time.Hour, nil
 }
 
-// requestedLedgerDays reads the days parameter, which may arrive either as the
-// JSON body the SPA posts or as a query parameter a script uses. The query
-// parameter wins when both are present so a caller can override a saved body
-// without rewriting it.
 func requestedLedgerDays(r *http.Request) (int, error) {
 	if raw := r.URL.Query().Get("days"); raw != "" {
 		return parseLedgerDays(raw)
@@ -165,11 +134,6 @@ func validateLedgerDays(days int) error {
 	return nil
 }
 
-// daysFromBefore turns an explicit cutoff into the equivalent "older than N days"
-// window the repository takes, so both request forms share one code path and one
-// boundary rule. The derived window is validated against the same ceiling as a
-// literal day count, so an ancient date cannot ask for a scan the ceiling exists
-// to bound.
 func daysFromBefore(before string) (int, error) {
 	when, err := time.Parse(time.RFC3339, before)
 	if err != nil {
@@ -200,8 +164,6 @@ func isDryRun(r *http.Request) bool {
 	return false
 }
 
-// decodeOptionalJSON unmarshals r.Body into v when a body was supplied, leaving
-// v untouched and returning false when the body was empty.
 func decodeOptionalJSON(r *http.Request, v any) bool {
 	if r.Body == nil {
 		return false

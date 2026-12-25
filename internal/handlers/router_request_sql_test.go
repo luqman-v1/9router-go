@@ -20,9 +20,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// sqlCountDriver counts executed statements containing a substring, so a test
-// can assert exactly how much SQLite work one request costs. It sits directly
-// under database/sql (no stmt cache), so each logical call lands here once.
 type sqlCountDriver struct {
 	inner driver.Driver
 	dsn   string

@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// secretDetectorSamples carries one credential per secret detector, each
-// assembled from two literals so the file never carries a whole credential
-// shape: GitHub push protection scans every push, and it reads a test fixture
-// exactly as it reads a live key. Splitting costs nothing here — the engine
-// sees the same bytes either way.
 var secretDetectorSamples = []struct {
 	name     string
 	text     string

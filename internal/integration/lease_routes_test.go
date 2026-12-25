@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// absentDataDir is an absolute path that has no desktop install, so the
-// broker is guaranteed absent on every host.
 func absentDataDir(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "no-desktop-install")

@@ -17,8 +17,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// --- P3: session identity -------------------------------------------------
-
 // TestFreePiSessionID_IsStablePerAccountNotPerConnection is the core of the
 // single-session design: two dashboard connections for one account, and any
 // number of processes, must all compute the SAME id. Minting one per connection
@@ -70,8 +68,6 @@ func TestFreePiAccountKey_PrefersJWTSubject(t *testing.T) {
 		t.Errorf("fallback account key = %q, want a sha256 prefix (never the raw secret)", got)
 	}
 }
-
-// --- P3: 409 recovery -----------------------------------------------------
 
 // freePiRecoveryEnv wires a fake upstream that answers 409 on the first chat
 // call, the given status on /session/reset, and 200 afterwards.
@@ -310,8 +306,6 @@ func TestFreePiForward_LeaseIsAcquiredAndReleased(t *testing.T) {
 	}
 }
 
-// --- P3: cooldown bookkeeping --------------------------------------------
-
 func TestFreePiResetCooldownIsBounded(t *testing.T) {
 	resetFreePiCooldownsForTest()
 
@@ -350,15 +344,11 @@ func TestFreePiResetCooldownIsBounded(t *testing.T) {
 	}
 }
 
-// --- helpers --------------------------------------------------------------
-
 // asUpstreamError unwraps to the *proxy.UpstreamError the fallback layer
 // branches on. It uses errors.As so a wrapped error still reports its status.
 func asUpstreamError(err error, target **proxy.UpstreamError) bool {
 	return errors.As(err, target)
 }
-
-// --- P3: origin derivation ------------------------------------------------
 
 // TestFreePiOrigin pins the sibling-route derivation. Getting this wrong is
 // expensive in a specific way: with the provider pointed at a stub or mirror,
@@ -395,9 +385,6 @@ func TestFreePiOrigin(t *testing.T) {
 	}
 }
 
-// --- P3: dead credential --------------------------------------------------
-
-// freePiExpiringToken builds a JWT-shaped credential with a chosen `exp`.
 func freePiExpiringToken(t *testing.T, sub string, exp time.Time) string {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{"sub": sub, "exp": exp.Unix()})
@@ -486,8 +473,6 @@ func TestFreePiForward_OpaqueTokenIsNotRefusedLocally(t *testing.T) {
 		t.Error("an opaque credential was refused locally instead of being sent upstream")
 	}
 }
-
-// --- rotation: a conversation locked by another account --------------------
 
 // freePiConversationLockBody is the refusal upstream returns when a conversation
 // opened under one account is replayed on another. It is prose, not a code: the
@@ -834,10 +819,6 @@ func TestFreePiOwnershipRecoveryFreesSlotOnFreshSession409(t *testing.T) {
 	}
 }
 
-// freePiOwnershipRefusalBody is the refusal as free-pi actually serves it: an
-// ordinary chat.completion whose message content is the notice, with
-// finish_reason "stop" and zero usage. The status is 200, which is why the
-// status switch in ForwardFreePi cannot see it.
 const freePiOwnershipRefusalBody = `{
   "id": "chatcmpl-freepi-abc123",
   "object": "chat.completion",
@@ -1010,9 +991,6 @@ func TestFreePiOwnershipRefusalTwiceStillFails(t *testing.T) {
 	}
 }
 
-// freePiOwnershipRefusalSSE is the streamed shape of the refusal, as observed
-// in production usage history: the notice as one delta, a stop chunk with zero
-// usage, then [DONE]. The client receives it as a normal-looking completion.
 const freePiOwnershipRefusalSSE = "data: {\"id\":\"chatcmpl-freepi-stream\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"This conversation belongs to another Freepi account. Sharing or rotating accounts isn't allowed; use one account per person.\"},\"finish_reason\":null}]}\n" +
 	"\n" +
 	"data: {\"id\":\"chatcmpl-freepi-stream\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0}}\n" +

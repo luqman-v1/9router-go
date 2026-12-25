@@ -281,8 +281,6 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 	return err
 }
 
-// handleClaudeMessagesNonStream handles non-streaming Claude Messages responses,
-// translating Claude JSON to OpenAI JSON when the downstream client is an OpenAI client.
 func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {

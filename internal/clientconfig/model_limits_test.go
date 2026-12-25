@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// itoa lives in backup_test.go and is reused here.
-
-// The connect flow resolves each model's published capacity and hands it over
-// in Options.ModelLimits; these tests pin what every adapter does with it —
-// including that an unknown model leaves each config exactly as before.
-
 func TestCodexWritesLimitKeysAsIntegers(t *testing.T) {
 	home := t.TempDir()
 	path := codexPaths(home).Files[0].Path

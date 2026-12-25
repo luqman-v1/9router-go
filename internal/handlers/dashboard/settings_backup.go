@@ -22,47 +22,29 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Automatic database snapshots (9router-pro pro.3/pro.5): a safety copy is
-// taken before every import, and a full snapshot is written once a day while
-// autoBackupEnabled is on. Backend only — the snapshot files live under the
-// data dir; the retention knobs ride the settings row.
-
-// backupsDirName is the directory under the data dir that holds snapshots.
 const backupsDirName = "backups"
 
-// The snapshot kind rides in the filename, so retention counts per kind and
-// an operator can tell a daily backup from a pre-import safety copy.
 const (
 	snapshotPrefixDaily  = "9router-daily-"
 	snapshotPrefixSafety = "9router-safety-"
 )
 
-// safetySnapshotKeep is how many pre-import safety snapshots survive: the
-// two imports before the current one, which is what a "my last restore went
-// wrong" moment needs.
 const safetySnapshotKeep = 3
 
-// defaultAutoBackupKeep is the daily-snapshot retention when the operator has
-// not chosen a number.
 const defaultAutoBackupKeep = 7
 
-// snapshotDir returns the directory snapshots are written to.
 func snapshotDir() string {
 	return filepath.Join(config.ResolveDataDir(), backupsDirName)
 }
 
 var snapshotMu sync.Mutex
 
-// writeSnapshot exports the database into one snapshot file carrying prefix
-// and prunes that kind's older files down to keep. It returns the path
-// written.
 func (h *DashboardHandler) writeSnapshot(ctx context.Context, prefix string, keep int) (string, error) {
 	snapshotMu.Lock()
 	defer snapshotMu.Unlock()
 	return h.writeSnapshotLocked(ctx, prefix, keep)
 }
 
-// The caller holds snapshotMu, including across a following restore.
 func (h *DashboardHandler) writeSnapshotLocked(ctx context.Context, prefix string, keep int) (string, error) {
 	payload, err := h.exportDatabase(ctx)
 	if err != nil {
@@ -83,8 +65,6 @@ func (h *DashboardHandler) writeSnapshotLocked(ctx context.Context, prefix strin
 	return createSnapshot(dir, prefix, names, keep, body, os.Link)
 }
 
-// Once the clock repeats or rolls back, persist write order in the suffix
-// across restarts. The leading date still identifies the actual UTC day.
 func nextSnapshotSequence(names []snapshotFile, stamp string) (uint64, error) {
 	if len(names) == 0 {
 		return 0, nil
@@ -247,7 +227,6 @@ func RunAutoBackupPass(ctx context.Context, repo *db.Repo) (int, error) {
 	return autoBackupPass(ctx, &DashboardHandler{Repo: repo}, repo)
 }
 
-// autoBackupPass is one daily-snapshot attempt.
 func autoBackupPass(ctx context.Context, h *DashboardHandler, repo *db.Repo) (int, error) {
 	settings, err := repo.GetSettings()
 	if err != nil || settings == nil || !settings.AutoBackupEnabled {
@@ -267,8 +246,6 @@ func autoBackupPass(ctx context.Context, h *DashboardHandler, repo *db.Repo) (in
 	return 1, nil
 }
 
-// todaySnapshotExists reports whether a snapshot carrying today's UTC date
-// already exists, keyed off the filename's leading timestamp.
 func todaySnapshotExists(prefix string) bool {
 	today := time.Now().UTC().Format("20060102")
 	dir := snapshotDir()
@@ -284,7 +261,6 @@ func todaySnapshotExists(prefix string) bool {
 	return false
 }
 
-// Older versions wrote directly to the final path. Ignore interrupted exports.
 func completeSnapshot(path string) (complete bool) {
 	f, err := os.Open(path)
 	if err != nil {

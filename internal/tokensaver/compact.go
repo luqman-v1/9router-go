@@ -158,16 +158,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 	return out, result
 }
 
-// computeCompactionCutoff determines the item index before which items are eligible
-// for compaction. Everything from cutoffIndex to len(items)-1 belongs to the
-// protected recent turns and is never compacted.
-//
-// Turn counting is message-level: each assistant or user message going backwards
-// from the end counts as one boundary. With preserveTurns = 2, the two most recent
-// assistant/user messages mark the protected window — everything at and after the
-// earlier of those two is preserved. This is not a count of complete user→assistant
-// turn pairs; it is a count of message boundaries. Callers that want to protect N
-// full user/assistant pairs should pass PreserveRecentTurns = 2*N.
 func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 	n := len(items)
 	if n <= 1 {
@@ -211,9 +201,6 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 	return cutoff
 }
 
-// isToolResultItem reports whether the item is a tool result in any wire shape
-// the compactor understands: the OpenAI Chat `tool` role, the Responses
-// `function_call_output` item, or the Claude `tool_result` block role.
 func isToolResultItem(msg map[string]any) bool {
 	if msgType, _ := msg["type"].(string); msgType == "function_call_output" {
 		return true
@@ -233,9 +220,6 @@ func isToolResultItem(msg map[string]any) bool {
 	return role == "tool"
 }
 
-// assistantRequestsTools reports whether the message asked for the tool results
-// that follow it, in any wire shape: OpenAI `tool_calls`, Responses
-// `function_call`, or a Claude `tool_use` block.
 func assistantRequestsTools(msg map[string]any) bool {
 	if msgType, _ := msg["type"].(string); msgType == "function_call" {
 		return true
@@ -259,8 +243,6 @@ func assistantRequestsTools(msg map[string]any) bool {
 	return false
 }
 
-// compactMessageToolOutputs compacts large tool results in a message item.
-// Handles OpenAI tool role, Responses function_call_output, and Claude tool_result.
 func compactMessageToolOutputs(msg map[string]any) (int, int) {
 	compacted := 0
 	compactedBytes := 0

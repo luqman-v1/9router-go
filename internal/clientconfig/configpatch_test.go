@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// X1–X5: the cross-format half of §7.4.
-
 // X1: the byte-for-byte invariant, mechanically. For each format the sample has
 // a head comment, a mid comment, a tail comment, and a value to replace; the
 // assertion is that everything outside the replaced span is identical, without

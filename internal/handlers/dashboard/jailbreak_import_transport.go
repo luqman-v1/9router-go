@@ -13,20 +13,6 @@ import (
 	"time"
 )
 
-// githubETagCache holds one fetched body per URL so the next fetch can be
-// conditional.
-//
-// The GitHub API tags the tree listing and each raw file with an ETag, and a
-// 304 costs nothing against the hourly quota. The cache is what turns that into
-// a quota saving: without a stored body to fall back on, a 304 is an empty
-// response and the caller would store an empty prompt.
-//
-// It is bounded — githubETagCacheMax entries, oldest written dropped first — and
-// it lives in memory only. It is a cache, not a store: the authoritative copy of
-// every preset is in the database, so a restart re-fetches and the worst case is
-// one pass that spends quota the cache would have saved. An unbounded map keyed
-// by a URL the operator controls is a memory leak with a schedule, which is why
-// the bound and the eviction exist.
 const githubETagCacheMax = 4096
 
 type githubETagEntry struct {
@@ -35,10 +21,6 @@ type githubETagEntry struct {
 	seenUnix int64
 }
 
-// cacheGet reports the stored entry for a URL, or ok=false when none is held.
-// One lookup returns both halves, because a caller that needed two would either
-// race (an entry evicted between the two reads) or take the lock twice for one
-// answer.
 func (imp *jailbreakImporter) cacheGet(u string) (body string, etag string, ok bool) {
 	if imp.etagCache == nil {
 		return "", "", false
@@ -52,10 +34,6 @@ func (imp *jailbreakImporter) cacheGet(u string) (body string, etag string, ok b
 	return e.body, e.etag, true
 }
 
-// cachePut stores a body under its URL and evicts the oldest entry when the
-// cache is full. Eviction is by write order, not by use: a collection is fetched
-// in the same order every pass, so recency of use adds nothing and a clock read
-// per entry costs more than it saves.
 func (imp *jailbreakImporter) cachePut(u, etag, body string) {
 	imp.etagMu.Lock()
 	defer imp.etagMu.Unlock()
@@ -76,24 +54,14 @@ func (imp *jailbreakImporter) cachePut(u, etag, body string) {
 	imp.etagCache[u] = githubETagEntry{etag: etag, body: body, seenUnix: time.Now().Unix()}
 }
 
-// CacheStats reports the ETag cache's size, for the persona panel and for tests.
 func (imp *jailbreakImporter) CacheStats() (entries int, max int) {
 	imp.etagMu.RLock()
 	defer imp.etagMu.RUnlock()
 	return len(imp.etagCache), githubETagCacheMax
 }
 
-// jailbreakImportCandidate keeps prompt files and drops repository furniture:
-// dot-directories such as .github, and the README that describes a collection
-// rather than being one of its prompts.
-// jailbreakImportExtensions are the file extensions a prompt collection may
-// use. `.md` and `.txt` cover almost everything, but L1B3RT4S ships its whole
-// library as `.mkd` — a Markdown shorthand several collections use — and a
-// candidate filter that did not know it imported 1 file out of that
-// repository's 44.
 var jailbreakImportExtensions = []string{".md", ".markdown", ".mdown", ".mkd", ".txt"}
 
-// jailbreakImportCandidate keeps prompt files and drops repository furniture.
 func jailbreakImportCandidate(p string) bool {
 	for _, seg := range strings.Split(p, "/") {
 		if strings.HasPrefix(seg, ".") {
@@ -114,9 +82,6 @@ func jailbreakImportCandidate(p string) bool {
 	return false
 }
 
-// errJailbreakEmptyPrompt marks a file whose content is blank: the operator
-// picked a file with nothing in it, which is their mistake rather than a
-// server fault.
 var errJailbreakEmptyPrompt = errors.New("prompt is empty")
 
 func (imp *jailbreakImporter) rawURL(src githubJailbreakSource, ref, p string) string {
@@ -185,14 +150,6 @@ func (imp *jailbreakImporter) getJSON(ctx context.Context, u string, out any) er
 	return nil
 }
 
-// fetchText GETs u and returns at most limit bytes. A body past the limit is an
-// error rather than a truncation: half a prompt would inject half a rule.
-//
-// A body the server tagged with an ETag is cached, and the next fetch of the
-// same URL sends If-None-Match. A 304 answers from the cache and costs nothing
-// against the quota; a 200 replaces it. Without this, every pass of every
-// collection re-downloads every file, and the quota a token buys is spent on
-// bytes that have not changed.
 func (imp *jailbreakImporter) fetchText(ctx context.Context, u string, limit int64) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -241,8 +198,6 @@ func (imp *jailbreakImporter) fetchText(ctx context.Context, u string, limit int
 	return text, nil
 }
 
-// fetchBytes is fetchText with the content type kept, so the caller can tell a
-// prompt from a page that happens to be at the end of a URL.
 func (imp *jailbreakImporter) fetchBytes(ctx context.Context, u string, limit int64) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {

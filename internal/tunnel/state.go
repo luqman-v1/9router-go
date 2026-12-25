@@ -145,10 +145,6 @@ func LoadState() *State {
 	return &st
 }
 
-// previousURL and rotatedAt read the rotation fields off a state that may be
-// absent. A gateway that has never run a tunnel has no state file, and the
-// status handler still has to answer — a nil check at each call site is the
-// kind of thing that gets forgotten on the next field added.
 func (s *State) previousURL() string {
 	if s == nil {
 		return ""

@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"crypto/rand"
 	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
@@ -64,10 +66,6 @@ func directoryProjectID(dir string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
-// gitProjectID mirrors the git branch of Project.resolve: walk up from dir to
-// the first .git marker, then prefer the cached `opencode` id file in the git
-// common directory, then the origin remote, then the directory hash of the
-// repository root. It returns "" when no .git marker exists at or above dir.
 func gitProjectID(dir string) string {
 	for {
 		marker := filepath.Join(dir, ".git")
@@ -95,9 +93,6 @@ func gitProjectID(dir string) string {
 	}
 }
 
-// cachedGitProjectID reads the id file Project.resolve caches in the git
-// common directory (a file named "opencode" holding the previously resolved
-// project id).
 func cachedGitProjectID(commonDir string) string {
 	raw, err := os.ReadFile(filepath.Join(commonDir, "opencode"))
 	if err != nil {
@@ -110,9 +105,6 @@ func cachedGitProjectID(commonDir string) string {
 	return value
 }
 
-// gitCommonDir resolves a .git file (linked worktree) to the git common
-// directory holding config. It falls back to the gitdir itself when the
-// commondir link cannot be read.
 func gitCommonDir(marker string) string {
 	raw, err := os.ReadFile(marker)
 	if err != nil {
@@ -141,7 +133,6 @@ func gitCommonDir(marker string) string {
 
 var remoteOriginRe = regexp.MustCompile(`(?m)^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(.+)$`)
 
-// remoteOriginURL extracts the origin remote URL from git config text.
 func remoteOriginURL(configText string) string {
 	m := remoteOriginRe.FindStringSubmatch(configText)
 	if m == nil {
@@ -152,10 +143,6 @@ func remoteOriginURL(configText string) string {
 
 var scpLikeRemoteRe = regexp.MustCompile(`^([^@/:]+@)?([^/:]+):(.+)$`)
 
-// normalizeGitRemoteURL mirrors Project.resolve's url()/parts(): a URL yields
-// its hostname and path (file: URLs yield nothing), an scp-like ssh remote
-// yields host and path; the pair is joined lower-cased with the ".git" suffix
-// and trailing slashes stripped.
 func normalizeGitRemoteURL(raw string) string {
 	input := strings.TrimSpace(raw)
 	if input == "" {
@@ -179,4 +166,82 @@ func normalizeGitRemoteURL(raw string) string {
 		return ""
 	}
 	return strings.ToLower(host) + "/" + path
+}
+
+// Rotated projects: the gate accounts free quota per x-opencode-project as
+// well as per session (see OpenCodeProjectID). Measured live 2026-12-24: with
+// the installation project spent, every free model answered 429 even after a
+// fresh session, while the same request shape on a fresh project id (a fresh
+// data directory) answered 200 on the same egress. Session rotation therefore
+// registers a fresh project for the fresh session here, and
+// BuildOpenCodeHeaders prefers it over the installation project until the
+// session is retired. A project the caller pinned explicitly still wins.
+var (
+	openCodeRotatedMu       sync.Mutex
+	openCodeRotatedProjects = make(map[string]string)
+	openCodeRotatedOrder    []string
+)
+
+const openCodeRotatedProjectLimit = 1024
+
+// OpenCodeProjectForSession returns the rotated project registered for the
+// session id (in the translated form it travels on the wire), or "" when the
+// session has no rotation registered.
+func OpenCodeProjectForSession(session string) string {
+	key := strings.TrimSpace(session)
+	if key == "" {
+		return ""
+	}
+	openCodeRotatedMu.Lock()
+	defer openCodeRotatedMu.Unlock()
+	return openCodeRotatedProjects[TranslateOpenCodeSessionID(key, "")]
+}
+
+// RotateOpenCodeProjectForSession mints a fresh project for freshSession,
+// drops any project registered for failedSession, and returns the fresh
+// project's id. Re-rotating onto a session that already has one keeps it, so
+// a lost rotation race does not burn a second bucket.
+func RotateOpenCodeProjectForSession(failedSession, freshSession string) string {
+	freshKey := TranslateOpenCodeSessionID(strings.TrimSpace(freshSession), "")
+	failedKey := TranslateOpenCodeSessionID(strings.TrimSpace(failedSession), "")
+
+	openCodeRotatedMu.Lock()
+	defer openCodeRotatedMu.Unlock()
+	removeRotatedProjectOrder(failedKey)
+	delete(openCodeRotatedProjects, failedKey)
+	if project, ok := openCodeRotatedProjects[freshKey]; ok {
+		return project
+	}
+	var raw [20]byte
+	_, _ = rand.Read(raw[:])
+	project := hex.EncodeToString(raw[:])
+	openCodeRotatedProjects[freshKey] = project
+	openCodeRotatedOrder = append(openCodeRotatedOrder, freshKey)
+	for len(openCodeRotatedOrder) > openCodeRotatedProjectLimit {
+		oldest := openCodeRotatedOrder[0]
+		openCodeRotatedOrder = openCodeRotatedOrder[1:]
+		delete(openCodeRotatedProjects, oldest)
+	}
+	return project
+}
+
+func removeRotatedProjectOrder(key string) {
+	out := openCodeRotatedOrder[:0]
+	for _, k := range openCodeRotatedOrder {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	openCodeRotatedOrder = out
+}
+
+// hasRawOpenCodeProject reports whether the caller pinned x-opencode-project
+// explicitly; a pin wins over both the installation and rotated projects.
+func hasRawOpenCodeProject(rawHeaders map[string]string) bool {
+	for k, v := range rawHeaders {
+		if strings.EqualFold(k, "x-opencode-project") && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }

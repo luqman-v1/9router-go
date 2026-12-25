@@ -8,7 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Direct Win32 calls bypass os.OpenFile's extended-length path handling.
 func appLogWindowsPath(path string) string {
 	path = filepath.FromSlash(path)
 	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `\??\`) {
@@ -24,7 +23,6 @@ func appLogWindowsPath(path string) string {
 	return `\\?\` + abs
 }
 
-// Unlike os.Rename, MoveFileEx without REPLACE_EXISTING cannot overwrite an archive.
 func renameAppLog(path, archive string) bool {
 	from, err := windows.UTF16PtrFromString(appLogWindowsPath(path))
 	if err != nil {

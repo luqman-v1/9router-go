@@ -439,8 +439,6 @@ func TestFitToolNames_LegacyFunctions(t *testing.T) {
 	}
 }
 
-// wantHashAlias is the OmniRoute #20258 alias of orig: the first 51 chars of
-// the sanitized name, "_", then the first 12 hex chars of sha256(original).
 func wantHashAlias(t *testing.T, orig string) string {
 	t.Helper()
 	safe := strings.Map(func(r rune) rune {
@@ -777,7 +775,6 @@ func TestFitToolNamesForProvider_RestoreResponse(t *testing.T) {
 	}
 }
 
-// isHex reports whether s is non-empty lowercase hex.
 func isHex(s string) bool {
 	if s == "" {
 		return false

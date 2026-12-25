@@ -23,9 +23,6 @@ type callbackRelayEntry struct {
 	at        time.Time
 }
 
-// callbackRelay bridges browser OAuth redirects (/callback on localhost) to
-// cross-origin dashboard tabs (e.g. http://127.0.0.1:<port>/dashboard) where
-// localStorage, BroadcastChannel, and COOP-severed window.opener cannot reach.
 type callbackRelay struct {
 	mu      sync.Mutex
 	entries map[string]callbackRelayEntry
@@ -108,8 +105,6 @@ func (r *callbackRelay) take(state string) (callbackRelayEntry, bool) {
 	return entry, true
 }
 
-// bindReconnect records that state was issued by an authorized reconnect flow
-// for connectionID. It is consumed by takeReconnect at exchange time.
 func (r *callbackRelay) bindReconnect(state, connectionID string) {
 	if state == "" || connectionID == "" {
 		return
@@ -138,8 +133,6 @@ func (r *callbackRelay) bindReconnect(state, connectionID string) {
 	r.reconnect[state] = reconnectFlowEntry{connectionID: connectionID, at: now}
 }
 
-// takeReconnect returns the connection id a state was bound to, consuming the
-// binding so a state cannot be replayed.
 func (r *callbackRelay) takeReconnect(state string) (string, bool) {
 	if state == "" {
 		return "", false
@@ -158,9 +151,6 @@ func (r *callbackRelay) takeReconnect(state string) (string, bool) {
 	return entry.connectionID, true
 }
 
-// extractCallbackRaw mirrors web/src/lib/oauth-handoff.ts:parseCallbackURL
-// so single-code redirects return the bare token while multi-param bundles
-// preserve the full query string for per-provider parsers.
 func extractCallbackRaw(q url.Values, rawQuery string) string {
 	code := firstNonEmpty(q.Get("code"), q.Get("access_token"), q.Get("token"), q.Get("refreshToken"), q.Get("refresh_token"))
 	extra := 0
@@ -185,12 +175,6 @@ func extractCallbackRaw(q url.Values, rawQuery string) string {
 	return strings.TrimLeft(rawQuery, "?#&")
 }
 
-// callbackPage is a self-contained OAuth landing page. Providers redirect the
-// user's browser here (e.g. /callback?code=... or /callback#access_token=...)
-// after login; there is no server-side session, so the page extracts the
-// values client-side and asks the user to paste them into the dashboard modal.
-// Served without API key (browsers carry none). All DOM writes use
-// textContent — query values are never injected as HTML (XSS-safe).
 const callbackPage = `<!DOCTYPE html>
 <html lang="id">
 <head>
@@ -313,8 +297,6 @@ ol li{margin:4px 0}
 </body>
 </html>`
 
-// HandleCallbackPage serves the public OAuth landing page.
-// GET /callback — no auth required (provider redirects carry no API key).
 func (h *OAuthHandler) HandleCallbackPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -343,10 +325,6 @@ func (h *OAuthHandler) HandleCallbackPage(w http.ResponseWriter, r *http.Request
 	_, _ = w.Write([]byte(callbackPage))
 }
 
-// HandleCallbackResult pops a server-recorded /callback payload for an OAuth
-// state so cross-origin dashboard tabs (e.g. 127.0.0.1 vs localhost) still
-// receive loopback callbacks even when storage and window.opener are isolated.
-// GET /api/oauth/callback-result?state=...
 func (h *OAuthHandler) HandleCallbackResult(w http.ResponseWriter, r *http.Request) {
 	state := strings.TrimSpace(r.URL.Query().Get("state"))
 	if state == "" {

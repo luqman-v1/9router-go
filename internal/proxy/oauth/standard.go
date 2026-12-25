@@ -49,8 +49,6 @@ func truncateBody(b []byte) string {
 	return string(b)
 }
 
-// doFormRefresh performs a standard form-urlencoded POST to a token endpoint
-// and returns the parsed TokenResult.
 func doFormRefresh(ctx context.Context, client *http.Client, tokenURL string, vals url.Values) (*TokenResult, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", tokenURL, strings.NewReader(vals.Encode()))
 	if err != nil {

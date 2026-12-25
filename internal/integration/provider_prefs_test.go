@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// providerPrefsBody is a chat request carrying the request-level provider
-// routing object.
 func providerPrefsBody(model string, prefs map[string]any) map[string]any {
 	return map[string]any{
 		"model":    model,

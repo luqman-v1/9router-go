@@ -16,14 +16,8 @@ import (
 // responses strip it), so a test pass cannot be forged through the API.
 const SSOLastTestOKKey = "ssoLastTestOk"
 
-// defaultSAMLIssuer is the SP entity ID the SAML test endpoint answers with
-// when the operator left samlIssuer blank. The fingerprint uses the resolved
-// value, so the test endpoint and the gate always hash the same bytes.
 const defaultSAMLIssuer = "urn:9router:sp"
 
-// isSSOOnlyMode reports whether an authMode rejects password login. Those
-// are the modes where a broken IdP configuration locks the operator out,
-// so the gate applies; "password" and an unset mode never do.
 func isSSOOnlyMode(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "sso", "saml", "oidc":
@@ -32,10 +26,6 @@ func isSSOOnlyMode(mode string) bool {
 	return false
 }
 
-// idpSettingKeys are the fields whose value decides whether SSO login works
-// at all. Editing one while the instance is already SSO-only can lock out
-// password login exactly like a blind mode switch can, so the gate fires on
-// their presence too (9router-pro v0.5.109-pro.16).
 var idpSettingKeys = []string{
 	"samlEntryPoint", "samlIssuer", "samlCert",
 	"oidcIssuerUrl", "oidcClientId", "oidcClientSecret",
@@ -57,15 +47,11 @@ func NeedsSSOGate(updates map[string]any) bool {
 	return false
 }
 
-// settingString reads a string setting, tolerating a stored non-string.
 func settingString(settings map[string]any, key string) string {
 	v, _ := settings[key].(string)
 	return v
 }
 
-// ssoTypeFor resolves the active SSO flavor from merged settings, the same
-// way the login gate does: an explicit ssoType wins, the legacy saml authMode
-// implies saml, and everything else reads as oidc.
 func ssoTypeFor(merged map[string]any) string {
 	if v := strings.ToLower(strings.TrimSpace(settingString(merged, "ssoType"))); v == "saml" || v == "oidc" {
 		return v
@@ -76,7 +62,6 @@ func ssoTypeFor(merged map[string]any) string {
 	return "oidc"
 }
 
-// requiredSSOFields names the still-blank required fields for the flavor.
 func requiredSSOFields(merged map[string]any, ssoType string) []string {
 	keys := []string{"oidcIssuerUrl", "oidcClientId", "oidcClientSecret"}
 	if ssoType == "saml" {
@@ -91,9 +76,6 @@ func requiredSSOFields(merged map[string]any, ssoType string) []string {
 	return missing
 }
 
-// fingerprint is SHA-256 over the normalized field values. The client secret
-// itself is never stored — only this hash — so a settings dump cannot replay
-// a test pass onto a different configuration.
 func fingerprint(parts ...string) string {
 	normalized := make([]string, 0, len(parts))
 	for _, part := range parts {
@@ -103,19 +85,14 @@ func fingerprint(parts ...string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// fingerprintOIDC hashes the exact OIDC configuration a test proved.
 func fingerprintOIDC(issuerURL, clientID, clientSecret string) string {
 	return fingerprint("oidc", issuerURL, clientID, clientSecret)
 }
 
-// fingerprintSAML hashes the exact SAML configuration a test proved.
 func fingerprintSAML(entryPoint, issuer, cert string) string {
 	return fingerprint("saml", entryPoint, issuer, cert)
 }
 
-// fingerprintForSettings hashes the merged settings for the flavor, using
-// the same defaults the test endpoints resolve, so a recorded pass matches
-// the configuration the gate is being asked about.
 func fingerprintForSettings(merged map[string]any, ssoType string) string {
 	if ssoType == "saml" {
 		issuer := strings.TrimSpace(settingString(merged, "samlIssuer"))
@@ -127,8 +104,6 @@ func fingerprintForSettings(merged map[string]any, ssoType string) string {
 	return fingerprintOIDC(settingString(merged, "oidcIssuerUrl"), settingString(merged, "oidcClientId"), settingString(merged, "oidcClientSecret"))
 }
 
-// recordedFingerprint reads the pass the test endpoints recorded for the
-// flavor, or "" when none exists.
 func recordedFingerprint(merged map[string]any, ssoType string) string {
 	last, _ := merged[SSOLastTestOKKey].(map[string]any)
 	entry, _ := last[ssoType].(map[string]any)
@@ -160,9 +135,6 @@ func CheckSSOOnlyGate(merged map[string]any) error {
 	return nil
 }
 
-// recordSSOTestOK stores the fingerprint of a configuration the matching
-// test endpoint just proved, next to the previous flavor's pass so enabling
-// one flavor does not erase the other's.
 func recordSSOTestOK(repo *db.Repo, ssoType, fingerprint string) error {
 	raw, err := repo.GetSettingsRaw()
 	if err != nil || raw == nil {

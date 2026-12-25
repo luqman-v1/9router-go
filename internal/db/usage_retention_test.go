@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// Retention deletes rows a user can still ask the dashboard about, so the tests
-// below pin which rows go and which must survive. The one that must never go is
-// usageHistory: it is the billing ledger, and the `all` period reads it
-// directly.
-
 func seedDetail(t *testing.T, repo *Repo, id string, at time.Time) {
 	t.Helper()
 	_, err := repo.RawDB().Exec(
@@ -34,9 +29,6 @@ func seedLedger(t *testing.T, repo *Repo, id string, at time.Time) {
 	}
 }
 
-// retentionTestRepo returns a repo whose tables come from the real schema
-// bootstrap, so these tests exercise the indexes and column types production
-// uses rather than a hand-built fixture.
 func retentionTestRepo(t *testing.T) *Repo {
 	t.Helper()
 	database, cleanup := setupTestDB(t)

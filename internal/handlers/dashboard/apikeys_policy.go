@@ -13,16 +13,6 @@ import (
 	"9router/proxy/internal/keikey"
 )
 
-// HandleUpdateApiKey handles PUT /api/keys/{id}.
-//
-// It applies a partial update to the per-key governance columns: rate limits,
-// expiry, resale metadata and the key's display name. Every field is a pointer
-// so an omitted field is left alone rather than silently reset to zero — an
-// operator editing only the expiry must not wipe the rate limits.
-//
-// The secret is not reachable from here: the key is an argon2id verifier plus
-// a lookup hash, and there is no field that reads or rewrites them.
-
 // maxAPIKeyNameLen bounds the operator-facing key name. The name is echoed in
 // every /api/keys response and rendered in the dashboard list, so a pasted
 // megabyte would ride along on each call. The bound matches the upstream
@@ -37,11 +27,6 @@ const maxAPIKeyNameLen = 100
 // one contract rather than two numbers to remember.
 const maxAPIKeyNoteLen = 500
 
-// HandleUpdateApiKey handles PUT /api/keys/{id}, a partial update: an omitted
-// field is left as stored rather than reset.
-//
-// The secret is not reachable from here: the key is an argon2id verifier plus
-// a lookup hash, and there is no field that reads or rewrites them.
 func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -423,7 +408,6 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// mergeLimit resolves an optional field against the stored value.
 func mergeLimit(patch, existing *int) (int, error) {
 	if patch == nil {
 		if existing == nil {
@@ -437,12 +421,6 @@ func mergeLimit(patch, existing *int) (int, error) {
 	return *patch, nil
 }
 
-// validateCreateKeyBudget validates the optional budget fields POST /api/keys
-// accepts (issue #2724), the same rules and messages the policy editor
-// (HandleUpdateApiKey) enforces, so a key can be bounded the moment it is
-// created and the two key forms cannot drift apart on what a budget may be.
-// An explicit 0 is a valid "no budget" — the copy-on-create default must not
-// override it — and an omitted period leaves the engine's monthly fallback.
 func validateCreateKeyBudget(limitMicros *int64, budgetPeriod *string) error {
 	if limitMicros != nil && *limitMicros < 0 {
 		return errors.New("limitMicros: must be zero or a positive amount")

@@ -7,21 +7,12 @@ import (
 	"time"
 )
 
-// clearRegistry empties the map itself, not just each breaker's state.
-//
-// ResetAll keeps every entry and only closes it, which is right for production
-// (the pairs are still tracked and still show in the dashboard) but wrong for
-// the registry tests: TestRegistryBoundsItsSize fills the map to its cap, and a
-// later test asserting on which entries survive eviction must not read that
-// flood.
 func clearRegistry() {
 	registryMu.Lock()
 	clear(registry)
 	registryMu.Unlock()
 }
 
-// testOptions are the defaults, with the base cooldown kept short enough that a
-// test can advance a fake clock by hand instead of sleeping.
 func testOptions() Options {
 	return Options{
 		FailureThreshold:       5,
@@ -31,11 +22,6 @@ func testOptions() Options {
 	}
 }
 
-// newTestBreaker returns a breaker whose clock the test controls. The pair is
-// keyed on the subtest's own name, so two subtests of the same table never
-// land on one registry entry and hand each other their state — the registry is
-// package-level by design, exactly as internal/resilience/open-sse's is, and a
-// shared key would make the second subtest read the first one's counter.
 func newTestBreaker(t *testing.T, model string) (*Breaker, *time.Time) {
 	t.Helper()
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
@@ -73,8 +59,6 @@ func TestBreakerAllowsUntilThreshold(t *testing.T) {
 	}
 }
 
-// State() is Breaker's production accessor, exercised directly below.
-
 func TestBreakerCooldownEscalatesThenDisables(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -107,7 +91,6 @@ func TestBreakerCooldownEscalatesThenDisables(t *testing.T) {
 	}
 }
 
-// failToThreshold charges exactly enough failures to open one cooldown cycle.
 func failToThreshold(b *Breaker) {
 	for range b.opts.FailureThreshold {
 		b.RecordFailure()

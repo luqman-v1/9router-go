@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// agentSessionsFixtureTables creates the table the handler reads — the
-// fixture-local copy of the agentSessionTables declaration, the way
-// jobsFixtureTables carries the registry tables.
 func agentSessionsFixtureTables(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	for _, stmt := range []string{

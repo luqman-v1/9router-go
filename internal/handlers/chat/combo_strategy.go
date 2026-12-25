@@ -209,9 +209,6 @@ func orderSeatsByWeights(models []string, weights map[string]int, currentWeights
 	return result
 }
 
-// ApplyComboStrategy rotates the array of models based on the selected strategy.
-// Supports optional explicit weights map for weighted round-robin.
-// It treats every call as a new turn (backward-compatible wrapper).
 func (h *ChatHandler) ApplyComboStrategy(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, weights ...map[string]int) []string {
 	var w map[string]int
 	if len(weights) > 0 {
@@ -220,14 +217,10 @@ func (h *ChatHandler) ApplyComboStrategy(ctx context.Context, strategy string, m
 	return h.applyComboStrategy(ctx, strategy, models, comboName, stickyLimit, true, w)
 }
 
-// ApplyComboStrategyWeighted rotates models using weighted round-robin with explicit weights.
 func (h *ChatHandler) ApplyComboStrategyWeighted(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, weights map[string]int) []string {
 	return h.applyComboStrategy(ctx, strategy, models, comboName, stickyLimit, true, weights)
 }
 
-// applyComboStrategy is ApplyComboStrategy with turn awareness: the rotation
-// index advances only on a new turn (newTurn=true), so a mid-turn tool-use
-// sequence stays on the same provider/model.
 func (h *ChatHandler) applyComboStrategy(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, newTurn bool, explicitWeights ...map[string]int) []string {
 	return h.applyComboStrategyWithSeats(ctx, strategy, models, comboName, stickyLimit, newTurn, nil, explicitWeights...)
 }
@@ -236,26 +229,6 @@ func (h *ChatHandler) applyComboStrategyWithSeats(ctx context.Context, strategy 
 	return h.applyComboStrategyForConversation(ctx, strategy, models, comboName, stickyLimit, newTurn, "", comboOwnModels, explicitWeights...)
 }
 
-// conversationFingerprint identifies a conversation across its turns.
-//
-// Claude Code sends the conversation's own session id in metadata.user_id
-// (the cloak's JSON object, or a bare "claude:"-prefixed id). That id is
-// written once and never changes as the history grows, so when the body
-// carries one it is the anchor. An agentic client's FIRST user message is
-// not: tool results and <system-reminder> blocks ride along and are rewritten
-// every turn, so hashing the raw content mints a new key per turn and the
-// per-conversation pin never engages — the exact failure behind the free-pi
-// ownership 403s on Claude Code deep-research runs. Without a metadata id,
-// only the client's own typed text (plainUserText) is hashed, with the raw
-// content as the fallback for turns carrying no typed text (image-only).
-//
-// Providers that bind a conversation to the account that opened it refuse a
-// later turn arriving from a different account, so the rotation state has to
-// be keyed by something stable for the conversation's life.
-//
-// Returns "" when the body carries neither a metadata session nor a user
-// message, which leaves the caller on the per-combo key rather than inventing
-// an identity.
 func conversationFingerprint(body []byte) string {
 	if len(body) == 0 {
 		return ""
@@ -287,18 +260,6 @@ func conversationFingerprint(body []byte) string {
 	return ""
 }
 
-// withConversationSession lifts a stable conversation identity into the
-// request's session slot when the client carried none (no session header and
-// no Claude metadata session) and the resolved target binds conversations to
-// accounts.
-//
-// Session affinity — the picker and both fallback loops — keys on this slot
-// alone, so a client like Kilo Code, which sends neither header identity on
-// the Messages lane, rotated accounts between turns and every later turn was
-// refused by the account that did not open it. The combo seat pin already
-// used conversationFingerprint; the account pin now reads the same identity.
-// Gated on the registry's BindsConversations declaration so no other
-// provider's session semantics change.
 func withConversationSession(ctx context.Context, modelInfo *ModelInfo, body []byte) context.Context {
 	if ctx == nil || modelInfo == nil || handlerutil.GetSessionID(ctx) != "" {
 		return ctx
@@ -316,13 +277,6 @@ func withConversationSession(ctx context.Context, modelInfo *ModelInfo, body []b
 	return ctx
 }
 
-// plainUserText returns the client's own words in a user message: a plain
-// string, or the text blocks of a content array with tool_result blocks and
-// <system-reminder> blocks skipped. Tool results and reminders are injected
-// by the harness and change every turn, so including them would re-key the
-// conversation each request; the typed text the human wrote does not change.
-// An array with no typed text returns "" and the caller hashes the raw
-// content instead, preserving the old behaviour for image-only turns.
 func plainUserText(content jsontext.Value) string {
 	var s string
 	if err := json.Unmarshal(content, &s); err == nil {
@@ -353,15 +307,6 @@ func plainUserText(content jsontext.Value) string {
 	return strings.TrimSpace(b.String())
 }
 
-// applyComboStrategyForConversation is applyComboStrategyWithSeats with the
-// rotation state scoped to one conversation.
-//
-// convKey "" keeps the per-combo behaviour the callers had before; a non-empty
-// key gives each conversation its own rotation cursor, so a conversation stays
-// on the seat that opened it while round-robin still spreads NEW conversations
-// across seats. Without that, sticky=1 advances on every request and turn 2 of a
-// conversation lands on a different account — which a provider that binds
-// conversations to accounts rejects outright.
 func (h *ChatHandler) applyComboStrategyForConversation(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, newTurn bool, convKey string, comboOwnModels []string, explicitWeights ...map[string]int) []string {
 	if len(models) <= 1 {
 		return models

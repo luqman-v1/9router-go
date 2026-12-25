@@ -238,7 +238,6 @@ func TestCleanGeminiSchema_StripsNullAndBlankEnumMembers(t *testing.T) {
 	}
 }
 
-// jsonEqual compares two decoded JSON values structurally via stable marshaling.
 func jsonEqual(a, b any) bool {
 	return marshalT(a) == marshalT(b)
 }

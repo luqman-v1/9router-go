@@ -174,7 +174,6 @@ func TestVariantEndpointValidation(t *testing.T) {
 	}
 }
 
-// variantComboID resolves the generated combo's row id by its bare name.
 func variantComboID(t *testing.T, repo *db.Repo, name string) string {
 	t.Helper()
 	combo, err := repo.GetComboByName(name)

@@ -115,12 +115,6 @@ func GetPricingForModel(provider, model string) (ModelPricing, bool) {
 	return ModelPricing{}, false
 }
 
-// resolvePricingExact reports the rates a model id maps to with no suffix
-// substitution. The operator's price layer wins over every other source, the
-// synced catalog included (OmniRoute catalogUserPricing.ts: source `user`
-// beats models.dev / LiteLLM / defaults, and GET /v1/models reports it). Then
-// the provider table, the synced catalog, the free namespace, the canonical
-// table, and the pattern table, in that order.
 func resolvePricingExact(provider, model string) (ModelPricing, bool) {
 
 	if p, ok := LookupUserPricing(provider, model); ok {
@@ -244,10 +238,6 @@ func matchPricingPattern(pattern, model string) bool {
 	return len(model) >= len(last) && strings.EqualFold(model[len(model)-len(last):], last)
 }
 
-// indexFold finds the first case-insensitive occurrence of substr in s without
-// allocating, where strings.Index(strings.ToLower(s), strings.ToLower(substr))
-// would build two lowered copies. Patterns and model ids are short ASCII in
-// practice, so the quadratic scan never leaves the first few bytes.
 func indexFold(s, substr string) int {
 	n := len(substr)
 	if n == 0 {

@@ -12,16 +12,12 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// runConnectCLI drives the real connect command with its own writer, so a test
-// sees exactly what the CLI prints and the exit code it returns.
 func runConnectCLI(t *testing.T, out *bytes.Buffer, argv ...string) error {
 	t.Helper()
 	app := &cli.App{Writer: out, Commands: []*cli.Command{connectCommand()}}
 	return app.Run(append([]string{"9router"}, argv...))
 }
 
-// connectResetFixture is a loopback stand-in for a 9router dashboard: a login
-// that issues a session cookie, a key list, and an empty per-tool settings read.
 func connectResetFixture(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

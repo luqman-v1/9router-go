@@ -15,11 +15,8 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// tmpDumpPaths are the fixed, world-readable paths the 400 debug dump used to
-// write the full request body to (issue #2034). Nothing may write there again.
 var tmpDumpPaths = []string{"/tmp/9router-gemini-400.json", "/tmp/9router-ag-debug.json"}
 
-// Never clear shared paths. Even a dangling link can belong to someone else.
 func requireNoTmpDump(t *testing.T, phase string) {
 	t.Helper()
 	for _, path := range tmpDumpPaths {

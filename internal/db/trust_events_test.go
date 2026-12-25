@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// Trust-inbox repo tests (issue #2664). The dedupe, level thresholds and
-// clear/re-arm semantics are the ported Pro contract; the behavioral red for
-// the HTTP surface lives in internal/handlers/dashboard (route-level) and the
-// producer wiring reds in the middleware and dashboard packages.
-
 func TestRecordTrustEventDedupesWhileUnread(t *testing.T) {
 	r := openEphemeralSchemaDB(t)
 	ctx := context.Background()

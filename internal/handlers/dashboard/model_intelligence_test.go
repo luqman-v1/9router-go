@@ -12,12 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Model intelligence endpoints (issue #2678). This file names no new
-// package symbols: the table is created with the same DDL the schema
-// declarations carry, so the whole file compiles on a pristine base tree
-// and fails there with the honest behavioural red — the routes do not
-// exist yet, and the sync/override calls answer 404.
-
 func intelFixtureTables(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	// The fixture-local copy of the model_intelligence declarations

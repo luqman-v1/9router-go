@@ -17,11 +17,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// ucMintSession mints the 60s Clerk __session JWT from the durable __client
-// cookie. Newer Clerk clients ship a __client JWT without a sid claim, so the
-// session id falls back to GET /v1/client's session list; Clerk rotates
-// __client on every call, and the rotated value is returned so the caller can
-// persist it back onto the connection.
 func ucMintSession(ctx context.Context, cookieHeader string) (*ucSession, error) {
 	jar := parseUcCookieJar(cookieHeader)
 	client, hasClient := jar["__client"]
@@ -134,7 +129,6 @@ func ucMintSession(ctx context.Context, cookieHeader string) (*ucSession, error)
 	return &ucSession{jwt: body.JWT, uid: uid, rotatedClient: rotated}, nil
 }
 
-// ucReadSetCookie reads one Set-Cookie value off a response.
 func ucReadSetCookie(resp *http.Response, name string) string {
 	for _, cookie := range resp.Cookies() {
 		if cookie.Name == name {
@@ -144,8 +138,6 @@ func ucReadSetCookie(resp *http.Response, name string) string {
 	return ""
 }
 
-// ucWithRotatedClient swaps the __client value inside a stored Cookie header;
-// "" means no rotation happened.
 func ucWithRotatedClient(cookieHeader, rotated string) string {
 	if rotated == "" {
 		return ""
@@ -158,9 +150,6 @@ func ucWithRotatedClient(cookieHeader, rotated string) string {
 	return jar.header()
 }
 
-// ucPollResult HEAD-polls the pre-determined result URL until it serves 200.
-// A 4xx other than 429 is logged and polling continues — the artifact can
-// appear after a transient probe failure.
 func ucPollResult(ctx context.Context, url string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -190,7 +179,6 @@ func ucPollResult(ctx context.Context, url string, timeout time.Duration) error 
 	return errors.New("UC result did not become available in time")
 }
 
-// ucDownload fetches the finished artifact as base64.
 func ucDownload(ctx context.Context, url string) (b64, mime string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -218,8 +206,6 @@ func ucDownload(ctx context.Context, url string) (b64, mime string, err error) {
 
 var ucDataURLRE = regexp.MustCompile(`^data:[^;]*;base64,(.*)$`)
 
-// ucResolveImageBytes decodes an input image reference (data URL, http(s) URL,
-// or bare base64).
 func ucResolveImageBytes(ctx context.Context, ref string) ([]byte, error) {
 	if m := ucDataURLRE.FindStringSubmatch(ref); m != nil {
 		return base64.StdEncoding.DecodeString(m[1])
@@ -244,8 +230,6 @@ func ucResolveImageBytes(ctx context.Context, ref string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(ref)
 }
 
-// withUcSession mints the Clerk session over a uc-web connection, persists a
-// rotated __client cookie, and runs fn with the minted JWT.
 func (h *MediaHandler) withUcSession(ctx context.Context, fn func(*ucSession) (string, string, error)) (string, string, error) {
 	conn, connData, err := h.ChatH.GetBestConnectionWithContext(ctx, "uc-web", "", nil, "")
 	if err != nil || connData == nil {
@@ -267,8 +251,6 @@ func (h *MediaHandler) withUcSession(ctx context.Context, fn func(*ucSession) (s
 	return fn(session)
 }
 
-// updateUcCookieHeader swaps the apiKey inside a connection's stored data
-// JSON; "" means nothing changed or the row could not be rewritten.
 func updateUcCookieHeader(connData, nextCookie string) string {
 	if connData == "" {
 		return ""
@@ -285,8 +267,6 @@ func updateUcCookieHeader(connData, nextCookie string) string {
 	return string(out)
 }
 
-// ucPostJSON posts a JSON body and reads the response's result URL plus its
-// optional timeout_seconds.
 func ucPostJSON(ctx context.Context, url string, headers map[string]string, payload map[string]any) (string, time.Duration, error) {
 	var out struct {
 		URL            string  `json:"url"`

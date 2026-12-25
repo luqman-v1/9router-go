@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// Responses input/output item types used by the request direction. The
-// streaming-response types live in responses_state.go.
 const (
 	responsesItemFunctionCallOutput   = "function_call_output"
 	responsesItemCustomToolCallOutput = "custom_tool_call_output"
@@ -134,9 +132,6 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 	}, nil
 }
 
-// normalizeResponsesInput coerces the many shapes `input` may take into an item
-// list. It returns nil when the value is neither a string nor an array, which
-// leaves the original body in place.
 func normalizeResponsesInput(raw any) ([]ResponsesInputItem, error) {
 	switch input := raw.(type) {
 	case string:

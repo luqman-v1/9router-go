@@ -58,8 +58,6 @@ func partTexts(t *testing.T, msg map[string]any) []any {
 	return parts
 }
 
-// --- input normalization ---
-
 func TestResponsesToChatRequest_StringInput(t *testing.T) {
 	messages := messagesOf(t, `{"input":"hello there"}`)
 
@@ -153,8 +151,6 @@ func TestResponsesToChatRequest_MaxTokensNotOverwritten(t *testing.T) {
 	}
 }
 
-// --- content conversion ---
-
 func TestResponsesToChatRequest_ContentBlockMapping(t *testing.T) {
 	messages := messagesOf(t, `{"input":[{"type":"message","role":"user","content":[
 		{"type":"input_text","text":"describe"},
@@ -208,8 +204,6 @@ func TestResponsesToChatRequest_StringContentPassesThrough(t *testing.T) {
 		t.Errorf("content = %v, want the plain string preserved", got)
 	}
 }
-
-// --- tool calls ---
 
 func TestResponsesToChatRequest_ConsecutiveToolCallsShareOneMessage(t *testing.T) {
 	messages := messagesOf(t, `{"input":[
@@ -309,8 +303,6 @@ func TestResponsesToChatRequest_CustomToolCallIsRecorded(t *testing.T) {
 	}
 }
 
-// --- reasoning ---
-
 func TestResponsesToChatRequest_ReasoningAttachesToFollowingAssistant(t *testing.T) {
 	messages := messagesOf(t, `{"input":[
 		{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking hard"}],"encrypted_content":"blob"},
@@ -369,8 +361,6 @@ func TestResponsesToChatRequest_MultipleReasoningItemsJoin(t *testing.T) {
 		t.Errorf("reasoning_content = %v, want the parts joined by a newline", got)
 	}
 }
-
-// --- tools ---
 
 func TestResponsesToChatRequest_FunctionToolConverted(t *testing.T) {
 	converted := convertedBody(t, `{"input":"hi","tools":[

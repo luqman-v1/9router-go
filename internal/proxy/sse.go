@@ -24,8 +24,6 @@ func WriteSSEHeaders(w http.ResponseWriter) http.Flusher {
 	return f
 }
 
-// SSECopy lives in sse_copy.go.
-
 // DefaultHeartbeatInterval is the default period for sending SSE keep-alive ping comments.
 // Set to 15 seconds so strict clients (Oh My Pi / Cline / Roo) with 30-60s idle timeouts
 // never consider the stream stalled during prolonged thinking/reasoning phases.
@@ -108,9 +106,6 @@ func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, int
 	return newHeartbeatWriter(ctx, w, interval, frame, nil)
 }
 
-// newHeartbeatWriter is the shared constructor. keepalive is non-nil on the
-// Responses lane only: it rebuilds the frame from the stream's own identity
-// on every tick instead of holding a fixed one.
 func newHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte, keepalive *responsesKeepAlive) *HeartbeatWriter {
 	if interval <= 0 {
 		interval = DefaultHeartbeatInterval
@@ -158,15 +153,6 @@ func (hw *HeartbeatWriter) run(ctx context.Context) {
 	}
 }
 
-// heartbeat emits the frame when the stream has been idle for the interval.
-// The caller holds no lock; the write and the flush are one critical section so
-// a data frame can never interleave between them.
-//
-// The write goes through Write, not w, so it takes the same lock every other
-// writer on this HeartbeatWriter takes. A lane that holds the raw
-// http.ResponseWriter (geminiStreamWriter before this change) wrote and flushed
-// beside the ticker with no shared lock, which the race detector reports as a
-// data race on the response's own state.
 func (hw *HeartbeatWriter) heartbeat() {
 	hw.mu.Lock()
 	defer hw.mu.Unlock()
@@ -209,14 +195,6 @@ func (hw *HeartbeatWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// observeSSEBoundary advances a constant-size SSE frame-boundary state machine.
-// A heartbeat is emitted only after a blank LF or CRLF line and before the
-// next event byte. The exact writer bytes remain untouched; this only scans
-// the accepted prefix so split Writes cannot invite a keep-alive into a frame.
-// A trailing CR stays pending: a heartbeat must never land between CR and LF
-// of a CRLF blank line. A lone CR therefore defers the boundary until the
-// next byte arrives; every producer in this repo terminates lines with LF
-// (formatSSE) or CRLF, so no heartbeat is lost in practice.
 func (hw *HeartbeatWriter) observeSSEBoundary(b []byte) {
 	for _, c := range b {
 		if hw.pendingCR {

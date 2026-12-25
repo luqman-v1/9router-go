@@ -12,11 +12,6 @@ import (
 	"testing"
 )
 
-// modelSwitchACP is a scripted ACP server that answers session/set_model
-// according to the models it was given. It records the requested model id so
-// a test can assert the gateway actually asked for the model the caller
-// asked for — agy 1.5.23 opens a session on the account default and ignores
-// session/new's model field (live capture 2026-12-03).
 func modelSwitchACP(t *testing.T, known map[string]bool, logPath string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -68,7 +63,6 @@ func main(){
 	return path
 }
 
-// modelSwitchJSON renders the known-model set as a Go map literal.
 func modelSwitchJSON(known map[string]bool) string {
 	parts := make([]string, 0, len(known))
 	for k, v := range known {

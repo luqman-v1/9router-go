@@ -27,9 +27,6 @@ func NoteCodexQuotaError(connectionID string, status int, body []byte) *time.Tim
 	return &resetAt
 }
 
-// codexQuotaResetAt pulls the reset instant out of a usage_limit_reached body.
-// resets_at is unix seconds; resets_in_seconds is relative to now. Both are
-// ignored unless they resolve to a time in the future.
 func codexQuotaResetAt(body []byte) (time.Time, bool) {
 	var parsed struct {
 		ResetsAt any `json:"resets_at"`

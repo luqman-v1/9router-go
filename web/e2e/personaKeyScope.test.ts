@@ -138,7 +138,11 @@ describe('persona page, per-key scope', () => {
       await keyPicker.waitFor({ timeout: SLOW })
 
       // The created key is offered by name, which proves the view carries the
-      // key list the editor needs rather than rendering an empty picker.
+      // key list the editor needs rather than rendering an empty picker. The
+      // options arrive with the view's own keys fetch, after the select itself
+      // mounts, so wait for the option instead of counting it once: the select
+      // is visible with zero options until `api.getApiKeys()` resolves.
+      await keyPicker.locator('option', { hasText: 'e2e-persona-key' }).waitFor({ state: 'attached', timeout: SLOW })
       expect(await keyPicker.locator('option', { hasText: 'e2e-persona-key' }).count()).toBe(1)
     },
     SLOW,

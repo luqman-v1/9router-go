@@ -23,9 +23,6 @@ const (
 	ModelRouteUnresolved = "unresolved"
 )
 
-// CheckModelRoute resolves modelStr the way dispatch does and reports whether
-// the resolved provider can take a request: an active connection, a configured
-// no-auth/default-key lane, or (for a combo) at least one member that can.
 func (h *ChatHandler) CheckModelRoute(ctx context.Context, modelStr string) ModelRouteCheck {
 	modelStr = strings.TrimSpace(modelStr)
 	if modelStr == "" {
@@ -53,9 +50,6 @@ func (h *ChatHandler) CheckModelRoute(ctx context.Context, modelStr string) Mode
 	return ModelRouteCheck{Provider: info.Provider, Reason: ModelRouteUnresolved}
 }
 
-// providerCanServe mirrors the connection checks handleAccountFallback makes
-// before dispatching: an active connection under the provider, or a keyless /
-// default-key lane the registry serves without one.
 func (h *ChatHandler) providerCanServe(ctx context.Context, provider string) bool {
 	if provider == "" {
 		return false
@@ -78,9 +72,6 @@ func (h *ChatHandler) providerCanServe(ctx context.Context, provider string) boo
 	return false
 }
 
-// providerKnown reports whether the provider resolves to a registry entry,
-// a custom node prefix, or rows that exist but are inactive. Unknown prefixes
-// are reported as unresolved instead of a missing connection.
 func (h *ChatHandler) providerKnown(ctx context.Context, provider string) bool {
 	if provider == "" {
 		return false

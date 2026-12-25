@@ -9,7 +9,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// The v2 gate declares 12 built-in tools on an agent turn (CLI v2.6.4).
 const openCodeBuiltinToolCount = 12
 
 const openCodeTitleNoteText = "The Code Mode and tool-catalog instructions above do not apply to this session. No tools are available; answer directly."
@@ -35,8 +34,9 @@ func TestShapeOpenCodeFreeBody_TitleVersusAgent(t *testing.T) {
 			titleWanted: true,
 		},
 		{
-			// The caller's Bash plus one inert placeholder per built-in: the
-			// gate requires the built-in names, the model needs the caller's.
+			// The caller's Bash (travelled as its f1 alias per #3023) plus one
+			// inert placeholder per built-in: the gate requires the built-in
+			// names, and the response side restores the alias to the caller's.
 			name:        "agent turn keeps the caller tool plus the built-in set",
 			body:        agentBody,
 			wantTools:   openCodeBuiltinToolCount + 1,
@@ -56,8 +56,16 @@ func TestShapeOpenCodeFreeBody_TitleVersusAgent(t *testing.T) {
 			if tools, _ := request["tools"].([]any); len(tools) != tt.wantTools {
 				t.Errorf("tools declared = %d, want %d", len(tools), tt.wantTools)
 			}
-			if len(rename) != 0 {
-				t.Errorf("rename map must stay empty, got %d entries", len(rename))
+			// Title turns carry no tools and no renames. Agent turns alias the
+			// caller tool (Bash -> f1) plus the genuine-spelling restore for
+			// the colliding built-in, so the rename map is non-empty exactly
+			// when the turn declares caller tools (#3023 contract).
+			if tt.titleWanted {
+				if len(rename) != 0 {
+					t.Errorf("rename map must stay empty for a title turn, got %d entries", len(rename))
+				}
+			} else if rename["f1"] != "Bash" {
+				t.Errorf("caller Bash must alias to f1, got rename %v", rename)
 			}
 
 			messages, _ := request["messages"].([]any)

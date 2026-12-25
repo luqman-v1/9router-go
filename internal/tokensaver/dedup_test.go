@@ -9,7 +9,6 @@ import (
 	jsonv2 "encoding/json/v2"
 )
 
-// dedupBody marshals a request body the way a client sends it.
 func dedupBody(t *testing.T, body map[string]any) []byte {
 	t.Helper()
 	out, err := jsonv2.Marshal(body)
@@ -19,8 +18,6 @@ func dedupBody(t *testing.T, body map[string]any) []byte {
 	return out
 }
 
-// dedupLarge builds a payload of the requested size with distinct lines, so
-// RTK-style line deduplication has nothing to collapse if a caller runs both.
 func dedupLarge(lines int) string {
 	var b strings.Builder
 	for i := range lines {

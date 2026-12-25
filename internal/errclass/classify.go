@@ -6,19 +6,6 @@ import (
 	"strings"
 )
 
-// classify.go decides what a failure means, not how long to back off. The
-// verdict is a Classification (Kind + Scope), left for the caller to act on:
-// a context-window overflow wants the next model with a bigger window, a
-// content-filter rejection wants a provider with a different policy, and a
-// dead credential wants the account out of rotation. A cooldown duration
-// belongs to the rotation layer, which keeps its own classifier
-// (providers.ClassifyError); this package deliberately stops at "what is it".
-
-// statusFromCodeAndStatus resolves a usable HTTP status when the frame carries
-// no numeric code but a Google-style status string. Different providers
-// disagree on the carrier — Gemini sends "status":"RESOURCE_EXHAUSTED", the
-// gRPC-derived envelopes send the same strings under a Status field — and a
-// wrapper 5xx frequently hides a 429 that the code would otherwise miss.
 func statusFromCodeAndStatus(code int, status string) int {
 	if code != 0 {
 		return code
@@ -43,11 +30,6 @@ func statusFromCodeAndStatus(code int, status string) int {
 	}
 }
 
-// classifyType runs first because it is the most precise signal: the provider
-// names its own failure ("overloaded_error", "rate_limit_error"), so no body
-// prose has to be interpreted and no status has to be guessed. The third
-// result is the status to fall back to when the frame carried none — an
-// overloaded_error reads as 529, a plain api_error as 500.
 func classifyType(lowerType string) (Kind, Scope, int, bool) {
 	switch lowerType {
 	case "overloaded_error":
@@ -137,10 +119,6 @@ func classifyMessage(lowerMsg string, quotaReadsAsExhausted, creditCodeAdmitted 
 	}
 }
 
-// classifyStatus is the numeric fallback for a frame whose type and message
-// said nothing usable. The code maps follow the semantics the statuses have
-// across providers: a 402 is a spent balance, a 404 names a missing model,
-// and any other 4xx is about the request, not the credential.
 func classifyStatus(code int) (Kind, Scope) {
 	switch {
 	case code == 429:
@@ -195,13 +173,6 @@ func ClassifyDetail(errType string, code int, status, message string) Classifica
 	return c
 }
 
-// streamErrorEnvelope matches the error frames providers emit inside an HTTP
-// 200 SSE stream:
-//
-//	OpenAI:    {"error":{"message":"...","type":"...","code":"..."}}
-//	Anthropic: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
-//	Gemini:    {"error":{"code":429,"message":"...","status":"RESOURCE_EXHAUSTED"}}
-//	Generic:   {"error":"string message"}
 type streamErrorEnvelope struct {
 	Type  string          `json:"type"`
 	Error json.RawMessage `json:"error"`

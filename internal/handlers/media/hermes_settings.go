@@ -36,13 +36,11 @@ type HermesHandler struct{}
 // NewHermesHandler returns a HermesHandler.
 func NewHermesHandler() *HermesHandler { return &HermesHandler{} }
 
-// hermesSelection is one model slot the caller wants written.
 type hermesSelection struct {
 	Role  string `json:"role"`
 	Model string `json:"model"`
 }
 
-// hermesSettingsRequest is the POST body.
 type hermesSettingsRequest struct {
 	Profile    string            `json:"profile"`
 	BaseURL    string            `json:"baseUrl"`
@@ -52,14 +50,12 @@ type hermesSettingsRequest struct {
 	Selections []hermesSelection `json:"selections"`
 }
 
-// hermesSettings is the parsed config of one profile home.
 type hermesSettings struct {
 	Model      *hermesModelBlock        `json:"model"`
 	Delegation *hermesDelegationBlock   `json:"delegation"`
 	Auxiliary  map[string]hermesAuxRole `json:"auxiliary"`
 }
 
-// hermesApplyResult is one line of the applyToAll report.
 type hermesApplyResult struct {
 	Profile string `json:"profile"`
 	Status  string `json:"status"` // updated | skipped | failed
@@ -67,7 +63,6 @@ type hermesApplyResult struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// HandleProfiles serves GET /api/cli-tools/hermes-profiles.
 func (h *HermesHandler) HandleProfiles(w http.ResponseWriter, r *http.Request) {
 	profiles, err := listHermesProfiles()
 	if err != nil {
@@ -77,7 +72,6 @@ func (h *HermesHandler) HandleProfiles(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
 }
 
-// HandleGet serves GET /api/cli-tools/hermes-settings[?profile=].
 func (h *HermesHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	// The profile is validated first: a bad name is a caller error whatever
 	// the install state, and answering "not installed" would hide it.
@@ -108,8 +102,6 @@ func (h *HermesHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandlePost serves POST /api/cli-tools/hermes-settings — one profile, or
-// every profile when applyToAll is set.
 func (h *HermesHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 	var req hermesSettingsRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
@@ -164,8 +156,6 @@ func (h *HermesHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleDelete serves DELETE /api/cli-tools/hermes-settings — removes only
-// the blocks 9router wrote, scoped to one profile.
 func (h *HermesHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	home, ok := resolveHermesHomeParam(w, deleteProfileParam(r))
 	if !ok {
@@ -204,8 +194,6 @@ func (h *HermesHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// deleteProfileParam reads the profile from the JSON body, falling back to the
-// query string. A CLI reset sends an empty body, which means the default.
 func deleteProfileParam(r *http.Request) string {
 	var body struct {
 		Profile string `json:"profile"`
@@ -216,12 +204,6 @@ func deleteProfileParam(r *http.Request) string {
 	return r.URL.Query().Get("profile")
 }
 
-// applyToAllProfiles propagates the endpoint and API key across every profile.
-//
-// A profile already routed through 9router keeps its own model and only has
-// the endpoint refreshed. A profile on another provider is reported, never
-// rewritten. A profile with no model yet is wired to the model chosen in this
-// request, which is what makes a freshly created profile usable in one click.
 func (h *HermesHandler) applyToAllProfiles(w http.ResponseWriter, baseURL, apiKey, model string) {
 	profiles, err := listHermesProfiles()
 	if err != nil {
@@ -247,9 +229,6 @@ func (h *HermesHandler) applyToAllProfiles(w http.ResponseWriter, baseURL, apiKe
 	})
 }
 
-// applyToOneProfile refreshes one profile and reports what happened to it.
-// An unresolvable home (a name that stopped being valid between the listing
-// and the write) is reported per profile, never fatal for the batch.
 func applyToOneProfile(name, baseURL, apiKey, model string) hermesApplyResult {
 	failed := func(reason error) hermesApplyResult {
 		return hermesApplyResult{Profile: name, Status: "failed", Reason: reason.Error()}
@@ -296,8 +275,6 @@ func applyToOneProfile(name, baseURL, apiKey, model string) hermesApplyResult {
 	}
 }
 
-// refreshCustomBlocks re-points the delegation and auxiliary blocks a profile
-// already routes through 9router, leaving foreign-provider blocks untouched.
 func refreshCustomBlocks(yaml, baseURL string) string {
 	if d := parseHermesDelegationBlock(yaml); d != nil && d.Model != nil && isCustomBlock(d.provider()) {
 		yaml = upsertDelegationBlock(yaml, buildDelegationBlock(*d.Model, baseURL))
@@ -310,9 +287,6 @@ func refreshCustomBlocks(yaml, baseURL string) string {
 	return yaml
 }
 
-// resetHermesConfig strips the blocks 9router owns and reports both lists.
-// A block owned by another provider is this profile's own configuration and
-// must survive a reset, so it is kept and reported instead of deleted.
 func resetHermesConfig(yaml string) (remaining string, removed map[string]any, kept []string) {
 	removed = map[string]any{"model": false, "delegation": false, "auxiliary": []string{}}
 	kept = []string{}
@@ -347,7 +321,6 @@ func resetHermesConfig(yaml string) (remaining string, removed map[string]any, k
 	return strings.TrimLeft(yaml, "\n"), removed, kept
 }
 
-// parseHermesSettings reads every block of one config.yaml.
 func parseHermesSettings(yaml string) hermesSettings {
 	return hermesSettings{
 		Model:      parseHermesModelBlock(yaml),
@@ -356,7 +329,6 @@ func parseHermesSettings(yaml string) hermesSettings {
 	}
 }
 
-// has9RouterConfig reports whether any block points at a local 9router.
 func (s hermesSettings) has9RouterConfig() bool {
 	if has9RouterConfig(s.Model.provider(), s.Model.baseURL()) || has9RouterConfig(s.Delegation.provider(), s.Delegation.baseURL()) {
 		return true
@@ -369,8 +341,6 @@ func (s hermesSettings) has9RouterConfig() bool {
 	return false
 }
 
-// selections normalizes the model slots: a bare `model` is the default role,
-// which is what the CLI quick-setup sends.
 func (r hermesSettingsRequest) selections() []hermesSelection {
 	out := make([]hermesSelection, 0, len(r.Selections)+1)
 	for _, sel := range r.Selections {
@@ -393,8 +363,6 @@ func defaultHermesModel(sels []hermesSelection) string {
 	return ""
 }
 
-// upsertHermesSelection writes one role block. `delegation` is a top-level
-// block; everything else is an auxiliary role.
 func upsertHermesSelection(yaml, role, model, baseURL string) string {
 	switch role {
 	case "default":
@@ -406,8 +374,6 @@ func upsertHermesSelection(yaml, role, model, baseURL string) string {
 	}
 }
 
-// resolveHermesHomeParam resolves the target profile and answers 400/404
-// itself when it cannot be used. A false return means the response is written.
 func resolveHermesHomeParam(w http.ResponseWriter, profile string) (hermesHome, bool) {
 	home, err := resolveHermesHome(profile)
 	if err != nil {
@@ -423,9 +389,6 @@ func resolveHermesHomeParam(w http.ResponseWriter, profile string) (hermesHome, 
 	return home, true
 }
 
-// writeHermesConfig writes config.yaml. The default home is created on demand;
-// a named profile's directory is never fabricated, so a typo cannot leave an
-// orphan directory behind that Hermes would later treat as a profile.
 func writeHermesConfig(home hermesHome, yaml string) error {
 	if home.IsDefault {
 		if err := os.MkdirAll(home.Dir, 0o755); err != nil {
@@ -438,8 +401,6 @@ func writeHermesConfig(home hermesHome, yaml string) error {
 	return nil
 }
 
-// writeHermesEnv upserts only OPENAI_API_KEY. A profile .env also carries bot
-// tokens and messaging-channel credentials that must stay untouched.
 func writeHermesEnv(home hermesHome, apiKey string) error {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil
@@ -460,9 +421,6 @@ func writeHermesEnv(home hermesHome, apiKey string) error {
 	return nil
 }
 
-// hermesInstalled reports whether Hermes is on PATH, falling back to the
-// presence of the profile's own config so an install without a PATH entry (a
-// GUI launch, a service) is still recognised.
 func hermesInstalled(home hermesHome) bool {
 	if _, err := exec.LookPath("hermes"); err == nil {
 		return true
@@ -471,7 +429,6 @@ func hermesInstalled(home hermesHome) bool {
 	return err == nil
 }
 
-// truthyHermesFlag reads a flag that arrives as a JSON bool or a query string.
 func truthyHermesFlag(v any) bool {
 	switch value := v.(type) {
 	case bool:

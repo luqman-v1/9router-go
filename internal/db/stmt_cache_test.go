@@ -11,9 +11,6 @@ import (
 	sqlite "modernc.org/sqlite"
 )
 
-// countingDriver wraps a driver and records how many times each distinct
-// query reaches the real Prepare — the number a statement cache must drive
-// to one per query, no matter how often the query runs.
 type countingDriver struct {
 	inner    driver.Driver
 	mu       sync.Mutex
@@ -99,9 +96,6 @@ func (s *countingStmt) Close() error {
 	return s.Stmt.Close()
 }
 
-// openCountingCachedDB opens a real SQLite file through the statement cache
-// with a counting driver underneath, so tests can assert how many prepares
-// actually reached the engine.
 func openCountingCachedDB(t *testing.T) (*sql.DB, *countingDriver, func()) {
 	t.Helper()
 	path := t.TempDir() + "/data.sqlite"
@@ -423,8 +417,6 @@ func TestStmtCachePing(t *testing.T) {
 	}
 }
 
-// Benchmarks for the PR numbers: the same point read through the cache and
-// through the plain driver, on the same file.
 func benchmarkPointQuery(b *testing.B, cached bool) {
 	path := b.TempDir() + "/bench.sqlite"
 	var database *sql.DB

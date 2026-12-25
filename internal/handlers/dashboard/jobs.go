@@ -18,15 +18,6 @@ import (
 // model intelligence sync (issue #2678).
 const ModelIntelSyncJobID = "model_intelligence_sync"
 
-// Background job registry (issue #2708, OmniRoute src/app/api/jobs/route.ts):
-// the registry runs every registered periodic job on one tick and records
-// each run in job_runs; this file is the read side (GET /api/jobs), the
-// adapter that lets the in-memory registry persist through *db.Repo, and the
-// boot wiring that registers the first job (the daily auto-backup).
-
-// HandleGetJobs handles GET /api/jobs: every registered job with its last
-// run. The DTO is a whitelist — no handler, no timer — so a job row serializes
-// its descriptor fields plus lastRun, which is null before the first run.
 func (h *DashboardHandler) HandleGetJobs(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.Repo.ListJobs(r.Context())
 	if err != nil {
@@ -50,8 +41,6 @@ func (h *DashboardHandler) HandleGetJobs(w http.ResponseWriter, r *http.Request)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": data})
 }
 
-// jobsEntry is one element of the { data: [...] } response: the descriptor
-// fields flattened, lastRun alongside.
 type jobsEntry struct {
 	schedule.JobRecord
 	LastRun *schedule.JobRun `json:"lastRun"`
@@ -73,8 +62,6 @@ func jobRunOf(run db.JobRunRow) schedule.JobRun {
 	}
 }
 
-// jsonRaw keeps an empty config column marshalable: an empty raw message
-// would render an invalid JSON document.
 func jsonRaw(config string) json.RawMessage {
 	if config == "" {
 		return json.RawMessage("{}")
@@ -82,8 +69,6 @@ func jsonRaw(config string) json.RawMessage {
 	return json.RawMessage(config)
 }
 
-// repoJobs adapts *db.Repo to schedule.JobStore, so the registry stays
-// database-free (the same dependency direction scheduler.go keeps).
 type repoJobs struct {
 	repo *db.Repo
 }

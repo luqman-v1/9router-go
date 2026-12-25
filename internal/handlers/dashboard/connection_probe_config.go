@@ -107,8 +107,6 @@ type probeOutcome struct {
 	appealURL string // Google appeal link for a TOS-banned Antigravity account
 }
 
-// connectionProbeDo performs the outbound request of a connection test.
-// Package-level so tests can stub the network, mirroring validateProbeDo.
 var connectionProbeDo = func(ctx context.Context, client *http.Client, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectionProbeTimeout)
 	defer cancel()
@@ -176,7 +174,6 @@ type oauthProbeConfig struct {
 	noAuth          bool
 }
 
-// oauthProbeConfigs is the per-provider OAuth probe matrix.
 var oauthProbeConfigs = map[string]oauthProbeConfig{
 	"claude": {checkExpiry: true, refreshable: true},
 	"codex": {

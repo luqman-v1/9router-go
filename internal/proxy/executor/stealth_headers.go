@@ -9,37 +9,8 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 )
 
-// The shared half of every browser-fidelity transport in this package.
-//
-// Three things are common to all of them, and each was measured on the wire
-// rather than assumed:
-//
-//  1. Header order is part of the fingerprint. Chrome writes request headers
-//     in a fixed, non-alphabetical order, and Go's net/http sorts them
-//     alphabetically before writing. fhttp exposes HeaderOrderKey for exactly
-//     this, so the ordered lists are built with Header.Append and replayed in
-//     sequence.
-//
-//  2. The HTTP/2 pseudo-header order is fixed by the protocol and is part of
-//     what makes the connection look like a browser rather than a Go client.
-//
-//  3. The proxy is read back off the transport the chat path already
-//     resolved, so the operator's egress assignment applies without a second
-//     source of truth to disagree with.
-
-// stealthPseudoHeaderOrder is the HTTP/2 pseudo-header order Chrome uses.
 var stealthPseudoHeaderOrder = []string{":method", ":authority", ":scheme", ":path"}
 
-// stealthSetOrdered writes values onto an fhttp header set in the given order.
-//
-// Each name is appended through Header.Append, which records it in
-// HeaderOrderKey as it goes; the order slice decides the sequence, so the
-// request goes out in Chrome's order rather than Go's alphabetical one. A
-// name with no value is skipped rather than sent empty, which is how a caller
-// says "this request does not carry this" — the site's own client sends
-// `x-device-model` with an empty value, and that empty header is part of the
-// fingerprint, so an empty value that the caller means to send has to be
-// written explicitly rather than dropped.
 func stealthSetOrdered(header fhttp.Header, order []string, values map[string]string) {
 	for _, name := range order {
 		value, ok := values[name]

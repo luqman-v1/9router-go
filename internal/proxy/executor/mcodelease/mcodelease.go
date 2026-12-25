@@ -53,11 +53,8 @@ const (
 	windowsPipeGlob = `\\.\pipe\mcode-auth-lease-`
 )
 
-// CapabilityLen is the exact length of a capability file's content.
 const capabilityLen = 43
 
-// Broker timeout for status/lease calls. The desktop app answers locally, so
-// a slow broker is a hung one.
 const (
 	statusTimeout = 5 * time.Second
 	leaseTimeout  = 10 * time.Second
@@ -128,7 +125,6 @@ type LeaseResult struct {
 	Generation  int64
 }
 
-// endpoint is the resolved transport for one desktop install.
 type endpoint struct {
 	transport      string // "pipe" or "unix"
 	address        string
@@ -204,9 +200,6 @@ func ResolveEndpoint(dataDir string) (endpoint, error) {
 	}, nil
 }
 
-// readCapability reads the broker-published capability token. The file's
-// existence proves the desktop app installed the broker; its exact shape
-// (43 base64url characters) proves it is that file.
 func readCapability(ep endpoint) (string, error) {
 	raw, err := os.ReadFile(ep.capabilityFile)
 	if err != nil {
@@ -332,8 +325,6 @@ func Lease(ctx context.Context, dataDir string, minValidityMs int64) (LeaseResul
 	}, nil
 }
 
-// refreshMargin keeps a lease in cache until it is this close to expiry, so a
-// request does not race the token's own death.
 const refreshMargin = 60 * time.Second
 
 // manager caches leased tokens and serializes lease requests (single-flight),
@@ -467,7 +458,6 @@ func homeDir() string {
 	return "."
 }
 
-// leaseErrCode reports a lease error's broker code, or "" for any other error.
 func leaseErrCode(err error) string {
 	var le *AuthLeaseError
 	if errors.As(err, &le) {

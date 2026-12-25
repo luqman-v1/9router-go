@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// Model intelligence domain tests (issue #2678): the refresh's atomic
-// upsert+prune, the override CRUD with its clamp, the precedence-resolved
-// score read, and the per-source health aggregate.
-
 func intelligenceTestRepo(t *testing.T) *Repo {
 	t.Helper()
 	d, cleanup := setupTestDB(t)

@@ -21,9 +21,6 @@ import (
 	"9router/proxy/internal/updater"
 )
 
-// stdinIsTerminal reports whether the bare invocation has a human at the
-// keyboard. A service unit, a container, or a pipe runs the same command with
-// no TTY, and those must keep booting the server exactly as before.
 func stdinIsTerminal() bool {
 	fi, err := os.Stdin.Stat()
 	if err != nil {
@@ -32,8 +29,6 @@ func stdinIsTerminal() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// runMenu is the bare-`9router-go` entry point on a terminal: the same
-// interface picker the Node CLI shows instead of silently booting a server.
 func runMenu(cCtx *cli.Context) error {
 	in := bufio.NewReader(os.Stdin)
 	first := true
@@ -78,8 +73,6 @@ func runMenu(cCtx *cli.Context) error {
 	}
 }
 
-// menuText renders the header plus the numbered items, with the live daemon
-// state in front of the choice so the pick is informed.
 func menuText() string {
 	state := "stopped"
 	if pid := daemon.RunningPID(); pid != 0 {
@@ -99,9 +92,6 @@ func menuText() string {
 	return b.String()
 }
 
-// readChoice blocks for one line. ok is false when the stream ended without
-// yielding anything: the caller distinguishes "the operator pressed Ctrl+Z" from
-// "there was never an operator" by whether this was the first read.
 func readChoice(in *bufio.Reader) (line string, ok bool) {
 	line, err := in.ReadString('\n')
 	if err != nil && err != io.EOF {
@@ -112,8 +102,6 @@ func readChoice(in *bufio.Reader) (line string, ok bool) {
 	return line, line != ""
 }
 
-// parseChoice maps the typed line to a menu key. Enter alone takes the
-// default (open dashboard); anything unrecognised exits rather than looping.
 func parseChoice(line string) string {
 	s := strings.TrimSpace(line)
 	if s == "" {
@@ -128,16 +116,6 @@ func parseChoice(line string) string {
 	return "0"
 }
 
-// startTray hands the tray to its own binary and returns, so the terminal is
-// free while the icon stays.
-//
-// The tray lives in cmd/9router-tray because a GUI toolkit cannot be linked
-// into this binary without breaking the CGO_ENABLED=0 cross-build for all five
-// targets (docs/specs/tray-companion-architecture.md §X2). Spawning keeps the
-// menu entry the Node CLI has ("Hide to Tray") without importing it here.
-//
-// Only the sibling binary is tried: a PATH lookup could pick up a different
-// install's tray, which would then talk to a gateway that is not this one.
 var (
 	menuSelfExecutable = proc.SelfExecutable
 	menuDaemonRunning  = daemon.RunningPID
@@ -182,14 +160,10 @@ func spawnTrayProcess(exe string, port int) error {
 	return nil
 }
 
-// trayBinaryName follows the same rename rule as binaryName, so an
-// `opencode-go` install looks for `opencode-go-tray`.
 func trayBinaryName() string {
 	return binaryName() + "-tray"
 }
 
-// openDashboard makes sure the daemon is up, then hands the dashboard URL to
-// the platform browser.
 func openDashboard(cCtx *cli.Context) error {
 	url := daemonURL()
 	target := url + "/dashboard"
@@ -206,13 +180,6 @@ func openDashboard(cCtx *cli.Context) error {
 	return openInBrowser(cCtx.Context, target)
 }
 
-// openInBrowser uses the OS opener so no dependency is pulled in.
-//
-// CommandContext rather than Command: the linters require a context, and it
-// costs nothing here — the opener is detached from the caller and the process
-// outlives the call either way. The dashboard URL is built from the daemon's
-// own listen address, never from client input, so it cannot smuggle an
-// argument to the opener.
 func openInBrowser(ctx context.Context, target string) error {
 	switch runtime.GOOS {
 	case "windows":

@@ -16,13 +16,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// seedWildcardRepo seeds a repo whose only connections are the given
-// providers, each pinning its advertised ids in enabledModels — the same
-// source /v1/models publishes first, so no live fetch or registry row can
-// influence the advertisement check. The fixture's fallback connections
-// (deepseek, groq) are removed: the bare-id provider fallback would resolve
-// every id before the wildcard is ever consulted. comboMembers are the
-// wildcard-carrying combo's member entries.
 func seedWildcardRepo(t *testing.T, comboMembers []string, conns map[string][]string) (*sql.DB, *db.Repo) {
 	t.Helper()
 	sqlDB, cleanup := setupChatTestDB(t)

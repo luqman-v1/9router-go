@@ -21,8 +21,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// With no idle connections, Connect and Close bracket each real transaction.
-// Probe the mutex there instead of relying on scheduler timing or sleeps.
 type restoreProbe struct {
 	inner driver.Driver
 	path  string

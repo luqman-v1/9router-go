@@ -29,12 +29,6 @@ func WithResponseHeaderTimeout(client *http.Client, timeout time.Duration) *http
 	return &derived
 }
 
-// transportWithResponseHeaderTimeout re-applies rt's egress wiring around a
-// transport whose response-header wait is timeout, reporting whether anything
-// along the chain needed a new bound. Every wrapper type this router installs
-// is handled so the derived client behaves exactly like the base one on every
-// path — including the wrappers' own markers, which downstream (DoRequest's
-// strict-proxy gate, ProxyURLForTarget) reads off the client.
 func transportWithResponseHeaderTimeout(rt http.RoundTripper, timeout time.Duration) (http.RoundTripper, bool) {
 	switch t := rt.(type) {
 	case *http.Transport:

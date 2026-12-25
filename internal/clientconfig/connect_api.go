@@ -59,9 +59,6 @@ func connectLogin(ctx context.Context, client *http.Client, server string, args 
 	return cookie, key, report, nil
 }
 
-// connectDoLogin posts the password and returns the session cookie. The body is
-// JSON, so the redirect policy's body check is what keeps the password from
-// following a cross-origin hop.
 func connectDoLogin(ctx context.Context, client *http.Client, server, password string) (string, error) {
 	body, err := json.Marshal(struct {
 		Password string `json:"password"`
@@ -91,9 +88,6 @@ func connectDoLogin(ctx context.Context, client *http.Client, server, password s
 	return "", fmt.Errorf("%w: login returned no session cookie", ErrInvalidURL)
 }
 
-// connectGetOrCreateKey reuses the named key when the server lists it,
-// otherwise creates it. Only the name travels; the key never leaves the
-// response body.
 func connectGetOrCreateKey(ctx context.Context, client *http.Client, server, cookie, name string) (string, error) {
 	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/keys", cookie, nil)
 	if err != nil {
@@ -139,13 +133,6 @@ func connectGetOrCreateKey(ctx context.Context, client *http.Client, server, coo
 	return created.Key, nil
 }
 
-// connectServerModels reads the model choices the operator already made on the
-// server, one route per selected client. Only model ids are taken — never the
-// server's baseUrl or apiKey, which belong to that host.
-//
-// The cookie is the dashboard session the login just obtained; a caller that
-// skipped the login (--api-key) has none, and the route then answers 401 and
-// the table stays empty.
 func connectServerModels(ctx context.Context, client *http.Client, server, cookie string, adapters []Adapter) map[string]string {
 	pairs := lo.FilterMap(adapters, func(a Adapter, _ int) (lo.Entry[string, string], bool) {
 		id := a.ID()
@@ -158,9 +145,6 @@ func connectServerModels(ctx context.Context, client *http.Client, server, cooki
 	return lo.FromEntries(pairs)
 }
 
-// connectToolModel is one client's own settings route, reduced to the model id
-// the operator already chose there. The "9router/" prefix is opencode's, and a
-// server that does not answer leaves ok false.
 func connectToolModel(ctx context.Context, client *http.Client, server, cookie, id string) (string, bool) {
 	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/"+id+"-settings", cookie, nil)
 	if err != nil || status != http.StatusOK {
@@ -178,7 +162,6 @@ func connectToolModel(ctx context.Context, client *http.Client, server, cookie, 
 	return m, m != ""
 }
 
-// connectClaudeTiers reads the four Claude tier models the server has set.
 func connectClaudeTiers(ctx context.Context, client *http.Client, server, cookie string) map[string]string {
 	out := map[string]string{}
 	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/claude-settings", cookie, nil)
@@ -201,7 +184,6 @@ func connectClaudeTiers(ctx context.Context, client *http.Client, server, cookie
 	return out
 }
 
-// connectRequest is the one send path: build, send through DoConnect, drain.
 func connectRequest(ctx context.Context, client *http.Client, method, rawURL, cookie string, body []byte) (int, []byte, error) {
 	var rdr io.Reader
 	if body != nil {

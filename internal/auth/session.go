@@ -133,9 +133,6 @@ type SessionClaims struct {
 	PH string `json:"ph,omitempty"`
 }
 
-// sessionEpoch is the revocation state a token is issued and checked against.
-// It is installed once at boot from the stored settings and refreshed when the
-// password changes, so verifying a token costs no database read.
 type sessionEpoch struct {
 	version     int
 	fingerprint string
@@ -205,7 +202,6 @@ func claimsCurrent(c *SessionClaims) bool {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// expiryUnix is 0 for a never-expiring token, which Verify reads as "no exp".
 func expiryUnix(now time.Time, ttl time.Duration) int64 {
 	if ttl <= 0 {
 		return 0
@@ -300,7 +296,6 @@ func SessionClaimSet(r *http.Request) *SessionClaims {
 	return decodeClaims(c.Value, Secret())
 }
 
-// decodeClaims verifies the signature/expiry and returns the payload.
 func decodeClaims(token, secret string) *SessionClaims {
 	if token == "" || secret == "" {
 		return nil
@@ -416,9 +411,6 @@ func LoginLocked(ip string) (bool, int) {
 	return true, int(math.Ceil(remaining.Seconds()))
 }
 
-// maxLoginBuckets caps scanner-driven growth: one-off probes from thousands
-// of unique IPs must not grow the map forever (pruning is otherwise only
-// opportunistic per-IP on repeat visits).
 const maxLoginBuckets = 5000
 
 // RecordLoginFail bumps the failure bucket, locking it once the threshold is
@@ -465,10 +457,6 @@ func RecordLoginSuccess(ip string) {
 	delete(loginAttempts, ip)
 }
 
-// loginFailSink is the best-effort trust-inbox producer hook (issue #2664):
-// fired when one IP's failure bucket reaches the lockout threshold inside the
-// fail window, which is the 5+-failed-sign-ins-in-the-last-hour condition.
-// Atomic so a late wiring call cannot race a failing login.
 var loginFailSink atomic.Pointer[func(ip string, fails int)]
 
 // SetLoginFailSink wires the repeated-failed-signins producer. The receiver
@@ -481,8 +469,6 @@ func SetLoginFailSink(fn func(ip string, fails int)) {
 	loginFailSink.Store(&fn)
 }
 
-// fireLoginFailSink invokes the wired producer. Best-effort by contract: a
-// panic or error inside the sink never reaches the login response.
 func fireLoginFailSink(ip string, fails int) {
 	defer func() { _ = recover() }() // best-effort: never break the login path
 	if fn := loginFailSink.Load(); fn != nil {
@@ -507,8 +493,6 @@ type LoginLockout struct {
 	LastFailAt time.Time `json:"lastFailAt"`
 }
 
-// maxListedLockouts caps the operator listing the way Pro's security center
-// does (LIMIT 100).
 const maxListedLockouts = 100
 
 // ListLoginLockouts returns the currently locked client buckets, newest lock
@@ -543,8 +527,6 @@ func ClearLoginLockout(ip string) {
 	RecordLoginSuccess(ip)
 }
 
-// sweepLoginBucketsLocked drops every bucket silent for a full window.
-// Caller must hold loginMu.
 func sweepLoginBucketsLocked() {
 	now := time.Now()
 	for ip, e := range loginAttempts {
@@ -555,8 +537,6 @@ func sweepLoginBucketsLocked() {
 	}
 }
 
-// evictOldestLoginBucketLocked drops the stalest bucket to stay under cap.
-// Caller must hold loginMu.
 func evictOldestLoginBucketLocked() {
 	var oldestIP string
 	var oldest time.Time
@@ -586,5 +566,3 @@ func loginEntryLocked(ip string) *loginAttempt {
 	}
 	return e
 }
-
-// ParseCIDRList parses comma-separated CIDR strings or single IPs (/32 or /128).

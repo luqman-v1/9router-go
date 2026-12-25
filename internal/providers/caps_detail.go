@@ -164,9 +164,6 @@ func GetCapabilitiesDetailForModel(provider, model string) CapabilitiesDetail {
 	return finishCapsDetail(caps, cw, maxOut, thinkingFormat, thinkingRange, provider, model)
 }
 
-// finishCapsDetail assembles the wire block and stamps the operator's pinned
-// fields on last, so a number the chain above resolved cannot override a
-// declaration made on purpose.
 func finishCapsDetail(caps Capabilities, cw, maxOut int, thinkingFormat *string, thinkingRange any, provider, model string) CapabilitiesDetail {
 	detail := CapabilitiesDetail{
 		Vision:                  caps.Vision,
@@ -192,8 +189,6 @@ func finishCapsDetail(caps Capabilities, cw, maxOut int, thinkingFormat *string,
 	return detail
 }
 
-// lookupCustomModelCaps resolves a custom model row by its exact id first and
-// by its bare id second, mirroring the two-key shape SetCustomModelCaps writes.
 func lookupCustomModelCaps(provider, model string) (Capabilities, bool) {
 	if caps, ok := GetCustomModelCaps(provider, model); ok {
 		return caps, true
@@ -204,11 +199,6 @@ func lookupCustomModelCaps(provider, model string) (Capabilities, bool) {
 	return Capabilities{}, false
 }
 
-// applyCustomCaps merges a custom model's saved block. Modality flags are
-// additive, the same way the synced catalog overlay is: a custom row can only
-// turn a capability on, never off. Declared values are the exceptions — token
-// limits and the tri-state forced-tool-choice declaration replace the resolved
-// value when present, while zero/nil still means "not declared".
 func applyCustomCaps(dst *Capabilities, custom Capabilities) {
 	if custom.Vision {
 		dst.Vision = true

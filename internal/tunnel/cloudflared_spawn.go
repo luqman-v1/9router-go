@@ -36,12 +36,6 @@ type SpawnResult struct {
 	TunnelURL string
 }
 
-// spawnCloudflared starts cloudflared detached from the caller's request.
-//
-// Detachment is the whole point: the HTTP request that enabled the tunnel
-// finishes, the browser tab closes, the dashboard restarts — the tunnel must
-// survive all three. exec.Command (not CommandContext) is what makes that
-// possible, and it is why the PID file exists.
 func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 	// Start from a clean buffer so a mismatch detected later belongs to this
 	// connector, not to the one a previous enable left behind.
@@ -119,15 +113,8 @@ func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 	return res, nil
 }
 
-// outputTail keeps the most recent cloudflared output for the whole package.
-//
-// It is shared rather than per-spawn because the failure that needs diagnosing
-// happens after the spawn has returned: the health check is waiting on a
-// hostname, and the only record of why the origin is unreachable is in the
-// connector's output. A per-spawn buffer would be out of scope by then.
 var outputTail = &tailBuffer{limit: 32 * 1024}
 
-// tailBuffer is a bounded, concurrency-safe record of recent output.
 type tailBuffer struct {
 	mu    sync.Mutex
 	buf   []byte
@@ -144,8 +131,6 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// snapshot returns a copy of the retained output. A copy so the caller reads a
-// stable view while the connector keeps appending.
 func (t *tailBuffer) snapshot() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -158,11 +143,6 @@ func (t *tailBuffer) reset() {
 	t.buf = nil
 }
 
-// originMismatch describes a connector whose ingress rule points somewhere this
-// gateway is not listening. It is the failure a health-check timeout cannot
-// distinguish from a dead tunnel, and it is common enough to name explicitly:
-// a tunnel created in the Cloudflare dashboard keeps whatever origin it was
-// given, which is usually the port of whatever the operator ran before.
 type originMismatch struct {
 	// Configured is the origin the connector reports it is dialing.
 	Configured string
@@ -170,13 +150,6 @@ type originMismatch struct {
 	Expected int
 }
 
-// detectOriginMismatch reads the connector's recent output and reports an
-// origin that does not match this gateway's port.
-//
-// The signal is the pair cloudflared prints when it cannot reach the origin:
-// `originService=http://localhost:20128` alongside a refused dial. Matching on
-// the origin service alone is enough, because a connector that is reaching its
-// origin does not print it.
 func detectOriginMismatch(output string, expectedPort int) (originMismatch, bool) {
 	if output == "" || expectedPort <= 0 {
 		return originMismatch{}, false
@@ -212,12 +185,6 @@ func detectOriginMismatch(output string, expectedPort int) (originMismatch, bool
 	return originMismatch{}, false
 }
 
-// drainToLog forwards a cloudflared pipe to the console log, line by line.
-//
-// It is a drain as well as a logger: a pipe nobody reads fills its buffer and
-// blocks the child, which would stall a named tunnel with no error to show for
-// it. Only lines that carry a recognisable severity are kept, so a chatty
-// connector does not flood the console with its periodic stats.
 func drainToLog(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -237,18 +204,6 @@ func drainToLog(r io.Reader) {
 	}
 }
 
-// extractConnectorToken pulls a tunnel token out of whatever the operator
-// pasted.
-//
-// The Cloudflare dashboard's install command is what people copy, because it is
-// what the page puts in front of them:
-//
-//	cloudflared.exe service install eyJhIjoi...
-//
-// Pasted whole, that arrives as one string and `--token` receives all of it,
-// which cloudflared rejects as a malformed token. The token itself is a
-// base64url JWT — three dot-separated segments starting "eyJ" — so it is
-// recognisable wherever it appears in the input, and the rest is discarded.
 func extractConnectorToken(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -269,14 +224,6 @@ func extractConnectorToken(raw string) string {
 	return raw
 }
 
-// isConnectorToken reports whether s looks like a Cloudflare connector token.
-//
-// The token is a base64url blob, and it is not always a JWT: the tokens the
-// dashboard issues for tunnels created through the API carry no dots at all,
-// while the ones from a manually created tunnel do. Requiring the three-segment
-// JWT shape would reject the former, so the check is on the alphabet and the
-// length instead — both of which every connector token satisfies and no
-// ordinary command word does.
 func isConnectorToken(s string) bool {
 	// A real token is long; "install", "service" and "run" are not.
 	if len(s) < 40 {
@@ -292,7 +239,6 @@ func isConnectorToken(s string) bool {
 	return true
 }
 
-// buildArgs assembles the cloudflared command line.
 func buildArgs(opts SpawnOptions) []string {
 	if !opts.QuickTunnel {
 		return []string{
@@ -320,16 +266,6 @@ func buildArgs(opts SpawnOptions) []string {
 // upstream Node implementation waits 90s; the same budget applies here.
 const quickTunnelTimeout = 90 * time.Second
 
-// awaitQuickTunnelURL reads cloudflared's output until the assigned
-// trycloudflare.com hostname appears.
-//
-// Both pipes are read in their own goroutine. cloudflared writes its banner
-// and diagnostics to stderr and the URL line to stdout, and a pipe nobody
-// drains fills its buffer and blocks the child — which would deadlock the
-// spawn with no error to show for it.
-//
-// reaped carries the ProcessState the concurrent reaper settled on; reading
-// the cmd.ProcessState field here would race with cmd.Wait.
 func awaitQuickTunnelURL(cmd *exec.Cmd, stdout, stderr io.Reader, reaped *atomic.Pointer[os.ProcessState], onURL func(string)) (string, error) {
 	urlCh := make(chan string, 1)
 
@@ -404,9 +340,6 @@ func awaitQuickTunnelURL(cmd *exec.Cmd, stdout, stderr io.Reader, reaped *atomic
 	}
 }
 
-// watchURLChange forwards a rotated quick-tunnel URL to the caller. A quick
-// tunnel's hostname changes when cloudflared reconnects to a different edge,
-// and the registered URL must follow it or the public URL goes stale.
 func watchURLChange(urlCh <-chan string, onURL func(string)) {
 	for url := range urlCh {
 		if onURL != nil {
@@ -415,13 +348,6 @@ func watchURLChange(urlCh <-chan string, onURL func(string)) {
 	}
 }
 
-// extractQuickTunnelURL finds the tunnel hostname in a chunk of cloudflared
-// output.
-//
-// The output also names api.trycloudflare.com, which is the control-plane host
-// and not the tunnel endpoint. Matching it would register a URL that answers
-// nothing. The last non-api match wins, because cloudflared prints the
-// candidate URL before it confirms the connection.
 func extractQuickTunnelURL(s string) string {
 	var last string
 	rest := s

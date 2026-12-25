@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-// truncateRuneSafe limits a string to maxRunes without splitting UTF-8 characters.
 func truncateRuneSafe(s string, maxRunes int) string {
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
@@ -17,7 +16,6 @@ func truncateRuneSafe(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "..."
 }
 
-// cleanArg cleans and normalizes tool argument strings for comparison.
 func cleanArg(arg string) string {
 	return strings.TrimSpace(arg)
 }

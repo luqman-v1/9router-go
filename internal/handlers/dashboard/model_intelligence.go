@@ -12,22 +12,11 @@ import (
 	"9router/proxy/internal/modelintel"
 )
 
-// Model intelligence endpoints (issue #2678, port of OmniRoute
-// src/app/api/intelligence/sync/route.ts + overrides/route.ts): the manual
-// sync trigger, the status/health read, the per-source clear, and the user
-// override CRUD. Mounted under the dashboard auth gate in BOTH route tables
-// (dashboard.RegisterRoutes is mounted by tests only).
-
-// intelligenceCategories is the closed set a stored category may name
-// (OmniRoute's validation set). External input is validated here, at the
-// boundary; reads treat the category as a plain string.
 var intelligenceCategories = map[string]bool{
 	"coding": true, "review": true, "planning": true, "analysis": true,
 	"debugging": true, "documentation": true, "default": true,
 }
 
-// HandleGetIntelligenceSync reports the sync subsystem's status and
-// per-source health. GET /api/intelligence/sync.
 func (h *DashboardHandler) HandleGetIntelligenceSync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	enabled := modelintel.Enabled()
@@ -59,10 +48,6 @@ func (h *DashboardHandler) HandleGetIntelligenceSync(w http.ResponseWriter, r *h
 	handlerutil.WriteJSON(w, http.StatusOK, status)
 }
 
-// HandlePostIntelligenceSync triggers one sync pass. POST
-// /api/intelligence/sync with an optional {"dryRun":true} body. A failed
-// fetch answers 502 with the error (OmniRoute's contract); a dry run
-// previews the row count without writing.
 func (h *DashboardHandler) HandlePostIntelligenceSync(w http.ResponseWriter, r *http.Request) {
 	dryRun := false
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16*1024))
@@ -82,8 +67,6 @@ func (h *DashboardHandler) HandlePostIntelligenceSync(w http.ResponseWriter, r *
 	handlerutil.WriteJSON(w, http.StatusOK, result)
 }
 
-// HandleDeleteIntelligenceSync clears every synced arena_elo row. DELETE
-// /api/intelligence/sync. Overrides are never touched.
 func (h *DashboardHandler) HandleDeleteIntelligenceSync(w http.ResponseWriter, r *http.Request) {
 	deleted, err := modelintel.ClearSynced(r.Context(), h.Repo)
 	if err != nil {
@@ -97,9 +80,6 @@ func (h *DashboardHandler) HandleDeleteIntelligenceSync(w http.ResponseWriter, r
 	})
 }
 
-// HandleListIntelligenceOverrides lists the stored operator overrides.
-// GET /api/intelligence/overrides. Additive over OmniRoute (which lists
-// nowhere): the dashboard needs the rows to render the editor.
 func (h *DashboardHandler) HandleListIntelligenceOverrides(w http.ResponseWriter, r *http.Request) {
 	entries, err := h.Repo.ListIntelligence(r.Context(), db.IntelligenceSourceOverride, "")
 	if err != nil {
@@ -112,9 +92,6 @@ func (h *DashboardHandler) HandleListIntelligenceOverrides(w http.ResponseWriter
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": entries})
 }
 
-// HandleSetIntelligenceOverride writes one override row (the highest layer
-// of the resolution order). POST /api/intelligence/overrides with
-// {"model","category","score"}; score is clamped to [0,1].
 func (h *DashboardHandler) HandleSetIntelligenceOverride(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16*1024))
 	if err != nil {
@@ -163,9 +140,6 @@ func (h *DashboardHandler) HandleSetIntelligenceOverride(w http.ResponseWriter, 
 	})
 }
 
-// HandleDeleteIntelligenceOverride removes one override row, idempotently.
-// DELETE /api/intelligence/overrides?model=&category= — the JSON body shape
-// OmniRoute's route also accepts is honoured when the query is empty.
 func (h *DashboardHandler) HandleDeleteIntelligenceOverride(w http.ResponseWriter, r *http.Request) {
 	model := r.URL.Query().Get("model")
 	category := r.URL.Query().Get("category")

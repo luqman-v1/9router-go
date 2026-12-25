@@ -14,14 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Trust-inbox behavioral tests (issue #2664). Everything is driven through the
-// mounted route table and the login handler's own fail path, so the suite
-// compiles against a pristine base — where it fails, because
-// /api/notifications answers 404 and no producer exists. That failing run is
-// the behavioral red for the new repo symbols the feature adds.
-
-// trustInboxBehaviorRepo opens a real schema over a throwaway SQLite file.
-// EnsureCoreSchema builds the full runtime shape, trustEvents table included.
 func trustInboxBehaviorRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "trust-inbox.sqlite"))
@@ -35,7 +27,6 @@ func trustInboxBehaviorRepo(t *testing.T) *db.Repo {
 	return db.NewRepo(conn)
 }
 
-// notifRouter mounts the dashboard route table over the repo.
 func notifRouter(repo *db.Repo) (chi.Router, *DashboardHandler) {
 	h := NewDashboardHandler(repo)
 	r := chi.NewRouter()
@@ -43,8 +34,6 @@ func notifRouter(repo *db.Repo) (chi.Router, *DashboardHandler) {
 	return r, h
 }
 
-// notifEvent is the wire shape the bell reads; decoded locally so the test
-// stays a behavioral check of the endpoint rather than of the repo type.
 type notifEvent struct {
 	ID      int64  `json:"id"`
 	Kind    string `json:"kind"`

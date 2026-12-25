@@ -22,7 +22,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// responsesEndpoint labels the client-facing endpoint in usage logs.
 const responsesEndpoint = "/v1/responses"
 
 // forwardEndpoint labels the client-facing endpoint in usage logs and decides
@@ -325,14 +324,6 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 	return translator.WithResponsesBridge(ctx), nil
 }
 
-// ensureResponsesChatBody converts a Responses body for one combo attempt.
-//
-// newResponsesContext converts once, based on the model resolved first. A combo
-// whose first member is Responses-native can therefore reach a later Chat or
-// Claude member still carrying `input[]` and no `messages[]`, and that member
-// answers `400 messages: Field required`. The conversion decision belongs to
-// the member being tried, not to the combo's first entry: this runs before
-// every non-Responses attempt and is a no-op once the body is already Chat.
 func ensureResponsesChatBody(ctx context.Context, provider, wireModel string, providerCfg *providers.ProviderConfig, body []byte) (context.Context, []byte, error) {
 	if !translator.IsResponsesClient(ctx) || executor.UpstreamSpeaksResponses(provider, wireModel, providerCfg) {
 		return ctx, body, nil
@@ -356,9 +347,6 @@ func ensureResponsesChatBody(ctx context.Context, provider, wireModel string, pr
 	return ctx, converted.Body, nil
 }
 
-// handleResponsesSingleModel forwards a prepared Responses request for a single
-// model. translateResponse stays false: that flag marks a Claude Messages
-// client, and a Responses client is never one.
 func (h *ChatHandler) handleResponsesSingleModel(ctx context.Context, w http.ResponseWriter, preparedReq map[string]any, modelInfo *ModelInfo, isStream bool) {
 	cw := newCommittedResponseWriter(w)
 	preparedReq["model"] = h.wireModelForNode(modelInfo.Provider, modelInfo.Model)
@@ -411,7 +399,6 @@ func (h *ChatHandler) handleResponsesSingleModel(ctx context.Context, w http.Res
 	handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
 }
 
-// usageTokenFields lists the known token counter field names on Responses API usage objects.
 var usageTokenFields = []string{
 	"total_tokens",
 	"input_tokens",
@@ -446,8 +433,6 @@ func SanitizeResponsesNullUsage(payload []byte) []byte {
 	return payload
 }
 
-// sanitizeResponsesJSON unmarshals a JSON object, sanitizes null token fields in any usage map,
-// and returns the re-serialized JSON (or the original bytes if unchanged/unparsable).
 func sanitizeResponsesJSON(raw []byte) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -463,7 +448,6 @@ func sanitizeResponsesJSON(raw []byte) []byte {
 	return out
 }
 
-// sanitizeResponsesSSE processes SSE frames line by line, sanitizing data lines that contain usage.
 func sanitizeResponsesSSE(data []byte) []byte {
 	var out bytes.Buffer
 	rest := data
@@ -505,7 +489,6 @@ func sanitizeResponsesSSE(data []byte) []byte {
 	return out.Bytes()
 }
 
-// sanitizeUsageInMap checks both top-level "usage" and nested "response" -> "usage".
 func sanitizeUsageInMap(m map[string]any) bool {
 	changed := false
 	if u, ok := m["usage"].(map[string]any); ok && u != nil {
@@ -523,7 +506,6 @@ func sanitizeUsageInMap(m map[string]any) bool {
 	return changed
 }
 
-// sanitizeUsageObject replaces any null values in token counter fields with integer 0.
 func sanitizeUsageObject(usage map[string]any) bool {
 	changed := false
 	for _, f := range usageTokenFields {
@@ -556,7 +538,6 @@ func sanitizeUsageObject(usage map[string]any) bool {
 	return changed
 }
 
-// responsesSanitizingWriter wraps http.ResponseWriter to sanitize null token counts on response.completed events.
 type responsesSanitizingWriter struct {
 	http.ResponseWriter
 }

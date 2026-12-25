@@ -24,23 +24,16 @@ const (
 	grokWebOrigin       = "https://grok.com"
 )
 
-// grokWebChatURL is the endpoint every chat and media turn posts to; var so
-// the test suite can aim it at a fake site.
 var grokWebChatURL = grokWebOrigin + grokWebChatEndpoint
 
-// grokAssetsBase is where finished Imagine assets are downloaded from.
 var grokAssetsBase = "https://assets.grok.com"
 
-// grokModelRoute is the wire translation for one client-facing model name.
 type grokModelRoute struct {
 	grokModel  string
 	modelMode  string
 	isThinking bool
 }
 
-// grokModelMap routes every catalog name onto the one modelName the endpoint
-// accepts plus the account-gated mode. FAST is the reliably-available mode;
-// THINKING/EXPERT/420 are usage-gated per account.
 var grokModelMap = map[string]grokModelRoute{
 	"grok-3":            {grokModel: "grok-4-1-thinking-1129", modelMode: "MODEL_MODE_FAST", isThinking: false},
 	"grok-3-mini":       {grokModel: "grok-4-1-thinking-1129", modelMode: "MODEL_MODE_GROK_4_1_MINI_THINKING", isThinking: true},
@@ -68,8 +61,6 @@ func grokResolveModel(model string) grokModelRoute {
 
 // ——— Cookie normalization (upstream utils/webCookieAuth.js) ———
 
-// grokStripCookieInputPrefix removes the decorations a paste sometimes
-// carries: a bearer prefix or a "cookie:" label.
 func grokStripCookieInputPrefix(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -88,9 +79,6 @@ func grokStripCookieInputPrefix(raw string) string {
 	return strings.TrimSpace(trimmed)
 }
 
-// grokExtractCookieValue pulls one cookie's value out of whatever the user
-// pasted: a bare value, a single pair, or a full DevTools blob. "" when the
-// blob does not carry the named cookie.
 func grokExtractCookieValue(raw, cookieName string) string {
 	trimmed := grokStripCookieInputPrefix(raw)
 	if trimmed == "" {
@@ -111,10 +99,6 @@ func grokExtractCookieValue(raw, cookieName string) string {
 	return trimmed
 }
 
-// grokBuildCookieHeader builds the Cookie header for grok.com from whatever
-// the user pasted. Always emits sso=<value>; the paired sso-rw write cookie
-// and the Cloudflare cookies are forwarded when present, because Grok's
-// anti-bot rejects a sso without sso-rw and Cloudflare reads cf_clearance.
 func grokBuildCookieHeader(raw string) string {
 	sso := grokExtractCookieValue(raw, "sso")
 	if sso == "" {
@@ -134,8 +118,6 @@ func grokBuildCookieHeader(raw string) string {
 	}
 	return strings.Join(parts, "; ")
 }
-
-// ——— Request identity headers ———
 
 func grokRandomHex(bytes int) string {
 	buf := make([]byte, bytes)
@@ -177,14 +159,10 @@ func grokUUID() string {
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
 
-// grokTraceparent mints the W3C trace header the site's client attaches.
 func grokTraceparent() string {
 	return "00-" + grokRandomHex(16) + "-" + grokRandomHex(8) + "-00"
 }
 
-// grokChatHeaders builds the browser-identity header set for one chat turn.
-// The order is Chrome's, and it is load-bearing: header order is part of the
-// fingerprint the transport replays.
 func grokChatHeaders(cookieHeader, browserID, requestID string) [][2]string {
 	return [][2]string{
 		{"Accept", "*/*"},
@@ -209,9 +187,6 @@ func grokChatHeaders(cookieHeader, browserID, requestID string) [][2]string {
 	}
 }
 
-// grokMessagePayload is the conversations/new request body. The field set is
-// what the site's own client sends; several are opaque to this side but
-// present on the wire.
 type grokMessagePayload struct {
 	Temporary                   bool           `json:"temporary"`
 	ModelName                   string         `json:"modelName"`
@@ -280,9 +255,6 @@ func grokChatPayload(route grokModelRoute, message string) grokMessagePayload {
 	}
 }
 
-// grokParseMessages flattens the OpenAI messages into Grok's single-message
-// format for a turn without client tools: every turn is prefixed with its
-// role except the last user turn, which rides bare.
 func grokParseMessages(messages []any) string {
 	type turn struct {
 		role string

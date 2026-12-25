@@ -19,9 +19,6 @@ func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionDat
 	return h.getProviderConfigCtx(context.Background(), provider, connData)
 }
 
-// getProviderConfig is the context-less twin kept for callers outside the
-// request path (and the package's tests); it resolves without a request
-// holder, exactly as before.
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	return h.getProviderConfigCtx(context.Background(), provider, connData)
 }
@@ -82,9 +79,6 @@ func withResponsesLane(cfg *providers.ProviderConfig, connData *ConnectionData) 
 	return &cloned
 }
 
-// getProviderConfigCtx is getProviderConfig with the request context, so the
-// provider-override merge reads the settings row through the request's holder
-// instead of paying its own row read.
 func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	var baseCfg *providers.ProviderConfig
 
@@ -234,9 +228,6 @@ func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string,
 	return cfg, nil
 }
 
-// resolveEdgeRelay returns the edge relay an assigned pool puts in front of a
-// connection, plus the pool's noProxy list. An inactive or non-relay pool
-// answers "", which leaves the request direct.
 func (h *ChatHandler) resolveEdgeRelay(connData *ConnectionData) (relayURL, noProxy string) {
 	if connData.ProxyPoolID != "" && h.Repo != nil {
 		if pool, err := h.Repo.GetProxyPool(connData.ProxyPoolID); err == nil && pool != nil && pool.IsActive {

@@ -15,7 +15,6 @@ import (
 	"testing"
 )
 
-// capturedProbe records one stubbed outbound probe.
 type capturedProbe struct {
 	method  string
 	url     string
@@ -23,12 +22,6 @@ type capturedProbe struct {
 	body    string
 }
 
-// withProbeStub replaces validateProbeDo for the duration of a test and records
-// every probe. respond maps (call index, probe) to a status / body / error.
-// The probe may run concurrently (live catalogues fan out to several feeds),
-// so recording is mutex-guarded and the call index handed to respond is the
-// index under that lock; readers observe the slice only after the handler
-// returned, by which point every probe has joined.
 func withProbeStub(t *testing.T, respond func(call int, p capturedProbe) (int, []byte, error)) *[]capturedProbe {
 	t.Helper()
 	orig := validateProbeDo
@@ -50,8 +43,6 @@ func withProbeStub(t *testing.T, respond func(call int, p capturedProbe) (int, [
 	return &calls
 }
 
-// staticProbeStub answers every probe with the given statuses in order, reusing
-// the last status once the list is exhausted.
 func staticProbeStub(t *testing.T, statuses ...int) *[]capturedProbe {
 	t.Helper()
 	return withProbeStub(t, func(call int, _ capturedProbe) (int, []byte, error) {
@@ -62,8 +53,6 @@ func staticProbeStub(t *testing.T, statuses ...int) *[]capturedProbe {
 	})
 }
 
-// errorMessage digs the message out of the standard error envelope
-// ({"error":{"message":...,"code":...}}).
 func errorMessage(t *testing.T, out map[string]any) string {
 	t.Helper()
 	switch e := out["error"].(type) {
@@ -387,8 +376,6 @@ func TestHandleValidateProvider_ProbeFailureIsReportedAsInvalid(t *testing.T) {
 	}
 }
 
-// --- grok-web ---
-
 func TestHandleValidateProvider_GrokWebCookieProbe(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
 
@@ -435,8 +422,6 @@ func TestHandleValidateProvider_GrokWebRejectsBadCookie(t *testing.T) {
 	}
 }
 
-// --- perplexity-web ---
-
 func TestHandleValidateProvider_PerplexityWebSessionProbe(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusTooManyRequests)
 
@@ -479,9 +464,6 @@ func TestHandleValidateProvider_PerplexityWebRejectsBadCookie(t *testing.T) {
 	}
 }
 
-// --- qoder ---
-
-// qoderProbeStub answers the PAT exchange, userinfo and model list by URL.
 func qoderProbeStub(t *testing.T, listStatus int, listBody string) *[]capturedProbe {
 	t.Helper()
 	return withProbeStub(t, func(_ int, p capturedProbe) (int, []byte, error) {
@@ -514,7 +496,7 @@ func TestHandleValidateProvider_QoderPATExchangesAndListsModels(t *testing.T) {
 	if !strings.Contains(exchange.body, `"personal_token":"pt-personal-token"`) {
 		t.Errorf("exchange body missing PAT: %s", exchange.body)
 	}
-	if got := exchange.headers.Get("User-Agent"); got != "qodercli/1.0.0" {
+	if got := exchange.headers.Get("User-Agent"); got != "qodercli/1.2.1" {
 		t.Errorf("unexpected exchange user agent %q", got)
 	}
 
@@ -608,8 +590,6 @@ func TestHandleValidateProvider_QoderWithoutUserIDOrModels(t *testing.T) {
 		t.Errorf("expected full qoder chain, got %d calls", len(*calls))
 	}
 }
-
-// --- iflow (generic OpenAI-compatible path) ---
 
 func TestHandleValidateProvider_IflowUsesGenericProbe(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
@@ -858,8 +838,6 @@ func TestHandleValidateProvider_Nous(t *testing.T) {
 	})
 }
 
-// --- runcrate ---
-
 func TestHandleValidateProvider_RuncrateProbesBillingBalance(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
 
@@ -1020,8 +998,6 @@ func TestHandleValidateProvider_KenariAliasResolves(t *testing.T) {
 	}
 }
 
-// --- deeprelay ---
-
 func TestHandleValidateProvider_DeepRelayProbesBillingBalance(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
 
@@ -1070,8 +1046,6 @@ func TestHandleValidateProvider_DeepRelayInvalidKey(t *testing.T) {
 		t.Errorf("expected 'Invalid API key', got %v", out["error"])
 	}
 }
-
-// --- qoder-team (Teams) ---
 
 // A Teams PAT must run the same chain as qoder-cn but against the CN hosts:
 // exchange on openapi.qoder.com.cn, then the CN gateway's model list.

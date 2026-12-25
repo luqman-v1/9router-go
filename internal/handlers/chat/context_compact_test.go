@@ -10,15 +10,8 @@ import (
 	"testing"
 )
 
-// compactStageWindow is the context window the deepseek/gpt-3.5-turbo catalogue
-// entry publishes (16385). The stage only acts above 85% of it, so the body
-// below has to be big enough to cross that line — that coupling is the point:
-// a model whose window the catalogue does not size never compacts.
 const compactStageWindow = 16385
 
-// compactStageBody builds a conversation that outgrows the serving model's
-// budget: two large tool outputs sit behind the protected tail, so only the
-// older one is eligible for the fold.
 func compactStageBody(t *testing.T) []byte {
 	t.Helper()
 	var sb strings.Builder

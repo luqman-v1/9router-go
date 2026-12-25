@@ -11,9 +11,6 @@ import (
 	yaml "go.yaml.in/yaml/v3"
 )
 
-// The three quoters are the only place a value's bytes are produced, so their
-// round-trip property is checked once here rather than in each format's suite.
-
 var scalarSamples = []string{
 	"",
 	"https://api.example.com/v1",

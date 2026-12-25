@@ -9,8 +9,6 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 )
 
-// newNoProxyRepo builds a handler whose pool table holds one pool per case, so
-// a pool typed "socks5" reaches the resolver exactly as it does in production.
 func newNoProxyRepo(t *testing.T, pools []struct{ id, typ, proxyURL, noProxy string }) (*ChatHandler, *http.Client, func()) {
 	t.Helper()
 
@@ -46,7 +44,6 @@ func newNoProxyRepo(t *testing.T, pools []struct{ id, typ, proxyURL, noProxy str
 	return h, direct, cleanup
 }
 
-// proxyURLOf resolves the proxy a client dials, or "" when it dials directly.
 func proxyURLOf(t *testing.T, client *http.Client) string {
 	t.Helper()
 	// The router's own discovery: it unwraps the transport wrappers this

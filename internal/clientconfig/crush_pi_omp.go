@@ -5,23 +5,10 @@ import (
 	"strings"
 )
 
-// Three clients that each keep a providers["9router"] table and disagree on
-// what an empty one means. docs/specs/client-schema-matrix.md §3.5, §3.8, §3.9.
-//
-// They share the write shape and nothing else, and the shared part is two
-// lines, so this file holds all three rather than a helper module whose only
-// content would be the differences.
-
-// providerTableKey is the providers entry name crush, pi and omp all use.
 const providerTableKey = "9router"
 
-// crushContextWindow is the fallback window when the gateway could not
-// resolve the model's real one. A resolved value wins: 128000 was always a
-// guess, and a wrong guess is exactly how a client misses its compaction
-// boundary.
 const crushContextWindow = 128000
 
-// crushContextWindowFor prefers the resolved window over the default.
 func crushContextWindowFor(opts Options) int {
 	if limits, ok := opts.ModelLimits[opts.Model]; ok && limits.ContextWindow > 0 {
 		return limits.ContextWindow
@@ -69,15 +56,10 @@ func (a crushAdapter) Reset(opts Options) (Result, error) {
 	}}}, nil)
 }
 
-// pi merges into providers["9router"] rather than replacing it (§3.8): the
-// user may have other fields on the same entry, and the matrix calls that out
-// as the thing this adapter must not break.
 const piContextWindow = 128000
 
 const piMaxTokens = 16384
 
-// piLimitsFor prefers the resolved capacity over the defaults, field by
-// field: a model may publish a window without an output cap.
 func piLimitsFor(opts Options) (contextWindow, maxTokens int) {
 	contextWindow, maxTokens = piContextWindow, piMaxTokens
 	if limits, ok := opts.ModelLimits[opts.Model]; ok {
@@ -133,7 +115,6 @@ func (a piAdapter) Reset(opts Options) (Result, error) {
 	}}}, nil)
 }
 
-// omp is the one of the three that deletes its file when nothing is left.
 type ompAdapter struct{ baseAdapter }
 
 func newOmpAdapter() Adapter {
@@ -205,8 +186,6 @@ func (a ompAdapter) Reset(opts Options) (Result, error) {
 	return res, nil
 }
 
-// ompOnlyBareProviders reports whether nothing but an empty `providers:` is
-// left. An unreadable or missing file is not a case to delete.
 func ompOnlyBareProviders(file TargetFile) bool {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {
@@ -220,7 +199,6 @@ func ompOnlyBareProviders(file TargetFile) bool {
 	return trimmed == "providers:" || trimmed == "providers: {}" || trimmed == "{}"
 }
 
-// removeFileIfExists deletes a file an adapter has decided should not exist.
 func removeFileIfExists(file TargetFile) (bool, error) {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {
@@ -230,6 +208,4 @@ func removeFileIfExists(file TargetFile) (bool, error) {
 	return changed, err
 }
 
-// yamlFlowScalar quotes a scalar for a flow mapping. Double quotes are what the
-// matrix §4.1 D4 records for re-emitted YAML values.
 func yamlFlowScalar(s string) string { return yamlQuote(s) }

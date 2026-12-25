@@ -12,10 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// The white-label logo is the one dashboard asset an operator supplies as a
-// file rather than as a URL. It lands under DATA_DIR/uploads and is served
-// back from /uploads, so a gateway with no public host still gets a branded
-// sidebar: the <img> points at the gateway itself.
 const (
 	// logoUploadField is the multipart field name the dashboard posts.
 	logoUploadField = "file"
@@ -35,10 +31,6 @@ const (
 	uploadsDirName = "uploads"
 )
 
-// logoExtensions maps the accepted file extensions to the media type served
-// for them. The set is deliberately small: these are the image formats a
-// browser renders in an <img>, and an SVG is included because it is the format
-// a logo is usually authored in.
 var logoExtensions = map[string]string{
 	".png":  "image/png",
 	".svg":  "image/svg+xml",
@@ -47,9 +39,6 @@ var logoExtensions = map[string]string{
 	".jpeg": "image/jpeg",
 }
 
-// logoDir returns the directory holding the uploaded logo, creating it on
-// first use. It lives beside db/ and run/ under the same resolved data dir, so
-// a deployment that moves DATA_DIR moves its logo with it.
 func logoDir() (string, error) {
 	dir := filepath.Join(config.ResolveDataDir(), uploadsDirName)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -58,24 +47,10 @@ func logoDir() (string, error) {
 	return dir, nil
 }
 
-// logoFileName is the single stored name for the logo, derived from the
-// extension the upload actually carries. A fixed name means replacing the logo
-// overwrites the previous asset instead of leaving a stale file behind, and it
-// means appLogoUrl never accumulates a new value per upload.
 func logoFileName(ext string) string {
 	return "logo" + ext
 }
 
-// HandleUploadLogo handles POST /api/settings/logo.
-//
-// The body is multipart/form-data with a single "file" field. On success the
-// stored appLogoUrl is rewritten to the path this gateway serves the file from
-// (/uploads/logo.<ext>), so the sidebar picks the new logo up on its next
-// settings read without the operator copying a URL anywhere.
-//
-// The extension is taken from the uploaded filename, but the stored name is
-// not: the client's filename is never used as a path component, so a filename
-// carrying "../" cannot escape the uploads directory.
 func (h *DashboardHandler) HandleUploadLogo(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.Repo == nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "settings repository unavailable")
@@ -167,13 +142,6 @@ func (h *DashboardHandler) HandleUploadLogo(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// logoClearedByUpdate reports whether this settings write clears appLogoUrl,
-// and if so which stored path is being replaced.
-//
-// The previous value is read from the stored row rather than from the payload:
-// the payload carries the new value only, and the file to remove is the one the
-// old value pointed at. A write that does not touch appLogoUrl — or that sets it
-// to a non-empty value, as the upload handler does — clears nothing.
 func logoClearedByUpdate(h *DashboardHandler, updates map[string]any) (string, bool) {
 	value, ok := updates[appLogoUrlSettingKey]
 	if !ok {
@@ -194,20 +162,10 @@ func logoClearedByUpdate(h *DashboardHandler, updates map[string]any) (string, b
 	return previous, true
 }
 
-// isUploadedLogoPath reports whether a stored appLogoUrl names an asset this
-// gateway uploaded, as opposed to a remote URL or a path the operator serves
-// themselves. Only an uploaded asset is removed: an operator who pointed the
-// setting at their own file keeps that file when they clear the field.
 func isUploadedLogoPath(value string) bool {
 	return strings.HasPrefix(value, "/"+uploadsDirName+"/")
 }
 
-// removeUploadedLogo deletes the stored logo file for an uploaded path.
-//
-// The name is rebuilt from the extension rather than taken from the stored
-// value, so a path that survived a hand edit cannot address a file outside the
-// uploads directory. A missing file is not an error: the setting and the file
-// are allowed to disagree, and the write has already succeeded.
 func removeUploadedLogo(logoURL string) {
 	if !isUploadedLogoPath(logoURL) {
 		return
@@ -223,17 +181,6 @@ func removeUploadedLogo(logoURL string) {
 	_ = os.Remove(filepath.Join(dir, logoFileName(ext)))
 }
 
-// HandleServeUploads handles GET /uploads/*.
-//
-// It serves operator-supplied dashboard assets from DATA_DIR/uploads. The
-// route is mounted behind the same dashboard gate as /dashboard/*, so an
-// install that requires a login does not expose its branding assets to an
-// anonymous caller.
-//
-// Only the fixed logo name is served. A request for any other path is answered
-// 404 rather than being resolved against the directory: the upload slot holds
-// one asset, and a wildcard serve would turn this into a general file reader
-// for whatever else an operator happens to keep under DATA_DIR.
 func (h *DashboardHandler) HandleServeUploads(w http.ResponseWriter, r *http.Request) {
 	ext := strings.ToLower(filepath.Ext(r.URL.Path))
 	mediaType, ok := logoExtensions[ext]

@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// --- polls ---
-
-// qoderOpenAPIBase is the openapi host for the provider's own deployment.
 func qoderOpenAPIBase(provider string) string {
 	if provider == "qoder-cn" || provider == "qoder-team" {
 		return "https://openapi.qoder.com.cn"
@@ -22,13 +19,8 @@ func qoderOpenAPIBase(provider string) string {
 	return "https://openapi.qoder.sh"
 }
 
-// qoderDefaultTokenLifetimeSeconds bounds a Qoder grant that reports no
-// expires_in (30 days) so a credential without a reported lifetime is still
-// eventually skipped rather than used forever.
 const qoderDefaultTokenLifetimeSeconds = 30 * 24 * 60 * 60
 
-// qoderIDVal reads an account identifier Qoder may publish as a string or a
-// number under any of several keys.
 func qoderIDVal(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		switch v := m[k].(type) {
@@ -45,10 +37,6 @@ func qoderIDVal(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// qoderOrgIdentity reads the organization a Qoder account belongs to. Teams
-// accounts publish it top-level or nested under `organization`; a personal
-// account publishes neither, which is what keeps a Teams login distinct from
-// the operator's personal qoder-cn row.
 func qoderOrgIdentity(ui map[string]any) (id, name string) {
 	id = qoderIDVal(ui, "organization_id", "organizationId", "orgId", "org_id")
 	name = strVal(ui, "organization_name", "organizationName", "orgName", "org_name")
@@ -64,8 +52,6 @@ func qoderOrgIdentity(ui map[string]any) (id, name string) {
 	return id, name
 }
 
-// qoderFirstNonEmpty returns the first non-blank value, so an empty org name
-// falls back to the org id rather than producing a dangling separator.
 func qoderFirstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if s := strings.TrimSpace(v); s != "" {
@@ -75,11 +61,6 @@ func qoderFirstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// applyQoderTeamIdentity suffixes a Teams connection's name and email with the
-// organization label. Without it a user's Teams account and their personal
-// qoder-cn account render as the same "user@example.com" row. Both the poll
-// path and saveDeviceConnection call it, so it is idempotent: a second pass
-// must not append the label twice ("dev@example.com (Acme) (Acme)").
 func applyQoderTeamIdentity(provider string, t *deviceTokens) {
 	if provider != "qoder-team" {
 		return

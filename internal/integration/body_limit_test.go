@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// bodyOf returns a JSON payload of exactly n bytes by padding the prompt field.
 func bodyOf(t *testing.T, n int) []byte {
 	t.Helper()
 	const wrapper = `{"model":"probe-model","prompt":"` + `"}`

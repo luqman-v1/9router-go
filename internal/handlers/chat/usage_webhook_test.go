@@ -14,8 +14,6 @@ import (
 	"9router/proxy/internal/webhook"
 )
 
-// webhookCapture builds a receiver server that decodes every delivery into a
-// channel, so tests assert on the payload without sleeping.
 func webhookCapture(t *testing.T) (*httptest.Server, *chan map[string]any) {
 	t.Helper()
 	ch := make(chan map[string]any, 8)
@@ -32,9 +30,6 @@ func webhookCapture(t *testing.T) (*httptest.Server, *chan map[string]any) {
 	return srv, &ch
 }
 
-// armWebhook arms the webhook on the handler's OWN settings row — the row the
-// request-terminal gate reads — and wires the emitter's package source to the
-// same repo, the exact wiring the server boot performs (server.go).
 func armWebhook(t *testing.T, repo *db.Repo, srv *httptest.Server, events db.WebhookEventsConfig) {
 	t.Helper()
 	if err := repo.UpdateSettingsRaw(map[string]any{

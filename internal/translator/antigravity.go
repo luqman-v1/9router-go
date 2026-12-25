@@ -11,17 +11,12 @@ import (
 // so the cap is aligned with that rather than the upstream 64000 constant.
 const maxAntigravityOutputTokens = 65536
 
-// maxHydrogenOutputTokens is the lifted output-token ceiling for Gemini 4
-// Hydrogen models. Hydrogen supports ~1M unified context windows and can
-// produce completions well beyond the 64k Antigravity cap, so the cap is
-// raised to 1,048,576 for long-decode continuation hops.
 const maxHydrogenOutputTokens = 1048576
 
 // thinkingHeadroomTokens is added on top of thinkingBudget when ensuring
 // maxOutputTokens strictly exceeds it (parity across chat and image paths).
 const thinkingHeadroomTokens = 8192
 
-// antigravityDecoyUnavailable is the placeholder description for injected decoy tools.
 const antigravityDecoyUnavailable = "This tool is currently unavailable."
 
 // AntigravityDefaultSystem is the official Antigravity 2.33.0 identity sent ahead of generation requests.

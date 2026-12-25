@@ -28,22 +28,16 @@ var workbuddyBodyReplacements = [][2]string{
 	{"Codex", "the assistant"},
 }
 
-// workbuddyBillingHeaderLine matches a whole billing-header line in string
-// content, so the substitution removes the line rather than leaving a blank.
 var workbuddyBillingHeaderLine = regexp.MustCompile(`(?i)x-anthropic-billing-header:[^\n]*\n?`)
 
 // workbuddyDefaultSystemPrompt is the leading system message the gateway
 // expects when the client sent none (upstream sanitizeWorkbuddyBody).
 const workbuddyDefaultSystemPrompt = "You are a helpful assistant."
 
-// workbuddyMergedKeys are the message fields a merged assistant pair
-// resolves rather than copying.
 var workbuddyMergedKeys = map[string]bool{
 	"role": true, "content": true, "reasoning_content": true, "tool_calls": true,
 }
 
-// replaceWorkbuddyBodyStrings applies the body replacements across every
-// string in the request, keys included, and reports whether anything moved.
 func replaceWorkbuddyBodyStrings(value any) (any, bool) {
 	switch v := value.(type) {
 	case string:
@@ -228,9 +222,6 @@ func repairWorkbuddyHistory(body map[string]any) map[string]any {
 	return replaced
 }
 
-// workbuddySameOrder reports whether two message lists carry the same items
-// in the same order, so an unchanged repair does not rewrite the body. The
-// items are maps, so the comparison is by value rather than by identity.
 func workbuddySameOrder(next, original []any) bool {
 	if len(next) != len(original) {
 		return false
@@ -508,8 +499,6 @@ func normalizeWorkbuddyToolSequence(messages []any) []any {
 	return out
 }
 
-// workbuddyPreferResult keeps the richer of two results for one call: an
-// existing result wins unless the candidate carries content it lacks.
 func workbuddyPreferResult(existing any, has bool, candidate any) any {
 	if !has {
 		return candidate

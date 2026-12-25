@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// resetPruneState restores the prune machinery to production defaults and
-// clears the per-session maps, so tests do not leak state into each other.
 func resetPruneState(t *testing.T) {
 	t.Helper()
 	prevInterval, prevLast := pruneInterval, lastPruneAt
@@ -28,8 +26,6 @@ func resetPruneState(t *testing.T) {
 	statesMu.Unlock()
 }
 
-// seedAgedSessions fills the state map with n sessions idle past the 10-minute
-// staleness bound, plus nothing else; the caller keeps its own live session.
 func seedAgedSessions(t *testing.T, n int) {
 	t.Helper()
 	keys := make([]string, n)

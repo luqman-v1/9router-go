@@ -15,7 +15,6 @@ func (r *Repo) JailbreakModelEnabled(modelID string) (bool, error) {
 	return cfg.Enabled, nil
 }
 
-// GetJailbreakModelConfig reads one model's configuration.
 func (r *Repo) GetJailbreakModelConfig(modelID string) (JailbreakModelConfig, error) {
 	var raw string
 	err := r.db.QueryRowContext(
@@ -39,12 +38,10 @@ func (r *Repo) GetJailbreakModelConfig(modelID string) (JailbreakModelConfig, er
 	return cfg, nil
 }
 
-// SetJailbreakModel flips one model's toggle, defaulting preset to "default".
 func (r *Repo) SetJailbreakModel(modelID string, enabled bool) error {
 	return r.SetJailbreakModelPreset(modelID, "default", enabled)
 }
 
-// SetJailbreakModelPreset binds a preset to a model.
 func (r *Repo) SetJailbreakModelPreset(modelID string, presetID string, enabled bool) error {
 	if modelID == "" {
 		return fmt.Errorf("empty model id")
@@ -62,10 +59,6 @@ func (r *Repo) SetJailbreakModelPreset(modelID string, presetID string, enabled 
 	})
 }
 
-// SetJailbreakKeyModelPreset binds a preset to a model for one API key only.
-// The stored key is "<apiKeyID>:<modelID>", which the resolver reads ahead of
-// the same model's global binding. An empty apiKeyID is rejected: callers that
-// mean "every key" must use SetJailbreakModelPreset.
 func (r *Repo) SetJailbreakKeyModelPreset(apiKeyID string, modelID string, presetID string, enabled bool) error {
 	if apiKeyID == "" {
 		return fmt.Errorf("empty api key id")
@@ -99,7 +92,6 @@ func (r *Repo) writeJailbreakModelPreset(bindingID string, cfg JailbreakModelCon
 	return err
 }
 
-// ListJailbreakModels returns the models whose toggles are on.
 func (r *Repo) ListJailbreakModels() (map[string]bool, error) {
 	cfgs, err := r.ListJailbreakModelConfigs()
 	if err != nil {
@@ -114,8 +106,6 @@ func (r *Repo) ListJailbreakModels() (map[string]bool, error) {
 	return out, nil
 }
 
-// ListJailbreakModelConfigs returns all model configurations. Any models bound to
-// a preset that no longer exists are cleaned up and unbound to off.
 func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, error) {
 	validPresets := map[string]bool{}
 	pRows, pErr := r.db.QueryContext(

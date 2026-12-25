@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// statusWriter wraps http.ResponseWriter to capture the status code
-// and guard against duplicate WriteHeader calls.
 type statusWriter struct {
 	http.ResponseWriter
 	status  int
@@ -32,18 +30,12 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// Flush forwards to the underlying writer if it implements http.Flusher.
-// Without this, SSE streaming handlers lose mid-stream flushing (and
-// first-token latency) because the type assertion w.(http.Flusher) fails
-// on the wrapped writer.
 func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
-// isQuietPath reports whether path is a routine UI asset or dashboard polling endpoint
-// that should not flood terminal logs under standard INFO/WARN log levels.
 func isQuietPath(path string) bool {
 	if strings.HasPrefix(path, "/providers/") ||
 		strings.HasPrefix(path, "/assets/") ||

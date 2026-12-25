@@ -18,9 +18,6 @@ import (
 // usage read is the only evidence that the window reopened, and this handler
 // is where that read already happens.
 
-// claudeWindowSpent reports whether one usage row is at or past its limit.
-// Rows carry "used" as the percent spent; a missing or non-numeric pair means
-// the window says nothing, which counts as not spent.
 func claudeWindowSpent(row any) bool {
 	m, ok := row.(map[string]any)
 	if !ok {
@@ -70,8 +67,6 @@ func claudeUsageAvailable(res usageResult, model string) bool {
 	return true
 }
 
-// unexpiredModelLocks lists the modelLock_* entries a connection still holds,
-// keyed by model. Lapsed and unparseable values carry no lock.
 func unexpiredModelLocks(rawData string) map[string]time.Time {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
@@ -97,11 +92,6 @@ func unexpiredModelLocks(rawData string) map[string]time.Time {
 	return locks
 }
 
-// recoverClaudeUsageLocks releases the locks a live Claude usage reading
-// proves stale. Windows the payload still reports spent keep their lock, and
-// an error payload clears nothing. The account cooldown came from the same
-// 429 window, so it is lifted only when the account-wide windows are the ones
-// that reopened — a spent model window still parks that model alone.
 func (h *DashboardHandler) recoverClaudeUsageLocks(ctx context.Context, conn *models.ProviderConnection, res usageResult) {
 	if conn == nil || h.Repo == nil || res.plan != "Claude Code" {
 		return

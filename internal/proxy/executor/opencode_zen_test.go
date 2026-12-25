@@ -481,8 +481,10 @@ func TestZenShapedBodyFollowsTheDestinationGate(t *testing.T) {
 		if !names["read"] || !names["shell"] {
 			t.Errorf(`a free request must carry the genuine "read" and "shell" fingerprint, got %v`, names)
 		}
-		if !names["Bash"] {
-			t.Errorf("a caller tool must stay declared so the model emits its real name, got %v", names)
+		// The caller tool travels as its f1 alias on the free lane (#3023);
+		// the restoring writer maps it back to Bash for the client.
+		if !names["f1"] || names["Bash"] {
+			t.Errorf("a caller tool must travel as f1 without leaking Bash, got %v", names)
 		}
 		if len(raw) != 13 {
 			t.Errorf("a free request must declare the caller tool plus the 12 built-in placeholders, got %d", len(raw))

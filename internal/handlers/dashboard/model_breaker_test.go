@@ -12,10 +12,6 @@ import (
 	"9router/proxy/internal/modelbreaker"
 )
 
-// parkModel puts one pair into the disabled state with a single failure, so an
-// endpoint test can assert what the panel shows without a fake clock. The pair
-// is keyed per test function, and the registry is reset before and after so a
-// test never reads another test's rows.
 func parkModel(t *testing.T, provider, model string) modelbreaker.Status {
 	t.Helper()
 	modelbreaker.ResetAll()

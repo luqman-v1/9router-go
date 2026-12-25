@@ -225,11 +225,6 @@ func freePiDoChat(ctx context.Context, client *http.Client, req *Request, state 
 	return freePiDoChatBody(ctx, client, req, state, req.Body)
 }
 
-// freePiDoChatBody is freePiDoChat with an explicit attempt body. Ordinary
-// attempts pass req.Body unchanged; owned-session recovery passes a copy
-// whose forwarded prompt_cache_key has been rebound to the replacement
-// session. Deriving the session variant alone is insufficient when a client
-// has already placed the original session id in that body field.
 func freePiDoChatBody(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, body []byte) (*http.Response, error) {
 	// A fresh map per attempt: the registry's StaticHeaders are shared across
 	// every request in the process, so the two per-account headers must never
@@ -253,20 +248,10 @@ func freePiDoChatBody(ctx context.Context, client *http.Client, req *Request, st
 	return proxy.DoRequest(ctx, client, http.MethodPost, req.Config.BaseURL, headers, body)
 }
 
-// freePiRebindPromptCacheKey rebinds a forwarded top-level prompt_cache_key
-// to the replacement session. The value need not equal the refused session:
-// Claude Code sends its OWN conversation id there, which never equals the
-// gateway-derived session id, so exact-match-only rebinding left the client
-// identity in place and the replay was refused again with the same notice.
-// Any non-empty string value is replaced; a non-string value, or an absent
-// field, leaves the body untouched, as does every other byte.
 func freePiRebindPromptCacheKey(body []byte, from, to string) []byte {
 	return freePiSetPromptCacheKey(body, to)
 }
 
-// freePiSetPromptCacheKey replaces a top-level string prompt_cache_key with
-// to, locating the value structurally at depth one so identical text inside
-// a prompt string is never rewritten.
 func freePiSetPromptCacheKey(body []byte, to string) []byte {
 	if to == "" {
 		return body
@@ -318,10 +303,6 @@ func freePiSetPromptCacheKey(body []byte, to string) []byte {
 	}
 }
 
-// freePiSessionRecovery frees stale sessions once under the existing lease
-// and cooldown gates, derives a fresh session, rebinds an exact forwarded
-// prompt_cache_key, and makes one replay. Reset failure or a suppressed gate
-// leaves the caller to report the original verdict.
 func freePiSessionRecovery(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, code string) (*http.Response, error) {
 	if !state.AutoReset {
 		log.Debug("free-pi", "auto-reset disabled for this connection; returning 409", "account", state.AccountKey)
@@ -348,11 +329,6 @@ func freePiSessionRecovery(ctx context.Context, client *http.Client, req *Reques
 	return resp, nil
 }
 
-// freePiManualClientVersion returns the operator's x-client-version override,
-// if any. The dashboard's provider override ends up in StaticHeaders; the
-// lookup must ignore case so `X-Client-Version` and `x-client-version` are the
-// same knob. Empty means "no override" and the automatic resolver stays in
-// charge.
 func freePiManualClientVersion(static map[string]string) string {
 	for name, value := range static {
 		if strings.EqualFold(name, "x-client-version") {
@@ -362,13 +338,6 @@ func freePiManualClientVersion(static map[string]string) string {
 	return ""
 }
 
-// freePiVersionRetry handles a 426 from either free-pi client-version gate.
-// It refreshes the snapshot, resolves the header against the published `latest`
-// (the only version the official CLI would have sent), and retries exactly once.
-//
-// It returns nil when the retry cannot help — the refresh failed, or the
-// resolved header is unchanged and the server already told us this exact
-// version is unacceptable — and the caller then reports the original 426.
 func freePiVersionRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, code string) *http.Response {
 	// A manual override is the operator's explicit answer to a 426: refreshing
 	// a floor no longer changes what we send, so do not spend a retry that can
@@ -401,12 +370,6 @@ func freePiVersionRetry(ctx context.Context, client *http.Client, req *Request, 
 	return resp
 }
 
-// freePiResetPermitted is the reset gate: lease ownership, then cooldown.
-//
-// The lease check and the cooldown check are separate on purpose. The lease
-// answers "is a sibling driving this account right now?"; the cooldown answers
-// "did we already try this recently?". Both must pass, and the lease mutex is
-// released before the network call so a slow reset cannot block the stripe.
 func freePiResetPermitted(store LeaseStore, accountKey, code string) bool {
 	mu := freePiStripe(accountKey)
 	mu.Lock()
@@ -427,12 +390,6 @@ func freePiResetPermitted(store LeaseStore, accountKey, code string) bool {
 	return true
 }
 
-// freePiResetSession calls POST /session/reset, which releases the caller's
-// OTHER sessions — the same operation free-pi-cli exposes as
-// /close-other-session.
-//
-// `released:false` is success: it means there was nothing to release, which is
-// exactly the outcome the caller wanted.
 func freePiResetSession(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, token string) error {
 	headers := map[string]string{
 		"Authorization": "Bearer " + token,
@@ -455,10 +412,6 @@ func freePiResetSession(ctx context.Context, client *http.Client, cfg *providers
 	return nil
 }
 
-// freePiOrigin derives the API root from the configured chat endpoint, so an
-// operator pointing the provider at a stub or a mirror moves the sibling routes
-// (/session/reset, /ads/*, /client-version) with it instead of silently reaching
-// production.
 func freePiOrigin(cfg *providers.ProviderConfig) string {
 	base := ""
 	if cfg != nil {
@@ -521,18 +474,6 @@ func freePiExpiredTokenError() error {
 	return &proxy.UpstreamError{StatusCode: http.StatusUnauthorized, Body: body}
 }
 
-// freePiSessionRotateRetry handles the conversation-locked refusal: it advances
-// this account to a fresh session id and replays the request once.
-//
-// The retry is in-process rather than persisted, matching how the 409 path
-// treats state: the rotation step is a property of the request, and a step
-// written to the connection row on the request path would be a database write
-// per refused turn. The derived variant is still stable for the life of the
-// process, which is what stops two requests on the same conversation from
-// fighting over one id.
-//
-// Returns nil when the retry cannot help or also failed, leaving the caller to
-// report the original refusal.
 func freePiSessionRotateRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, first *proxy.UpstreamError) *http.Response {
 	if !providers.FreePiIsConversationLocked(first.Body) {
 		return nil
@@ -576,11 +517,6 @@ func freePiOwnershipRecovery(ctx context.Context, client *http.Client, req *Requ
 	return resp, err
 }
 
-// freePiResetAndRetryChat is the one-slot recovery used when a fresh derived
-// session itself hits the concurrent-session cap. The preceding recovery has
-// already passed the lease and cooldown gates for this request, so this leg
-// must not consume a second cooldown decision; it makes the single reset
-// that frees a slot and replays once.
 func freePiResetAndRetryChat(ctx context.Context, client *http.Client, req *Request, state freePiSessionState) (*http.Response, error) {
 	if !state.AutoReset {
 		return nil, nil

@@ -93,9 +93,6 @@ type ChaosConfig struct {
 	MaxTokens         int                     `json:"maxTokens"`
 }
 
-// chaosConfigWire mirrors the wire shape with every field optional, so the
-// zod .default() semantics — an absent field becomes its default — survive
-// the decode; encoding/json/v2 leaves a non-pointer zero for an absent key.
 type chaosConfigWire struct {
 	Enabled           *bool                    `json:"enabled,omitempty"`
 	DefaultMode       *string                  `json:"defaultMode,omitempty"`
@@ -105,9 +102,6 @@ type chaosConfigWire struct {
 	MaxTokens         *int                     `json:"maxTokens,omitempty"`
 }
 
-// normalizeChaosConfig applies the schema defaults and enforces the bounds.
-// A value outside its bound is a caller mistake (400), matching the zod
-// parse the OmniRoute route runs on PUT.
 func normalizeChaosConfig(wire chaosConfigWire) (ChaosConfig, error) {
 	cfg := ChaosConfig{
 		Enabled:     wire.Enabled != nil && *wire.Enabled,
@@ -171,9 +165,6 @@ func NewChaosHandler(repo *db.Repo, chatH *chat.ChatHandler) *ChaosHandler {
 	return &ChaosHandler{repo: repo, chat: chatH}
 }
 
-// chaosConfigFromSettings reads the stored config; a missing or invalid
-// stored value falls back to the defaults, exactly like OmniRoute's
-// getChaosConfig (a corrupt config must never break the page or the run).
 func (h *ChaosHandler) chaosConfigFromSettings() ChaosConfig {
 	def := ChaosConfig{
 		DefaultMode:       "parallel",
@@ -244,8 +235,6 @@ func (h *ChaosHandler) HandleDeleteChaosConfig(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// readChaosBody reads and bounds the request body, answering 400 itself on
-// failure so the caller can return directly.
 func readChaosBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
@@ -399,12 +388,6 @@ func (h *ChaosHandler) HandleChaosRun(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// selectParticipants narrows the active connections the way OmniRoute's
-// selectChaosProviders does: an explicit providers filter (a name that only
-// matches a disabled override comes back as a skipped row instead), else the
-// enabled config overrides, else every active connection — deduplicated by
-// provider key, first connection wins. results carries skipped rows for
-// explicitly-requested providers the config disables.
 func (h *ChaosHandler) selectParticipants(input chaosRunInput, cfg ChaosConfig) ([]chaosParticipant, []ChaosModelResult, int, string) {
 	conns, err := h.repo.GetProviderConnections("", true)
 	if err != nil || len(conns) == 0 {
@@ -504,8 +487,6 @@ func chaosConnName(c *models.ProviderConnection) string {
 	return c.Provider
 }
 
-// chaosDisabledOverrideFor reports whether providerKey carries an
-// enabled=false override — the "reports skipped for disabled ones" clause.
 func chaosDisabledOverrideFor(overrides []ChaosProviderOverride, providerKey string) bool {
 	for _, o := range overrides {
 		if !o.isEnabled() && strings.EqualFold(o.ProviderID, providerKey) {
@@ -515,9 +496,6 @@ func chaosDisabledOverrideFor(overrides []ChaosProviderOverride, providerKey str
 	return false
 }
 
-// chaosConnectionDefaultModel resolves the connection's own default model
-// from its data blob: the top-level defaultModel the provider write stores,
-// else providerSpecificData.defaultModel.
 func chaosConnectionDefaultModel(c *models.ProviderConnection) string {
 	if c == nil || c.Data == "" {
 		return ""
@@ -538,8 +516,6 @@ func chaosConnectionDefaultModel(c *models.ProviderConnection) string {
 	return ""
 }
 
-// resolveModelID: an enabled override's modelId wins, then the connection's
-// default model. Empty means the participant cannot be dispatched.
 func chaosResolveModelID(p chaosParticipant, overrides []ChaosProviderOverride) string {
 	for _, o := range overrides {
 		if !o.isEnabled() {

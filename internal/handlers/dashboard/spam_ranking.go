@@ -9,13 +9,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// GET /api/spam-ranking?period=24h|7d|30d|all&limit=N — the abuse view's read
-// side (issue #2661, behaviour from 9router-pro v0.5.109-pro.29). The payload
-// names client IPs and masked keys; masked keys only, a full key never
-// reaches this response because the capture table never stores one.
-
-// spamValidPeriods is the selectable window set; anything else reads as the
-// default, the same forgiving parse Pro's route uses.
 var spamValidPeriods = map[string]bool{"24h": true, "7d": true, "30d": true, "all": true}
 
 const (
@@ -24,9 +17,6 @@ const (
 	spamMaxLimit      = 200
 )
 
-// spamRankingResponse is the wire shape: {byIp, byKey, totals} from the
-// windowed aggregation, the newest per-request rows, and the blocklist —
-// one request, three reads, the same promise.all Pro's route runs.
 type spamRankingResponse struct {
 	Period  string              `json:"period"`
 	ByIP    []spamIPRowJSON     `json:"byIp"`
@@ -71,7 +61,6 @@ type spamRecentRowJSON struct {
 	StatusCode int    `json:"statusCode"`
 }
 
-// HandleGetSpamRanking handles GET /api/spam-ranking.
 func (h *DashboardHandler) HandleGetSpamRanking(w http.ResponseWriter, r *http.Request) {
 	period := r.URL.Query().Get("period")
 	if !spamValidPeriods[period] {
@@ -158,9 +147,6 @@ func (h *DashboardHandler) HandleGetSpamRanking(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// countryFlag renders the regional-indicator emoji for an ISO country code.
-// Unknown, empty or malformed codes render as "" and the UI falls back to a
-// globe — no external image dependency, works offline, Pro's behaviour.
 func countryFlag(code string) string {
 	if len(code) != 2 {
 		return ""
@@ -180,7 +166,6 @@ func spamCountryOrUnknown(c string) string {
 	return c
 }
 
-// spamKeyOrPlaceholder keeps Pro's bucket name for rows with no client key.
 func spamKeyOrPlaceholder(k string) string {
 	if k == "" {
 		return "local-no-key"
@@ -188,8 +173,6 @@ func spamKeyOrPlaceholder(k string) string {
 	return k
 }
 
-// spamTimestamp renders a unix-micros stamp as the RFC3339 the dashboard's
-// formatters already read. 0 reads as empty rather than 1970.
 func spamTimestamp(micros int64) string {
 	if micros <= 0 {
 		return ""

@@ -25,7 +25,6 @@ import (
 // before declaring the spawn a failure.
 const StartupTimeout = 20 * time.Second
 
-// stopGraceMS is how long Stop waits for the daemon to exit before killing it.
 const stopGraceMS = 5000
 
 const (
@@ -201,10 +200,6 @@ func Stop() (StopResult, error) {
 	return StopResult{Stopped: true, PID: pid}, nil
 }
 
-// requestGracefulStop asks the daemon to drain over the loopback HTTP endpoint
-// it already serves, so the listener closes in an orderly shutdown instead of
-// a TerminateProcess. It reports whether the request was accepted; a refusal
-// means the caller falls back to the force path.
 func requestGracefulStop() bool {
 	url := strings.TrimSuffix(daemonLocalURL(), "/") + shutdownAPI
 	// The endpoint is always-protected, so a bare POST is refused with 401 and
@@ -225,7 +220,6 @@ func requestGracefulStop() bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// waitExit polls until the pid is gone or the budget runs out.
 func waitExit(pid int, waitMS int) bool {
 	deadline := time.Now().Add(time.Duration(waitMS) * time.Millisecond)
 	for {
@@ -239,9 +233,6 @@ func waitExit(pid int, waitMS int) bool {
 	}
 }
 
-// daemonLocalURL mirrors the listener the server opened, so the stop request
-// lands on the process this pid file claims rather than on whatever else
-// answers the configured port.
 func daemonLocalURL() string {
 	cfg := config.LoadConfig()
 	port := cfg.Port
@@ -268,9 +259,6 @@ func Restart(url string, extraArgs []string) (StartResult, error) {
 	return Start(url, extraArgs)
 }
 
-// waitPortFree blocks until the listener is gone. TerminateProcess returns as
-// soon as the process is told to die; the socket can outlive it for a moment,
-// and a start that wins that race loses the port for good.
 func waitPortFree(url string) error {
 	deadline := time.Now().Add(StopTimeout)
 	for {
@@ -285,8 +273,6 @@ func waitPortFree(url string) error {
 	}
 }
 
-// childArgs drops the background flag from the forwarded arguments: the child
-// runs the server directly and must never try to spawn another daemon.
 func childArgs(args []string) []string {
 	out := make([]string, 0, len(args))
 	for _, a := range args {
@@ -300,10 +286,6 @@ func childArgs(args []string) []string {
 	return out
 }
 
-// portBusy reports whether the daemon's port already answers, and what it is.
-// The pid file is not a reliable "is it running" oracle: the port outlives the
-// daemon that owned it whenever the process is killed rather than stopped, so
-// the listening socket is the authority.
 func portBusy(url string) (bool, string) {
 	host, port, ok := splitHostPort(url)
 	if !ok {
@@ -325,7 +307,6 @@ func portBusy(url string) (bool, string) {
 	return true, "started outside this binary"
 }
 
-// splitHostPort pulls the dialable host and port out of a dashboard URL.
 func splitHostPort(url string) (string, string, bool) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(url, "http://"), "https://")
 	rest = strings.TrimSuffix(strings.SplitN(rest, "/", 2)[0], "/")

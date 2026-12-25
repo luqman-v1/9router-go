@@ -24,10 +24,6 @@ const (
 // rather than writing a header the router will silently ignore.
 func ValidClaudeCompactModel(model string) bool { return isValidClaudeCompactModel(model) }
 
-// claudeCompactModel returns the compact-model override this request carries,
-// or "" when the turn must route to its own model. The preference is honored
-// only on a turn Claude Code marked as compaction: the header alone, on a
-// normal turn, changes nothing.
 func claudeCompactModel(r *http.Request) string {
 	if r == nil {
 		return ""

@@ -136,8 +136,6 @@ func TestTeamCRUDRunsOnBothEngines(t *testing.T) {
 	run(t, openRepo(dsn))
 }
 
-// uniqueSuffix keeps team names distinct across runs against the shared
-// pg-smoke database, where earlier rows survive.
 func uniqueSuffix(t *testing.T) string {
 	t.Helper()
 	return time.Now().UTC().Format("20060102T150405.000") + "-" + t.Name()

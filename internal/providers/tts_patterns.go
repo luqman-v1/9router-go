@@ -24,10 +24,6 @@ import (
 // Shaped after looksLikeVisionModel in vision_patterns.go, including the
 // negative-first ordering.
 
-// notTTSName matches ids that carry a speech word but synthesise nothing: the
-// speech-to-text direction. Checked first so it can never match. "speech" alone
-// is a TTS signal (minimax speech-2.8-hd), which is exactly why the recognition
-// direction has to be excluded explicitly rather than by omission.
 var notTTSName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`speech(` + nameSep + `|)to(` + nameSep + `|)text`,
 	`text(` + nameSep + `|)to(` + nameSep + `|)speech(` + nameSep + `|)recognition`,
@@ -36,16 +32,11 @@ var notTTSName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`(^|` + nameSep + `)(voice(` + nameSep + `|)recognition)(` + nameSep + `|$)`,
 }, "|"))
 
-// ttsName matches the explicit synthesis words plus the model families whose
-// ids name the architecture instead of the modality (nvidia fastpitch and
-// tacotron2, the selfhosted kokoro).
 var ttsName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`(^|` + nameSep + `)(tts|speech)(` + nameSep + `|$)`,
 	`(^|` + nameSep + `)(tacotron[0-9]*|fastpitch|kokoro)(` + nameSep + `|$)`,
 }, "|"))
 
-// looksLikeTTSModel reports whether a model id looks like a speech-synthesis
-// model by name signal alone.
 func looksLikeTTSModel(modelID string) bool {
 	if modelID == "" {
 		return false

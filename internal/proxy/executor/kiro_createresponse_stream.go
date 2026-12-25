@@ -53,7 +53,6 @@ func (s *kiroCRStream) run(upstream io.Reader) error {
 	return err
 }
 
-// process returns false only on a terminal stream error.
 func (s *kiroCRStream) process(event map[string]any) bool {
 	typeName, _ := event["type"].(string)
 	delta, _ := event["delta"].(string)

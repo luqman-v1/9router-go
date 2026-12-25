@@ -24,7 +24,6 @@ const maxDeepSeekCachedTokens = 100
 
 var deepSeekTokens = &deepSeekTokenCache{items: make(map[string]deepSeekTokenEntry)}
 
-// get returns a cached, unexpired access token.
 func (c *deepSeekTokenCache) get(userToken string) (string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -35,8 +34,6 @@ func (c *deepSeekTokenCache) get(userToken string) (string, bool) {
 	return entry.accessToken, true
 }
 
-// put stores an access token for one TTL, evicting the oldest entry first so a
-// bounded eviction never costs the caller a round trip.
 func (c *deepSeekTokenCache) put(userToken, accessToken string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -70,5 +67,3 @@ func (c *deepSeekTokenCache) evictOldestLocked() {
 		delete(c.items, oldestKey)
 	}
 }
-
-// deepSeekEnvelope is chat.deepseek.com's response shape. Every call answers

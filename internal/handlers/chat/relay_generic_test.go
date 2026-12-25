@@ -8,22 +8,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Every provider leaves through the relay, including ones that never knew about
-// it.
-//
-// Relay support used to be a per-provider convention: the handler rewrote
-// BaseURL to the relay host and stamped x-relay-target / x-relay-path into
-// StaticHeaders, and each executor that built its own requests had to re-apply
-// it. Four did; the rest silently leaked the operator's IP or aimed a provider
-// path at the relay's root (trae appended its session path to the relay host,
-// zed and windsurf dialled the provider, the embeddings lane used h.Client and
-// skipped the pool entirely).
-//
-// The relay is now a RoundTripper on the connection's client, so the test that
-// matters is not "does provider X handle relays" but "does an arbitrary request
-// built by an arbitrary executor leave through the relay". These cases use
-// providers that have no relay code at all.
-
 func newRelayBackedHandler(t *testing.T, relayURL string) (*ChatHandler, string) {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

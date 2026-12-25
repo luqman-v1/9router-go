@@ -11,11 +11,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// importTestKey is a valid import secret: `sk-` plus 32 characters of the key
-// alphabet, comfortably inside the 32..256 window.
 const importTestKey = "sk-importtest-0123456789abcdef01"
 
-// importOtherKey is a second valid secret, used to collide with the first.
 const importOtherKey = "sk-importtest-0123456789abcdef99"
 
 func TestImportApiKeyCreatesHashedRow(t *testing.T) {

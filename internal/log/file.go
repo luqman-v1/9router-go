@@ -1,15 +1,5 @@
 package log
 
-// App log file rotation, retention and tail reading.
-//
-// The operator's LOG_FILE sink is an append-only file with no bound: on a
-// long-lived gateway it grows until the disk notices, and nothing prunes it.
-// This file ports the rotation/retention contract (size-triggered rotation,
-// retention by age, a cap on rotated files, a periodic re-check so growth
-// during runtime rotates too, and reopening the writer after a rotation) plus
-// the bounded tail reader a log-serving route needs. Ported from OmniRoute
-// src/lib/logRotation.ts + src/lib/logTail.ts (operator behavior).
-
 import (
 	"io"
 	stdlog "log"
@@ -36,8 +26,6 @@ const (
 	tailMaxScanBytes         int64 = 8 << 20
 )
 
-// rotatedStampFormat is the timestamp a rotated file carries between the base
-// name and the extension (app.2026-12-15_120000.log).
 const rotatedStampFormat = "2006-01-02_150405"
 
 var (
@@ -45,7 +33,6 @@ var (
 	appLogFile *appLogWriter
 )
 
-// Keep writes out of the gap between the rename and the new file opening.
 type appLogWriter struct {
 	mu     sync.Mutex
 	file   *os.File
@@ -60,9 +47,6 @@ func (w *appLogWriter) Write(p []byte) (int, error) {
 	return w.file.Write(p)
 }
 
-// parseAppLogFileSize reads APP_LOG_MAX_FILE_SIZE. A unit suffix (k/m/g,
-// with or without the b) scales the number; a bare number is bytes. Anything
-// unparseable falls back to the 50 MB default rather than disabling rotation.
 func parseAppLogFileSize(raw string) int64 {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -99,8 +83,6 @@ func parsePositiveIntEnv(raw string, fallback int) int {
 	return n
 }
 
-// rotatedNames lists the rotated files of path: <base>.*<ext>, never the active
-// file itself. mtime decides which are old and which are the newest.
 func rotatedNames(path string, keep func(name string, mod time.Time) bool) []string {
 	dir := filepath.Dir(path)
 	entries, err := os.ReadDir(dir)
@@ -129,10 +111,6 @@ func rotatedNames(path string, keep func(name string, mod time.Time) bool) []str
 	return out
 }
 
-// rotateIfNeeded renames path to <base>.<stamp><ext> when it reached maxSize,
-// and reports the rotated name ("" when nothing happened: missing file, still
-// under the limit, or a failed rename — the documented policy keeps writing to
-// the same file then). The caller reopens the path afterwards.
 func rotateIfNeeded(path string, maxSize int64, now time.Time) string {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() < maxSize {
@@ -152,9 +130,6 @@ func rotatedPath(path string, now time.Time) string {
 	return filepath.Join(filepath.Dir(path), base+"."+now.Format(rotatedStampFormat)+ext)
 }
 
-// cleanupOldRotatedFiles deletes rotated files whose mtime is past the
-// retention window. The active file and every other file in the directory are
-// left alone. Best effort: a file that cannot be stat'ed or removed is skipped.
 func cleanupOldRotatedFiles(path string, retentionDays int, now time.Time) {
 	if retentionDays <= 0 {
 		return
@@ -165,9 +140,6 @@ func cleanupOldRotatedFiles(path string, retentionDays int, now time.Time) {
 	}
 }
 
-// cleanupOverflowRotatedFiles keeps only the maxFiles newest rotated files and
-// removes the rest, so a size limit that never triggers (a quiet gateway) still
-// bounds the directory.
 func cleanupOverflowRotatedFiles(path string, maxFiles int) {
 	if maxFiles <= 0 {
 		return
@@ -248,8 +220,6 @@ func OpenAppLogFile(path string) error {
 	return nil
 }
 
-// rotateOnce runs one periodic pass: rotate when oversize (reopening the
-// writer), then bound the directory by age and by count.
 func (w *appLogWriter) rotateOnce(maxSize int64, retentionDays, maxFiles int, now time.Time) {
 	fileMu.Lock()
 	defer fileMu.Unlock()
@@ -260,8 +230,6 @@ func (w *appLogWriter) rotateOnce(maxSize int64, retentionDays, maxFiles int, no
 	cleanupOverflowRotatedFiles(w.path, maxFiles)
 }
 
-// If reopening fails, keep appending to the archive. Skip pruning it until
-// a later tick successfully reopens the active path.
 func (w *appLogWriter) rotate(maxSize int64, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -353,9 +321,6 @@ func TailFileLines(path string, limit int) ([]string, error) {
 	}
 }
 
-// readWindowLines reads [start, start+length) and returns its complete lines.
-// The first line is dropped when it is not the file's first line, because a
-// window that starts mid-line cut it.
 func readWindowLines(f *os.File, start, length int64) ([]string, error) {
 	if length <= 0 {
 		return nil, nil

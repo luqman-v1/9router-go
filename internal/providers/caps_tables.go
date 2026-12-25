@@ -220,9 +220,6 @@ var modelCapabilities = map[string]Capabilities{
 // inheriting the base model's.
 const codexExtendedContextWindow = 872000
 
-// codexGpt56Caps builds the shared Codex capability block at a given context
-// window. Every codex model reports vision, reasoning, search and tools with
-// OpenAI-style reasoning_effort; only the window differs between families.
 func codexGpt56Caps(contextWindow int) Capabilities {
 	return Capabilities{
 		Vision: true, Reasoning: true, Search: true, Tools: true,
@@ -237,12 +234,6 @@ var devinCLIGPTCaps = Capabilities{
 	ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 128000,
 }
 
-// qoderCapabilities is the Qoder model capability table. The model ids are
-// opaque (dmodel, kmodel, qmodel_38max), so the name heuristics in the
-// pattern table match none of them — without this every Qoder model is
-// reported text-only and an image sent by a client is replaced by a
-// placeholder before it ever reaches the model. Context/output limits mirror
-// what /algo/api/v2/model/list reports.
 var qoderCapabilities = map[string]Capabilities{
 	// Tier aliases resolve to a variable target upstream; keep them text-only
 	// and on the default window rather than guessing.
@@ -830,6 +821,44 @@ func init() {
 		"glm-5.3-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
 		"glm-5.4":       {Vision: true, VideoInput: true, PDF: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
 	}
+	// Sidehop (sidehop): OpenAI-compatible API key gateway. Windows and tool
+	// support are from GET https://api.sidehop.com/v1/models (context_length,
+	// capabilities.tool_calls).
+	providerCapabilities["sidehop"] = map[string]Capabilities{
+		"deepseek-v4.1-flash-1214":            {Tools: true, ContextWindow: 1048576},
+		"kimi-k3.1-pro":                       {Tools: true, ContextWindow: 1048576},
+		"deepseek-v4.1-flash":                 {Tools: true, ContextWindow: 1048576},
+		"deepseek-v4-pro":                     {Tools: true, ContextWindow: 1000000},
+		"deepseek-v3.2":                       {Tools: true, ContextWindow: 163840},
+		"deepseek-v4.1-flash-1017":            {Tools: true, ContextWindow: 1048576},
+		"kimi-k3":                             {Tools: true, ContextWindow: 1048576},
+		"glm-5.4":                             {Tools: true, ContextWindow: 1000000},
+		"glm-5.3":                             {Tools: true, ContextWindow: 1048576},
+		"glm-5.3-flash":                       {Tools: true, ContextWindow: 262144},
+		"minimax-m3.1-flash":                  {Tools: true, ContextWindow: 1000000},
+		"muse-ember-1.1":                      {Tools: true, ContextWindow: 1048576},
+		"mistral-5-flash":                     {Tools: true, ContextWindow: 1048576},
+		"muse-glimmer-1.5":                    {Tools: true, ContextWindow: 1048576},
+		"gpt-oss-120b":                        {Tools: true, ContextWindow: 131072},
+		"gpt-oss-20b":                         {Tools: true, ContextWindow: 131072},
+		"qwen3.5-9b":                          {Tools: true, ContextWindow: 262144},
+		"qwen3-235b-a22b-2507":                {Tools: true, ContextWindow: 131072},
+		"qwen4-35b-a3b":                       {Tools: true, ContextWindow: 1048576},
+		"gemma-4-31b":                         {Tools: true, ContextWindow: 262144},
+		"gemma-4-26b-a4b":                     {Tools: true, ContextWindow: 262144},
+		"deepseek-v4.1-flash-uncensored":      {Tools: true, ContextWindow: 1048576},
+		"glm-5.3-flash-uncensored":            {Tools: true, ContextWindow: 262144},
+		"abliterated-large-flash-v2":          {Tools: true, ContextWindow: 1000000},
+		"abliterated-large-v2":                {Tools: true, ContextWindow: 1000000},
+		"abliterated-large-flash":             {Tools: true, ContextWindow: 1000000},
+		"deepseek-v4.1-flash-1017-uncensored": {Tools: true, ContextWindow: 1000000},
+		"qwen3.6-plus-uncensored":             {Tools: true, ContextWindow: 1000000},
+		"gemma-4-26b-a4b-uncensored":          {ToolsDeclared: explicitBool(false), ContextWindow: 262144},
+		"glm-4.7-flash-heretic":               {Tools: true, ContextWindow: 200000},
+		"venice-uncensored-1.2":               {ToolsDeclared: explicitBool(false), ContextWindow: 128000},
+		"venice-uncensored-role-play":         {ToolsDeclared: explicitBool(false), ContextWindow: 128000},
+		"kimi-k3.1-pro-abliterated":           {Tools: true, ContextWindow: 1048576},
+	}
 	// DaoXE (daoxe) — OpenAI-compatible free tier
 	providerCapabilities["daoxe"] = map[string]Capabilities{
 		"gpt-4o":        {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
@@ -1004,22 +1033,6 @@ func init() {
 	initPatternIndex()
 }
 
-// providerTokenLimits holds per-provider limit declarations for gateways whose
-// figures differ from what the provider-blind substring table would guess.
-//
-// The substring table answers from the model name alone, so it has to pick one
-// number for every gateway serving that name. Where a gateway publishes its own
-// catalog — CodeBuddy declares 393216 output for deepseek-v4.1-flash — the
-// provider-qualified figure belongs here instead of in the shared table.
-//
-// Entries here are consulted by GetCapabilitiesDetailForModel before the
-// models.dev catalog and the substring table, and they carry limits only: the
-// capability flags and thinking shape still resolve through the normal chain,
-// which is why this is not expressed as a providerCapabilities row (those win
-// over patterns and would drag their thinking format along).
-//
-// The table is read on the caps path and written by live-catalogue
-// registration (RegisterProviderTokenLimits), so both sides take this lock.
 var (
 	providerTokenLimitsMu sync.RWMutex
 	providerTokenLimits   = map[string]map[string][2]int{

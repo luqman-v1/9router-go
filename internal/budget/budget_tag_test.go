@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// tagSpendMap is a fake TagReader: the ledger is a map keyed by
-// "rawKey|tag". A tag the map does not name reads as zero spend, the same
-// answer a fresh tag gets from the real ledger.
 type tagSpendMap map[string]Spend
 
 func (m tagSpendMap) SpendForKeyTagSince(_ context.Context, rawKey, tag, _ string) (Spend, error) {
@@ -19,8 +16,6 @@ func (m tagSpendMap) SpendForKeyTagSince(_ context.Context, rawKey, tag, _ strin
 	return Spend{}, nil
 }
 
-// sinceCapture records the timestamp floor each read carried, so a test can
-// pin the window the engine resolved without a database.
 type sinceCapture struct {
 	inner TagReader
 	since string

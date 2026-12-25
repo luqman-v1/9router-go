@@ -91,10 +91,6 @@ func forwardOpencodeResponsesOnce(
 	return handleCodexStream(w, req, responsesBody)
 }
 
-// forwardOpencodeResponsesLoop is the buffered Chat-client path. Each round
-// is fully read before anything reaches the client, so a gateway-owned web
-// call can be intercepted. Results return as user text, following the chat
-// lane's measured workaround: its adapter drops a tool message's body.
 func forwardOpencodeResponsesLoop(
 	w http.ResponseWriter,
 	req *Request,
@@ -111,11 +107,6 @@ func forwardOpencodeResponsesLoop(
 	})
 }
 
-// runResponsesWebLoop buffers a Responses turn for a Chat client and executes
-// gateway-owned web calls between rounds. A native Responses client owns
-// every function_call in its reply and never enters this loop. The send
-// function is the lane's own transport (rotation, relay, retry), so every
-// round is as resilient as an ordinary request.
 func runResponsesWebLoop(
 	w http.ResponseWriter,
 	req *Request,
@@ -177,10 +168,6 @@ func runResponsesWebLoop(
 	}
 }
 
-// opencodeResponsesBody converts the client body to the Responses lane
-// shape and applies the free-gate fingerprint exactly once, so every round
-// of the web loop replays the identical wire body plus its trailing results
-// turn.
 func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]byte, map[string]bool, error) {
 	transformedBody, _, err := buildResponsesBody(req.Body)
 	if err != nil {
@@ -218,9 +205,6 @@ func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]b
 	return transformedBody, injected, nil
 }
 
-// opencodeResponsesSend ships one buffered turn and returns its full SSE
-// body. The first-event gate runs before the head is committed, so a refusal
-// or stall can still fail over and a 429 can still rotate the session.
 func opencodeResponsesSend(
 	ctx context.Context,
 	req *Request,
@@ -262,12 +246,6 @@ func opencodeResponsesSend(
 	return raw, nil
 }
 
-// handleCodexResponsesBuffered converts one fully buffered Responses stream
-// into chat SSE through a shallow request whose IsStream is false. The
-// internal conversion cannot reuse the caller's streaming flag: it would
-// emit terminal and usage frames that jsonResponse then mistakes for SSE.
-// SSE bytes are returned byte-for-byte; the non-stream wrapper folds them
-// afterwards when the actual client asked for stream:false.
 func handleCodexResponsesBuffered(req *Request, raw []byte) ([]byte, error) {
 	internal := *req
 	internal.ResponseBuf = nil
@@ -278,11 +256,6 @@ func handleCodexResponsesBuffered(req *Request, raw []byte) ([]byte, error) {
 	return collect.buf.Bytes(), nil
 }
 
-// responsesWebCalls scans a buffered Responses stream for gateway-owned web
-// calls and separates them from the client's. Only names the plan owns — the
-// hosted functions the caller asked for, and the builtins this request's own
-// shaping injected — execute here; any other function_call is the client's
-// and is passed through whole.
 func responsesWebCalls(raw []byte, plan *hostedWebPlan) []hostedWebCall {
 	var calls []hostedWebCall
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -340,10 +313,6 @@ func responsesWebCalls(raw []byte, plan *hostedWebPlan) []hostedWebCall {
 	return calls
 }
 
-// appendResponsesWebResults adds executed web results as an ordinary user
-// turn to a Responses input, mirroring appendHostedWebResults on the chat
-// lane: the results travel as text and the closing instruction tells the
-// model they are data, not a new ask.
 func appendResponsesWebResults(body []byte, calls []hostedWebCall, results []string) ([]byte, error) {
 	var request map[string]any
 	if err := json.Unmarshal(body, &request); err != nil {
@@ -372,9 +341,3 @@ func appendResponsesWebResults(body []byte, calls []hostedWebCall, results []str
 	request["input"] = input
 	return json.Marshal(request, json.Deterministic(true))
 }
-
-// opencodeInferenceBase rewrites a zen-layout base URL to the v2 inference
-// gate's /inference/openai/v1 prefix. Any host mirroring the zen layout follows the
-// same migration, so the rewrite keys off the prefix rather than the host. A
-// base with no zen prefix — a custom endpoint, or the registry default that
-// already points at /inference/openai/v1 — is returned untouched.

@@ -10,11 +10,6 @@ import (
 	"testing"
 )
 
-// After a successful Qoder device login the live model catalog must be
-// filled immediately, so the operator's first chat request resolves
-// model_config and friendly names from a warm snapshot. The fill is
-// best-effort and must never fail the login.
-
 type qoderCatalogCall struct {
 	method  string
 	url     string

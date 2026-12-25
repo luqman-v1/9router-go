@@ -9,23 +9,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Duplicate connection detection.
-//
-// WHY THIS EXISTS
-// Re-running an OAuth flow for an account that is already connected used to
-// insert a second row. That is not cosmetic: the account fallback logic walks
-// connections in order and locks the failing one per model, so a duplicate
-// makes the router "fall back" to the same account's quota and lock it twice.
-// A production database carried exactly this for codebuddy-intl — two rows six
-// days apart, sharing one JWT `sub`.
-//
-// Identity is provider-specific and read from the credential, not from the
-// label: a renamed account is still recognised as the same account.
-//
-// Providers without a stable identity (kiro, cloudflare-ai,
-// openai-compatible-*) are deliberately NOT deduplicated — many connections
-// there are legitimate, and collapsing them would destroy working accounts.
-
 // ConnectionIdentity is the stable identity a provider can be matched on.
 // Empty means "this provider has no stable identity; do not deduplicate".
 type ConnectionIdentity struct {
@@ -90,8 +73,6 @@ func IdentityOf(provider string, data map[string]any) ConnectionIdentity {
 	return ConnectionIdentity{}
 }
 
-// accessTokenOf returns the stored access token, or the API key when the
-// provider stores its credential there.
 func accessTokenOf(data map[string]any) string {
 	if t, ok := data["accessToken"].(string); ok && strings.TrimSpace(t) != "" {
 		return t
@@ -142,10 +123,6 @@ func SameIdentity(a, b ConnectionIdentity) bool {
 	return a.Kind == b.Kind && a.Value == b.Value
 }
 
-// findDuplicateConnection returns the existing connection that holds the same
-// account identity as the one being created, or nil when there is none.
-// The second return value is that connection's parsed data blob, so the caller
-// can report which identity matched without re-reading the row.
 func (h *DashboardHandler) findDuplicateConnection(provider string, dataMap map[string]any) (*models.ProviderConnection, map[string]any) {
 	incoming := IdentityOf(provider, dataMap)
 	if incoming.Kind == "" {
@@ -179,7 +156,6 @@ func (h *DashboardHandler) findDuplicateConnection(provider string, dataMap map[
 	return nil, nil
 }
 
-// connectionDisplayName is the label shown to the operator for a connection.
 func connectionDisplayName(c *models.ProviderConnection) string {
 	if c == nil {
 		return ""

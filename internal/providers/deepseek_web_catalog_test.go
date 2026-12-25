@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// The browser-login providers are distinct deployments reached with a credential
-// a browser session produces, not an API key. Each test below pins a contract a
-// user depends on: the catalog lists the provider, its aliases resolve to it and
-// to nothing else, and its models are its own — not a subset borrowed from the
-// API-key provider it shares a name with.
-
 func TestBrowserLoginProvidersInCatalog(t *testing.T) {
 	tests := []struct {
 		id       string
@@ -197,7 +191,6 @@ func TestGeminiWebAdvertisesOnlyWhatTheWebSurfaceHas(t *testing.T) {
 	}
 }
 
-// isGeminiWebLiteModel reports whether a catalogued name is a Lite model.
 func isGeminiWebLiteModel(model string) bool {
 	return strings.Contains(strings.ToLower(model), "lite")
 }

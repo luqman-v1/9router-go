@@ -80,9 +80,6 @@ func NewRateLimiter(window time.Duration) *RateLimiter {
 	}
 }
 
-// SetPlanSource wires the plan tier (F-3). Call it before the first request;
-// the atomic pointer keeps a later rewiring safe for readers already resolving
-// a key.
 func (rl *RateLimiter) SetPlanSource(src policy.PlanSource) {
 	if rl == nil {
 		return
@@ -90,7 +87,6 @@ func (rl *RateLimiter) SetPlanSource(src policy.PlanSource) {
 	rl.plans.Store(&src)
 }
 
-// planSource returns the wired plan source, or nil when none was set.
 func (rl *RateLimiter) planSource() policy.PlanSource {
 	if rl == nil {
 		return nil
@@ -102,9 +98,6 @@ func (rl *RateLimiter) planSource() policy.PlanSource {
 	return *p
 }
 
-// SetBudgetReader wires the per-period spend reader (F-2). Call it before the
-// first request; the atomic pointer keeps a later rewiring safe for readers
-// already measuring a key.
 func (rl *RateLimiter) SetBudgetReader(src budget.Reader) {
 	if rl == nil {
 		return
@@ -112,7 +105,6 @@ func (rl *RateLimiter) SetBudgetReader(src budget.Reader) {
 	rl.budgetSpend.Store(&src)
 }
 
-// budgetReader returns the wired spend reader, or nil when none was set.
 func (rl *RateLimiter) budgetReader() budget.Reader {
 	if rl == nil {
 		return nil
@@ -123,15 +115,6 @@ func (rl *RateLimiter) budgetReader() budget.Reader {
 	}
 	return *p
 }
-
-// Check verifies if a request is allowed under the given limits.
-// Returns (allowed, retryAfterSec, scope), where scope names the axis that
-// refused the request ("rpm", "tpm", or "concurrency") and is empty when the
-// request was allowed. The scope is returned rather than re-derived so a metric
-// label reflects the limit that actually tripped.
-//
-// Check is the NON-blocking gate. It never queues; a caller that wants to wait
-// for a slot uses Acquire, which shares the same admit test.
 
 // TokenUsageReader reports a key's cumulative prompt+completion tokens, which
 // is what a lifetime tokenQuota is measured against. It is a narrow interface
@@ -265,8 +248,6 @@ func RequireRateLimit(rl *RateLimiter, defaults Defaults, usage TokenUsageReader
 	}
 }
 
-// queueLimit names the configured value a queue timeout was waiting on, so the
-// refusal can report the number the operator actually set.
 func queueLimit(limits Limits) int {
 	if limits.Concurrency > 0 {
 		return limits.Concurrency
@@ -274,19 +255,6 @@ func queueLimit(limits Limits) int {
 	return limits.RPM
 }
 
-// Snapshot reports the live admission state of a scope key: how many requests sit
-// in its RPM window and how many hold a concurrency slot right now.
-//
-// It exists for the debug trail a refused provider attempt writes. From the
-// refusal alone, "this endpoint is busy" and "this limit is set absurdly low"
-// look identical; these two numbers are what tell them apart, and a queue wait
-// (which leaves no trace in the window) is why the concurrency count is reported
-// even when RPM is the axis that refused.
-//
-// Stale stamps are excluded rather than counted: the window's own pruning happens
-// on the write path, so a count that trusted the slice would report the peak of
-// every window that ever rolled, which is exactly the number that would make an
-// operator raise a limit that is already generous.
 func (rl *RateLimiter) Snapshot(keyID string) (windowCount, active int) {
 	if rl == nil || keyID == "" {
 		return 0, 0
@@ -307,9 +275,6 @@ func (rl *RateLimiter) Snapshot(keyID string) (windowCount, active int) {
 	return windowCount, active
 }
 
-// checkTPMOnly charges the token bucket and names the refusal when it is full.
-// It is separate from Check so the middleware can run TPM before the queue: a
-// TPM refusal must not park the request first.
 func (rl *RateLimiter) checkTPMOnly(keyID string, tpm, tokens int) (bool, int, string) {
 	now := time.Now()
 	if rl.checkTPM(keyID, tpm, tokens, now) {
@@ -318,9 +283,6 @@ func (rl *RateLimiter) checkTPMOnly(keyID string, tpm, tokens int) (bool, int, s
 	return false, rl.tpmRetryAfter(keyID, tpm, tokens), "tpm"
 }
 
-// queueScope names which axis a queue timeout was waiting on, for the metric
-// label. When both are capped, concurrency is the likelier cause of a wait, but
-// the label is only a hint; the Retry-After carries the actionable value.
 func queueScope(limits Limits) string {
 	if limits.Concurrency > 0 {
 		return "concurrency"
@@ -328,24 +290,12 @@ func queueScope(limits Limits) string {
 	return "rpm"
 }
 
-// queueRetryAfter is the Retry-After for a request that timed out waiting for a
-// concurrency slot. The wait is bounded by the key's own timeout, so that is
-// the honest answer: retrying sooner only means parking again for the same span.
 func queueRetryAfter(limits Limits) int {
 	if limits.QueueTimeout <= 0 {
 		return 1
 	}
 	return int(limits.QueueTimeout.Seconds()) + 1
 }
-
-// EffectiveTPM returns the TPM limit that applies to a key, resolving the
-// key's column against the plan tier and the operator's global default
-// exactly as the limiter does. It is a method so it resolves through the same
-// plan source the limiter charged against.
-//
-// The metering path needs the same number the limiter charged: reconciling the
-// real usage against a different limit would settle the charge into the wrong
-// bucket.
 
 // DefaultMaxQueueDepth is how many requests may wait on one key. It bounds the
 // memory a saturated key can hold: each parked request is a live goroutine with
@@ -354,12 +304,6 @@ func queueRetryAfter(limits Limits) int {
 // refuses a legitimate burst, but low enough to cap a flood.
 const DefaultMaxQueueDepth = 1024
 
-// rejectRateLimited answers a refused request.
-//
-// The headers name which limit was hit rather than a single X-RateLimit-Limit,
-// because a key can be bounded on three independent axes at once and a client
-// that has to guess cannot back off correctly. X-RateLimit-Limit still carries
-// RPM for the clients that only read the standard name.
 func rejectRateLimited(w http.ResponseWriter, keyID string, limits Limits, retryAfter int, scope string) {
 	log.Warn("rate limit", "key", keyID, "retryAfter", retryAfter, "scope", scope)
 	observ.IncRateLimitReject(rateLimitScope(scope), keyID)
@@ -382,13 +326,6 @@ func rejectRateLimited(w http.ResponseWriter, keyID string, limits Limits, retry
 		fmt.Sprintf("Rate limit exceeded. Retry after %ds.", retryAfter))
 }
 
-// rateLimitScope names which axis refused the request, for the metric label.
-//
-// The label is a closed vocabulary of five values, so a key id can never become
-// a metric cardinality explosion. The caller passes the axis it actually
-// refused on: inferring it from the Limits here mislabelled a concurrency-queue
-// timeout as "rpm" whenever the key also had an RPM cap, which is exactly the
-// common case and would have hidden queue pressure behind the wrong series.
 func rateLimitScope(scope string) string {
 	switch scope {
 	case "rpm", "tpm", "concurrency", "token_quota":
@@ -398,14 +335,8 @@ func rateLimitScope(scope string) string {
 	}
 }
 
-// maxTokenScanBody caps how much of a body the limiter buffers to size a TPM
-// charge. A prompt past this is charged from its declared length instead of
-// being read, so a large multimodal or base64 payload cannot make every
-// request hold two copies of itself in memory.
 const maxTokenScanBody = 4 << 20 // 4 MiB
 
-// promptTokensForRequest sizes the prompt for the TPM charge, leaving r.Body
-// readable for the next handler.
 func promptTokensForRequest(r *http.Request) int {
 	if r.Body == nil || r.Body == http.NoBody {
 		return 0
@@ -429,15 +360,8 @@ func promptTokensForRequest(r *http.Request) int {
 	return estimatePromptTokens(body)
 }
 
-// ipQueueTimeout is how long an IP may wait for a free slot. IP admission is a
-// flood guard, not a fairness queue: a caller already over its host ceiling is
-// the caller the ceiling exists to slow down, so it is refused immediately
-// rather than parked. A zero value here is the policy, not an unset default.
 const ipQueueTimeout time.Duration = 0
 
-// ipLimits holds the operator's per-IP ceiling. It is an atomic pointer for the
-// same reason as plans: an operator can change it without a restart, and a
-// reader already resolving limits must not observe a half-written value.
 func (rl *RateLimiter) SetIPLimits(l IPLimits) {
 	if rl == nil {
 		return
@@ -445,9 +369,6 @@ func (rl *RateLimiter) SetIPLimits(l IPLimits) {
 	rl.ipLimits.Store(&l)
 }
 
-// IPLimits returns the configured per-IP ceiling, or the zero value when none
-// was set. The zero value is what Armed reads, so an install that never
-// configured one runs no IP work at all.
 func (rl *RateLimiter) IPLimits() IPLimits {
 	if rl == nil {
 		return IPLimits{}

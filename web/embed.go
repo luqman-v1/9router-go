@@ -84,7 +84,6 @@ func Handler() http.Handler {
 	})
 }
 
-// isFile reports whether `name` is a regular file in the embedded FS.
 func isFile(subFS fs.FS, name string) bool {
 	f, err := subFS.Open(name)
 	if err != nil {
@@ -98,13 +97,6 @@ func isFile(subFS fs.FS, name string) bool {
 	return !stat.IsDir()
 }
 
-// applyAssetHeaders sets the cache policy and the content type for an asset.
-//
-// The entry document names the content-hashed bundle. Embedded files carry no
-// ModTime, so there is nothing for a browser to revalidate against: without
-// the no-cache policy it is free to keep serving an old entry, and therefore
-// an old bundle, after an upgrade. The hashed assets are the opposite — their
-// name changes with their content, so they can be kept forever.
 func applyAssetHeaders(w http.ResponseWriter, name string) {
 	switch {
 	case name == "index.html":
@@ -120,19 +112,6 @@ func applyAssetHeaders(w http.ResponseWriter, name string) {
 	}
 }
 
-// serveFile serves `name` from the embedded FS, preferring the pre-compressed
-// variant the client's Accept-Encoding allows.
-//
-// The negotiation is deliberately conservative: brotli only when the client
-// explicitly asks for it, gzip as the widely supported fallback, and the
-// plain file when the client asks for neither. A variant that exists but
-// cannot be opened falls back to the original rather than failing the
-// request — a missing compression variant must never cost the operator their
-// dashboard.
-//
-// The `Vary: Accept-Encoding` header is required: without it a shared cache
-// that stored the brotli variant would hand it to a client that cannot read
-// it.
 func serveFile(w http.ResponseWriter, r *http.Request, subFS fs.FS, name string) {
 	// The response body depends on the request's Accept-Encoding even when no
 	// variant is served: the identity body and the compressed body are
@@ -152,34 +131,6 @@ func serveFile(w http.ResponseWriter, r *http.Request, subFS fs.FS, name string)
 	serveVariant(w, r, subFS, name, name, "")
 }
 
-// serveVariant writes one file from the embedded FS to the response.
-//
-// It reports whether it wrote the file. When `encoding` is empty the file is
-// written as-is; otherwise it is written with the matching Content-Encoding,
-// which is what tells the browser to decode it.
-//
-// The body goes through http.ServeContent, which is what answers range
-// requests (206, Content-Range, 416) and the conditional requests. The old
-// handler answered ranges too, through http.FileServer; dropping that was a
-// silent regression — a client that asked for part of a file got the whole
-// file with a 200 instead of a 206, and a client that asked past the end got
-// a 200 instead of a 416.
-//
-// ServeContent is handed the *variant's* own size, so a range is resolved
-// against the bytes that are actually on the wire. That matters for a
-// compressed variant: the range is a range of the compressed bytes, which is
-// the representation the client sees.
-//
-// ServeContent refuses to set a Content-Length for a response that carries a
-// Content-Encoding — it cannot know that the length it computed is the
-// length of the compressed body. The result is a chunked response with no
-// length, which costs the browser a chunk header per read. So the length is
-// set here, where the size is known.
-//
-// A range request is the one case where ServeContent sets the length
-// itself, and it sets it to the length of the range rather than of the whole
-// file. Setting it before the call would be wrong for a range, so it is only
-// set when there is no range.
 func serveVariant(w http.ResponseWriter, r *http.Request, subFS fs.FS, name, contentName, encoding string) bool {
 	f, err := subFS.Open(name)
 	if err != nil {
@@ -222,18 +173,6 @@ func serveVariant(w http.ResponseWriter, r *http.Request, subFS fs.FS, name, con
 	return true
 }
 
-// contentTypeFor returns the media type for a served asset.
-//
-// It exists because the served path sets the type itself rather than letting
-// http.FileServer infer it from the request URL — the SPA fallback serves
-// index.html for a request whose URL says something else entirely.
-//
-// The types the dashboard ships are pinned rather than looked up.
-// mime.TypeByExtension consults the machine's MIME database (/etc/mime.types
-// and friends) on top of Go's small builtin table, so the same binary serves
-// a different Content-Type on a different host — and a script served as the
-// wrong type is refused by the browser. The pinned list covers every
-// extension in the built dashboard; anything else falls back to the lookup.
 func contentTypeFor(name string) string {
 	switch path.Ext(name) {
 	case ".js", ".mjs":
@@ -265,22 +204,6 @@ func contentTypeFor(name string) string {
 	return "application/octet-stream"
 }
 
-// negotiateEncoding picks the compression variant to serve.
-//
-// It returns the Content-Encoding value and the file suffix of the variant
-// ("br" or "gz"), or empty strings when the client asked for nothing this
-// handler can provide.
-//
-// The `Accept-Encoding` header is a list with optional quality values
-// ("gzip;q=0.5", "*", "identity"). Only an explicit `br` or `gzip` counts:
-// a wildcard is not enough, because `br` and `gzip` are not always
-// interchangeable with whatever else the client accepts, and the entry
-// document has to be readable by the browser that asked for it.
-//
-// On equal quality the smaller encoding wins, so brotli is preferred over
-// gzip. Chrome sends "gzip, deflate, br" with no quality values at all, and
-// a handler that keeps the first match on a tie hands that browser the
-// larger of the two — the header order says nothing about preference.
 func negotiateEncoding(header string) (encoding string, suffix string) {
 	if header == "" {
 		return "", ""
@@ -333,8 +256,6 @@ func negotiateEncoding(header string) (encoding string, suffix string) {
 	return bestName, bestSuffix
 }
 
-// nameSuffix maps a Content-Encoding name to the suffix the pre-compressed
-// variant was written under.
 func nameSuffix(name string) string {
 	if name == "br" {
 		return ".br"

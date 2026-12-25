@@ -9,10 +9,6 @@ import (
 	"9router/proxy/internal/atomicfile"
 )
 
-// pidFile records the cloudflared process this binary started. It is the only
-// thing that lets a later process (a restart, a watchdog tick, a status poll)
-// find the tunnel again, because cloudflared is spawned detached from the
-// request that created it.
 func pidFilePath() string { return filepath.Join(tunnelDir(), "cloudflared.pid") }
 
 // SavePID records the child's PID. The expectedPid guard on clear is what
@@ -58,8 +54,3 @@ func ClearPID(expectedPID int) error {
 	}
 	return nil
 }
-
-// processAlive reports whether a PID names a running process. The probe is
-// platform-specific: see pid_windows.go and pid_unix.go. Signal 0 is the
-// portable POSIX form — it performs the permission and existence checks
-// without delivering anything.

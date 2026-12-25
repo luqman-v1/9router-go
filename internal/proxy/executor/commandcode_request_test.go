@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// commandcodeParamsForTest runs buildCommandcodeBody and returns payload["params"]
-// as a map. It fails the test when the wrapper or params object is missing.
 func commandcodeParamsForTest(t *testing.T, body string) map[string]any {
 	t.Helper()
 	out, err := buildCommandcodeBody([]byte(body), "")
@@ -770,8 +768,8 @@ func TestForwardCommandcodeSendsCurrentCLIVersion(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("forward: %v", err)
 	}
-	if gotVersion != "1.96.1" {
-		t.Errorf("x-command-code-version = %q, want %q (upstream decolua/9router@de47e14a)", gotVersion, "1.96.1")
+	if gotVersion != "1.100.1" {
+		t.Errorf("x-command-code-version = %q, want %q (npm command-code@1.100.1)", gotVersion, "1.100.1")
 	}
 	if gotUA != "cli" || gotEnv != "production" {
 		t.Errorf("identity headers changed: ua=%q env=%q", gotUA, gotEnv)

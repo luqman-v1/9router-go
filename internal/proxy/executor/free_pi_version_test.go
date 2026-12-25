@@ -10,13 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// The reported failure: a connection whose stored x-client-version was pinned
-// at login, long before the server raised its `min` floor. Every request then
-// answered 426 from a container that was already current, because the stored
-// pin outranks the compiled-in fallback and nothing ever refreshed it.
-
-// versionStub serves a scripted sequence of /client-version payloads, repeating
-// the last one.
 func versionStub(t *testing.T, payloads ...string) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
@@ -39,8 +32,6 @@ func versionStub(t *testing.T, payloads ...string) *httptest.Server {
 	return srv
 }
 
-// upgradeGateStub answers the first request with 426 and the next with a
-// completion, recording the x-client-version each attempt carried.
 func upgradeGateStub(t *testing.T) (*httptest.Server, func() []string) {
 	t.Helper()
 	var mu sync.Mutex

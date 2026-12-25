@@ -8,38 +8,6 @@ import (
 	"strings"
 )
 
-// DSML is the tool-call dialect the site models actually speak.
-//
-// The prompt asks for a single JSON object and a model follows it often enough to
-// work — but these models have a native tool syntax they prefer, and when they
-// reach for it the answer comes back as a DSML block instead. Passing that
-// through as content is the worst outcome available: the client sees markup
-// ending in `parameter>`, has no call to run, and concludes the model refused to
-// answer. So the block is parsed here and returned as an ordinary call.
-//
-//	<｜｜DSML｜｜ calls>
-//	<｜｜DSML｜｜ invoke name="read">
-//	<｜｜DSML｜｜ parameter name="path" string="true">https://wttr.in/Jakarta</｜｜DSML｜｜ parameter>
-//	</｜｜DSML｜｜ invoke>
-//	</｜｜DSML｜｜ calls>
-//
-// Four spelling variations are in the wild and all of them are matched here: the
-// bar may be full-width (U+FF5C) or ASCII, the marker may be padded with spaces,
-// and a closing tag may or may not carry its slash.
-//
-// The slash is the one that matters. Closing tags were first matched against the
-// opener spelled without one — `<｜｜DSML｜｜ invoke>` — which matches nothing in a
-// real answer, whose tags close as `</｜｜DSML｜｜ invoke>`. `strings.Index` returned
-// -1, the whole block stayed unparsed, and every DSML call reached the client as
-// literal markup. A parser must key on what the model writes, not on how the
-// notation reads when described.
-//
-// The `calls` element matters for the same reason. A model wraps its invokes in
-// one, and an extractor that consumed only the invoke left the wrapper behind.
-// The caller kept the text around the call as the assistant's preamble — which is
-// correct for prose — so `<｜｜DSML｜｜ calls>` and its closer were handed to the
-// client as content. Every turn showed the user an empty pair of tags.
-
 var (
 	// deepSeekDSMLMarker recognises the namespace in any spelling, and is what
 	// decides whether an answer is worth examining at all.
@@ -64,22 +32,10 @@ var (
 	deepSeekDSMLAnyClose = regexp.MustCompile(`</[｜|]{1,2}\s*DSML\s*[｜|]{1,2}`)
 )
 
-// deepSeekHasDSML reports whether an answer contains the namespace at all.
 func deepSeekHasDSML(text string) bool {
 	return deepSeekDSMLMarker.MatchString(text)
 }
 
-// deepSeekExtractDSML recovers every tool call written in DSML.
-//
-// All of them, not just the first: a model asked about two cities writes two
-// invokes in one answer, and returning only the first costs the client a whole
-// round trip per call — and leaves the second invoke sitting in the answer as
-// markup, which is the leak this function exists to prevent.
-//
-// Only invokes naming a tool the client declared are returned. A model that
-// invents a tool name is passed over — the same conservative rule the JSON path
-// follows, for the same reason: guessing produces an invocation the client then
-// acts on.
 func deepSeekExtractDSML(text string, tools []deepSeekToolSpec, nonce ...string) []deepSeekToolRequest {
 	binding := ""
 	if len(nonce) > 0 {
@@ -111,11 +67,6 @@ func deepSeekExtractDSML(text string, tools []deepSeekToolSpec, nonce ...string)
 	return calls
 }
 
-// deepSeekDSMLInvokes returns every invoke element in the answer, verbatim.
-//
-// The text is returned with its markers because the caller strips the call out of
-// the answer to recover whatever the model wrote around it, and that only works if
-// the removed text is exactly what was in the answer.
 func deepSeekDSMLInvokes(text string) []string {
 	var invokes []string
 	rest := text
@@ -205,8 +156,6 @@ func deepSeekDSMLBoundArguments(params map[string]string, name string, tools []d
 	return args, true
 }
 
-// deepSeekDSMLArgumentsFrom renders an argument object from already-collected
-// parameter elements.
 func deepSeekDSMLArgumentsFrom(params map[string]string) string {
 	names := make([]string, 0, len(params))
 	for name := range params {
@@ -226,10 +175,6 @@ func deepSeekDSMLArgumentsFrom(params map[string]string) string {
 	return b.String()
 }
 
-// deepSeekDSMLAttribute reads one quoted attribute value.
-//
-// The name is matched only where it is a whole attribute, so a `name=` nested in
-// a longer attribute name cannot be mistaken for it.
 func deepSeekDSMLAttribute(attributes, key string) string {
 	marker := key + "="
 	rest := attributes
@@ -264,16 +209,10 @@ func isDSMLAttrBreak(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// deepSeekDSMLArguments builds the argument object from the parameter elements.
-//
-// Order is not part of the format, so the properties are emitted sorted by name.
-// That keeps the result byte-identical across identical turns, which matters
-// because the arguments string is compared when deciding whether a call repeats.
 func deepSeekDSMLArguments(body string) string {
 	return deepSeekDSMLArgumentsFrom(deepSeekDSMLParameters(body))
 }
 
-// deepSeekDSMLParameters returns every parameter element's body, keyed by name.
 func deepSeekDSMLParameters(body string) map[string]string {
 	params := make(map[string]string)
 	rest := body
@@ -302,12 +241,6 @@ func deepSeekDSMLParameters(body string) map[string]string {
 	}
 }
 
-// deepSeekDSMLValue renders one parameter body as a JSON value.
-//
-// Every DSML value is a string; `string="true"` is an attribute describing the
-// body, not a JSON type. Emitting the body verbatim as a string is what the
-// format carries, and coercing it to a number or bool here would mean guessing
-// the tool's schema from the model's prose.
 func deepSeekDSMLValue(body string) string {
 	encoded, err := json.Marshal(strings.TrimSpace(body))
 	if err != nil {
@@ -316,20 +249,12 @@ func deepSeekDSMLValue(body string) string {
 	return string(encoded)
 }
 
-// deepSeekDSMLScrubber strips DSML markup out of a character stream as it
-// flows past, keeping only the prose around it. The streaming executor feeds it
-// each newly arrived tail of the answer; the scrubber consumes the longest
-// prefix whose content is decided and holds back anything that could still be
-// part of an unfinished tag or block.
 type deepSeekDSMLScrubber struct {
 	// depth counts unclosed DSML elements while standing inside a block.
 	// Positive means the current position is markup being dropped.
 	depth int
 }
 
-// scrub consumes as much of tail as is decidable and returns the clean text
-// along with the number of bytes consumed. Bytes that may belong to an
-// unfinished DSML tag or block are left unconsumed for the next call.
 func (s *deepSeekDSMLScrubber) scrub(tail string) (string, int) {
 	var out strings.Builder
 	off := 0
@@ -388,10 +313,6 @@ func (s *deepSeekDSMLScrubber) scrub(tail string) (string, int) {
 	return out.String(), off
 }
 
-// deepSeekDSMLTagPrefix reports whether s is a prefix of a DSML tag opening or
-// closing pattern — a lone `<`, or `<` followed by up to two pipe bars and
-// whitespace. While the tail ends in one of these, the scrubber holds those
-// bytes back instead of emitting them.
 func deepSeekDSMLTagPrefix(s string) bool {
 	if !strings.HasPrefix(s, "<") {
 		return false
@@ -444,9 +365,6 @@ func trimDSMLSpace(s string, max int) string {
 	return s
 }
 
-// dsmlTagPrefixCut returns the offset of the last `<` in s that starts a
-// yet-incomplete DSML tag, or -1 when none does. Only a trailing partial tag
-// is held; a `<` that is already decided to be prose is emitted.
 func dsmlTagPrefixCut(s string) int {
 	for i := len(s) - 1; i >= 0; i-- {
 		if s[i] == '<' && deepSeekDSMLTagPrefix(s[i:]) {
@@ -456,15 +374,11 @@ func dsmlTagPrefixCut(s string) int {
 	return -1
 }
 
-// deepSeekDSMLTag is one complete DSML tag found in text.
 type deepSeekDSMLTag struct {
 	openDelta int // +1 opening, -1 closing
 	end       int // offset just past the tag's `>`
 }
 
-// deepSeekNextDSMLTag finds the next complete DSML tag — open or close — in
-// text. ok is false when no complete tag exists: either none at all, or one
-// whose `>` has not arrived yet.
 func deepSeekNextDSMLTag(text string) (deepSeekDSMLTag, bool) {
 	open := deepSeekDSMLAnyOpen.FindStringIndex(text)
 	close := deepSeekDSMLAnyClose.FindStringIndex(text)
@@ -494,15 +408,6 @@ func deepSeekNextDSMLTag(text string) (deepSeekDSMLTag, bool) {
 	return deepSeekDSMLTag{openDelta: openDelta, end: start + tagEnd + 1}, true
 }
 
-// deepSeekStripDSML removes every DSML element from an answer.
-//
-// Used wherever the markup could otherwise reach the user: a block that could
-// not be turned into a call, and the text around a block that could.
-//
-// Everything belonging to the markup goes — tags, parameter bodies, stray
-// closers — and the prose around it survives. A block that was never closed is
-// treated as running to the end of the answer: the model was cut off mid-call,
-// and everything after the marker is unfinished markup rather than a sentence.
 func deepSeekStripDSML(text string) string {
 	if !deepSeekHasDSML(text) {
 		return text
@@ -513,7 +418,6 @@ func deepSeekStripDSML(text string) string {
 	return strings.TrimSpace(clean)
 }
 
-// deepSeekDSMLInvokeCount reports how many invokes an answer carries, for the log.
 func deepSeekDSMLInvokeCount(text string) int {
 	return len(deepSeekDSMLInvokeOpen.FindAllStringIndex(text, -1))
 }

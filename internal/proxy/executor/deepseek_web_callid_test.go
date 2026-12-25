@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// TestDeepSeekToolCallIDsAreUnique is the regression for the failure the user
-// reported twice. Two calls minted in the same turn used to receive the same id,
-// because the id was derived from a clock that does not advance between them:
-
-//	first  = "call_shell_969000"
-//	second = "call_shell_969000"
-
 // A client that groups parallel calls by id merged them, and the concatenated
 // argument objects were rejected before either command ran.
 func TestDeepSeekToolCallIDsAreUnique(t *testing.T) {

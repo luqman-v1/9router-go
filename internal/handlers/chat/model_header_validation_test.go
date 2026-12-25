@@ -172,9 +172,6 @@ func TestRejectInvalidModelHeaderValue_ValidModelsStillRoute(t *testing.T) {
 	}
 }
 
-// jsonString renders s as a JSON string literal without pulling an encoding
-// dependency into this test's body literal: the test needs control characters
-// that would otherwise have to be hand-escaped at every call site.
 func jsonString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')

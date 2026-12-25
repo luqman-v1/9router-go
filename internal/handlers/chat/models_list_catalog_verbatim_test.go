@@ -14,8 +14,6 @@ import (
 	"9router/proxy/internal/handlers/shared"
 )
 
-// clearModelScopes empties the tables a /v1/models listing walks, so a test
-// seeds exactly the connections and custom rows it names.
 func clearModelScopes(t *testing.T, database *sql.DB) {
 	t.Helper()
 	for _, scope := range []string{"providerConnections", "disabledModels", "customModels", "modelAliases"} {

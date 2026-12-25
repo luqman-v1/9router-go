@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/updater"
 )
 
-// The seams the endpoint works through; a test swaps them so an assertion
-// cannot restart the test process.
 var (
 	restartSelf          = updater.RestartSelf
 	restartSelfSupported = updater.RestartSupported
@@ -21,16 +19,10 @@ var (
 	requestStop          = shutdown.RequestStop
 )
 
-// restartDelay lets the 200 reach the client before the listener closes.
 var restartDelay = 200 * time.Millisecond
 
-// restartConfirm is the body value the endpoint requires. The dashboard cookie
-// travels on a cross-site form post too, so a request that cannot set a JSON
-// body must not be able to stop the gateway; matching this word also keeps the
-// route safely reachable in a smoke test without a real restart.
 const restartConfirm = "restart"
 
-// HandleRestartGateway handles POST /api/system/restart.
 func (h *DashboardHandler) HandleRestartGateway(w http.ResponseWriter, r *http.Request) {
 	// The confirm word is only meaningful when the caller could set a JSON body.
 	// A cross-site form post cannot, so requiring the media type makes the
@@ -73,10 +65,6 @@ func (h *DashboardHandler) HandleRestartGateway(w http.ResponseWriter, r *http.R
 	}()
 }
 
-// planRestart decides who brings the gateway back, before anything answers
-// 200: a supervisor that restarts on exit owns the restart, and a process
-// nobody supervises replaces itself. Spawning a replacement under a supervisor
-// would start a second process that races the one the supervisor starts.
 func planRestart() (func(), error) {
 	// The supervisor branch needs a supervisor that is actually running: a unit
 	// file on disk proves nothing. With the unit installed but inactive, asking
@@ -91,9 +79,6 @@ func planRestart() (func(), error) {
 	return restartSelf, nil
 }
 
-// supervisorRestartsOnExit reports the backends whose unit keeps the service
-// alive after it exits. Cron and the Windows logon entries launch the gateway
-// once and never bring it back, so those fall through to the self-restart.
 func supervisorRestartsOnExit(backend service.Backend) bool {
 	switch backend {
 	case service.BackendSystemdUser, service.BackendLaunchd, service.BackendOpenRC, service.BackendRunit:

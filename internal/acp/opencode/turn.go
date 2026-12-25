@@ -81,8 +81,6 @@ func RunTurn(ctx context.Context, opts TurnOptions, model string, prompt []acp.P
 	return runTurn(ctx, opts, bin, bare, prompt, onEvent)
 }
 
-// runTurn spawns the CLI, opens a session, selects the model and pumps the
-// prompt's updates to onEvent.
 func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []acp.PromptBlock, onEvent func(TurnEvent)) error {
 	home := opts.Home
 	if home == "" {
@@ -159,15 +157,6 @@ func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []a
 	return streamPrompt(ctx, client, sid, prompt, bridge, onEvent)
 }
 
-// newSession opens an ACP session. The OpenCode CLI takes the session's
-// directory here; its MCP servers come from the configuration of the
-// per-turn home (see runTurn), so none are passed again — the CLI ignores
-// session/new's mcpServers (verified against opencode 2.5.1), unlike the
-// agy lane, which requires them here.
-//
-// The CLI answers with the model catalogue the session may run, which is the
-// authoritative roster: it reflects the signed-in account, so a paid account's
-// models are included and a free account's are not.
 func newSession(ctx context.Context, client *acp.Client, opts TurnOptions) (string, []string, error) {
 	workDir := opts.WorkDir
 	if workDir == "" {
@@ -190,11 +179,6 @@ func newSession(ctx context.Context, client *acp.Client, opts TurnOptions) (stri
 	return session.SessionID, sessionModels(session.Config), nil
 }
 
-// configOption is one entry of the session's configOptions list. The
-// OpenCode CLI publishes the session's settings there: the model is the
-// option with id "model", its options being the models the session may run
-// (verified against opencode 2.5.1, which answers session/new with a flat
-// option: currentValue is the selected model and options are its siblings).
 type configOption struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -207,9 +191,6 @@ type configOption struct {
 	} `json:"options"`
 }
 
-// sessionModels reads the model ids the session advertises. The CLI states
-// them as the options of the "model" config option, each namespaced by its
-// provider ("opencode/big-pickle").
 func sessionModels(options []configOption) []string {
 	var models []string
 	for _, opt := range options {
@@ -225,13 +206,6 @@ func sessionModels(options []configOption) []string {
 	return models
 }
 
-// selectModel switches the session to the requested model.
-//
-// The OpenCode CLI does not implement session/set_model: it exposes the model
-// as a session config option, so the switch is a config option write. The
-// option id and the value shape were verified against opencode 2.5.1
-// (session/set_config_option with configId "model" and the namespaced model
-// id as its value).
 func selectModel(ctx context.Context, client *acp.Client, sessionID, model string) error {
 	if model == "" {
 		return nil
@@ -258,8 +232,6 @@ func selectModel(ctx context.Context, client *acp.Client, sessionID, model strin
 	return classifyError(err)
 }
 
-// streamPrompt runs one prompt on an ACP session and pumps the notifications
-// to onEvent until the turn ends.
 func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []acp.PromptBlock, bridge *acp.MCPBridge, onEvent func(TurnEvent)) error {
 	promptParams := map[string]any{
 		"sessionId": sid,
@@ -446,8 +418,6 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 	}
 }
 
-// bridgeCalls returns the bridge's call channel, or nil when no bridge is
-// active. A nil channel blocks forever in select, which is the desired no-op.
 func bridgeCalls(b *acp.MCPBridge) <-chan acp.MCPCall {
 	if b == nil {
 		return nil
@@ -455,8 +425,6 @@ func bridgeCalls(b *acp.MCPBridge) <-chan acp.MCPCall {
 	return b.Calls()
 }
 
-// isAgentDiagnostic reports whether a whole turn's text is a fatal fault
-// banner rather than model output.
 func isAgentDiagnostic(text string) bool {
 	t := strings.TrimSpace(text)
 	if t == "" {
@@ -481,9 +449,6 @@ func isAgentDiagnostic(text string) bool {
 	return false
 }
 
-// isAgentDiagnosticPrefix reports whether buffered turn-leading text could
-// still become a fatal banner. Anything else means real model output has
-// started and streaming resumes unbuffered.
 func isAgentDiagnosticPrefix(buf string) bool {
 	t := strings.TrimSpace(buf)
 	if t == "" {
@@ -505,8 +470,6 @@ func isAgentDiagnosticPrefix(buf string) bool {
 	return false
 }
 
-// stopReasonError maps the session's stop reason onto an error. Only a
-// refusal is an error; a length stop is the executor's decision.
 func stopReasonError(stop string) error {
 	switch strings.ToLower(stop) {
 	case "refusal":

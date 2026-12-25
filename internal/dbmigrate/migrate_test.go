@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// roundTripSQLite spins up an in-memory SQLite file with two small tables and
-// returns its path plus a closer. The file form (not :memory:) is required so
-// Export's read-only open can find it.
 func roundTripSQLite(t *testing.T) (string, func()) {
 	t.Helper()
 	dir := t.TempDir()

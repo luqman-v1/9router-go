@@ -112,7 +112,6 @@ func TestProxyCooldownsStayBounded(t *testing.T) {
 	}
 }
 
-// proxyURLForIndex builds a distinct proxy URL for the bounding test.
 func proxyURLForIndex(i int) string {
 	return "socks5://user:pass@10.0." + itoa(i/256) + "." + itoa(i%256) + ":1080"
 }
@@ -285,8 +284,6 @@ func TestParkRefusedProxyIgnoresUnsupportedProviderAndMissingProxy(t *testing.T)
 	}
 }
 
-// newCooldownRepo builds a handler with one pool holding the given URLs, so the
-// resolver's rotation can be observed directly.
 func newCooldownRepo(t *testing.T, poolID, poolType string, urls []string) (*ChatHandler, *http.Client, func()) {
 	t.Helper()
 
@@ -324,7 +321,6 @@ func newCooldownRepo(t *testing.T, poolID, poolType string, urls []string) (*Cha
 	return h, direct, cleanup
 }
 
-// resolvedProxyURL reports which proxy the resolver picked for a connection.
 func resolvedProxyURL(t *testing.T, h *ChatHandler, provider string) string {
 	t.Helper()
 	connData := &ConnectionData{Provider: provider, ProxyPoolID: "cool"}

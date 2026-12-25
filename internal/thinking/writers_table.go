@@ -6,9 +6,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// writerCtx carries what a per-format writer needs: the body to write into,
-// the intent (already clamped to minimal when the model cannot disable), and
-// the capability facts the dialect depends on.
 type writerCtx struct {
 	body       map[string]any
 	eff        *Intent
@@ -116,16 +113,6 @@ func writeOpenAIResponses(c *writerCtx) {
 	applyOpenAIResponsesOutputFloor(c, lvl)
 }
 
-// applyOpenAIResponsesOutputFloor ensures the level-sized output floor
-// for the Responses wire. Reasoning on the Responses API is billed out of
-// max_output_tokens, and a client budget that is too small is eaten whole
-// by reasoning before any answer is produced. The raise honours
-// max_output_tokens when the client sent it, falling back to max_tokens —
-// responses_request.go maps the former onto the latter before dispatch,
-// so whichever the client used, only that spelling is raised. The floor
-// is level budget + headroom, capped at caps.MaxOutput, matching
-// applyOpenAIOutputFloor. Disabled requests never reach here (the early
-// return above).
 func applyOpenAIResponsesOutputFloor(c *writerCtx, lvl string) {
 	floor := BudgetForLevel(lvl) + claudeThinkingOutputHeadroom
 	if floor <= 0 {
@@ -191,14 +178,6 @@ func writeClaudeAdaptive(c *writerCtx) {
 	}
 }
 
-// ensureClaudeOutputFloor raises the client's output budget to
-// min(floor, caps.MaxOutput) when it is absent or smaller. All three
-// output spellings are honoured: max_tokens, max_completion_tokens and
-// max_output_tokens are the same budget in different dialects, so the
-// raise must win whichever one the client set — and only that one. When
-// the client sent none of them, max_tokens is the one to raise: it is
-// the Claude Messages canonical. A disabled request never reaches here
-// (the early return above).
 func ensureClaudeOutputFloor(body map[string]any, floor int, caps providers.Capabilities) {
 	limit := floor
 	if caps.MaxOutput > 0 && caps.MaxOutput < limit {
@@ -225,9 +204,6 @@ func ensureClaudeOutputFloor(body map[string]any, floor int, caps providers.Capa
 // open-sse/translator/formats/maxTokens.js).
 const claudeThinkingOutputHeadroom = 1024
 
-// Applied to the claude-budget writer's budget floor: a budget is a floor on
-// reasoning, never the answer that follows it, so the output needs the same
-// headroom the adaptive writer ensures for an effort.
 func ensureClaudeBudgetOutputFloor(body map[string]any, budget int, caps providers.Capabilities) {
 	ensureClaudeOutputFloor(body, budget+claudeThinkingOutputHeadroom, caps)
 }
@@ -275,8 +251,6 @@ func writeGeminiBudget(c *writerCtx) {
 	}
 }
 
-// writeZai emits the Z.ai dialect: Z.ai ignores thinking.disabled, so
-// enable_thinking:false is the only way to switch thinking off.
 func writeZai(c *writerCtx) {
 	if c.none && c.canDisable {
 		c.body["enable_thinking"] = false
@@ -341,8 +315,6 @@ func writeKimi(c *writerCtx) {
 	}
 }
 
-// writeMinimax emits the MiniMax dialect: M3 is adaptive, M2.x cannot
-// disable (the clamp above covers that case).
 func writeMinimax(c *writerCtx) {
 	typ := "adaptive"
 	if c.none && c.canDisable {
@@ -382,10 +354,6 @@ func writeStep(c *writerCtx) {
 	}
 }
 
-// writeTokenRouter emits the TokenRouter dialect: its enum is
-// low/medium/high/xhigh/max, so "none" and "auto" are omitted. A model that
-// cannot disable is not omitted: the clamp already turned the disable into
-// the lowest effort, and that effort is what the request carries.
 func writeTokenRouter(c *writerCtx) {
 	if c.none && c.canDisable {
 		return
@@ -443,11 +411,6 @@ func writeKiro(c *writerCtx) {
 	}
 }
 
-// writeCommandcode emits the CommandCode dialect: the native CLI sends
-// reasoning_effort inside the params of the /alpha/generate envelope. Go's
-// flat OpenAI body has no params object — buildCommandcodeBody wraps it
-// later and copies the whitelisted top-level keys into params — so the field
-// is written at the top level.
 func writeCommandcode(c *writerCtx) {
 	if params, ok := c.body["params"].(map[string]any); ok {
 		if c.none && c.canDisable {

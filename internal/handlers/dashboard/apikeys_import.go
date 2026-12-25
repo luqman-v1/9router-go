@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// importApiKeyRequest is the body of POST /api/keys/import. Every field but
-// the key is optional: an importer replaying a saved export sends the same
-// body twice and expects the second call to be a no-op.
 type importApiKeyRequest struct {
 	ID            string   `json:"id"`
 	Key           string   `json:"key"`
@@ -25,18 +22,6 @@ type importApiKeyRequest struct {
 	AllowedModels []string `json:"allowedModels"`
 }
 
-// HandleImportApiKey handles POST /api/keys/import (#1557).
-//
-// The endpoint exists so an operator can move keys between instances, or
-// re-apply a saved export, without minting a new secret: the key travels in
-// the request and is stored hashed. Replaying the same body is a 200 with the
-// stored row rather than a 409, which is what makes a scripted import safe to
-// retry; a body that would overwrite a different secret is a 409.
-//
-// The response never carries keyHash or lookupHash, and the secret column is
-// the masked display value: the plaintext is not recoverable from a hashed
-// row, so echoing it back would be a value the caller already has at best and
-// a lie at worst.
 func (h *DashboardHandler) HandleImportApiKey(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -104,10 +89,6 @@ func (h *DashboardHandler) HandleImportApiKey(w http.ResponseWriter, r *http.Req
 	handlerutil.WriteJSON(w, status, importApiKeyResponse(result, allowed))
 }
 
-// importApiKeyResponse renders the stored row with the columns an importer
-// needs and nothing else. keyHash and lookupHash are deliberately absent: the
-// first is a verifier and the second an index, and neither is a value a client
-// has any use for.
 func importApiKeyResponse(result db.ImportApiKeyResult, allowedModels []string) map[string]any {
 	k := result.Key
 	if k == nil {

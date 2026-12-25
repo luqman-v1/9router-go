@@ -6,15 +6,6 @@ import (
 	"9router/proxy/internal/codexplan"
 )
 
-// applyCodexPlanOrderUpdate normalizes the two Codex plan-order keys in place,
-// the same way the sidebar ids and the display currency are normalized before
-// the write: the stored value must only hold what the router can act on.
-//
-// The tier list is lower-cased, trimmed, deduplicated (first occurrence wins)
-// and restricted to tiers the resolver knows how to rank — an unknown label
-// would rank nothing and still be echoed back forever. A payload that carries
-// no list at all is left alone, so a partial update cannot wipe the operator's
-// order.
 func applyCodexPlanOrderUpdate(updates map[string]any) {
 	raw, ok := updates["codexPlanOrderTiers"]
 	if !ok || raw == nil {
@@ -45,8 +36,6 @@ func applyCodexPlanOrderUpdate(updates map[string]any) {
 	updates["codexPlanOrderTiers"] = out
 }
 
-// containsString is a tiny helper rather than a dependency for one call: the
-// list is a handful of tiers, so the linear scan is cheaper than a set.
 func containsString(list []string, want string) bool {
 	for _, v := range list {
 		if v == want {

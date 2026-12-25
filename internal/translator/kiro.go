@@ -136,9 +136,6 @@ func OpenAIToKiro(body []byte, opts KiroTranslateOptions) ([]byte, error) {
 	return out, nil
 }
 
-// kiroConvertMessages maps OpenAI messages onto Kiro turns. system/tool become
-// user turns, consecutive same-role turns merge, and the trailing user turn is
-// returned separately as the current message.
 func kiroConvertMessages(messages []map[string]any, model string) ([]map[string]any, map[string]any, error) {
 	var history []map[string]any
 	currentRole := ""
@@ -262,11 +259,6 @@ func syntheticUserTurn(uses map[string]bool, placeholder func(string) map[string
 	}}
 }
 
-// repairKiroToolPairing enforces Kiro's turn contract: every toolUse must be
-// answered by a toolResult in the very next turn, and no toolResult may answer
-// nothing. A transcript can arrive missing a result (a tool call that never
-// returned) or carrying a stray one; Kiro rejects both with
-// TOOL_USE_RESULT_MISMATCH instead of running the turn.
 func repairKiroToolPairing(turns []map[string]any) []map[string]any {
 	placeholderResult := func(id string) map[string]any {
 		return map[string]any{
@@ -345,5 +337,3 @@ func repairKiroToolPairing(turns []map[string]any) []map[string]any {
 	}
 	return out
 }
-
-// kiroUserContent flattens one user/tool message into text, Kiro image blocks

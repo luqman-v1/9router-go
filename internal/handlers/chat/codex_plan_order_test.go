@@ -10,14 +10,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Plan order is an operator opt-in, so every routing case below runs twice:
-// once through the direct selection path (GetBestConnectionWithContext) and
-// once through the 429 failover pass (handleAccountFallback). Those are two
-// separate orderings in two files, and the point of the duplication is that a
-// drift between them fails here.
-
-// planOrderAccount is one seeded Codex seat. Token carries the live plan claim
-// (empty for a claim-less row); stored is providerSpecificData.chatgptPlanType.
 type planOrderAccount struct {
 	id       string
 	priority int
@@ -25,14 +17,6 @@ type planOrderAccount struct {
 	stored   string
 }
 
-// planOrderRoster is the shared three-seat roster. The manual priorities
-// deliberately disagree with every tier order a case uses, so a ranking that
-// fell back to priority alone could not satisfy the assertions.
-//
-// The first row also pins the workspace-mismatch rule: its token carries a
-// different chatgpt_account_id than the row was created with, so it resolves
-// to an unknown tier however the operator orders the list. That makes it the
-// "unlisted tier stays eligible, ranked last" seat in every case.
 func planOrderRoster() []planOrderAccount {
 	return []planOrderAccount{
 		{id: "conn-free", priority: 1, token: planOrderToken("free", "acct-mine")},
@@ -41,8 +25,6 @@ func planOrderRoster() []planOrderAccount {
 	}
 }
 
-// planOrderCase is one scenario. wantFirst is the account the gateway must dial
-// first; why is printed on failure so a regression names the rule it broke.
 type planOrderCase struct {
 	name      string
 	enabled   bool
@@ -329,8 +311,6 @@ func TestCodexPlanOrderSettingsRoundTrip(t *testing.T) {
 	}
 }
 
-// seedPlanOrderAccounts writes planOrderRoster and returns the bearer-token → id
-// map the dial assertions read.
 func seedPlanOrderAccounts(t *testing.T, database *sql.DB, upstreamURL string) map[string]string {
 	t.Helper()
 	byToken := make(map[string]string, len(planOrderRoster()))
@@ -345,7 +325,6 @@ func seedPlanOrderAccounts(t *testing.T, database *sql.DB, upstreamURL string) m
 	return byToken
 }
 
-// planOrderIDs is the readable form of a candidate slice for a failure message.
 func planOrderIDs(conns []*models.ProviderConnection) []string {
 	out := make([]string, 0, len(conns))
 	for _, c := range conns {

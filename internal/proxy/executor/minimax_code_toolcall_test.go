@@ -13,10 +13,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// toolCallErrorStream is the MiniMax mavis shape for a tool call the gateway
-// refused: a Claude Messages stream that opens a tool_use block, streams part
-// of its arguments, then injects `event: error` and closes. The provider's
-// reason lives in the error event.
 func toolCallErrorStream(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
@@ -115,9 +111,6 @@ func TestForwardMinimaxCodeSurfacesNonStreamToolCallError(t *testing.T) {
 	}
 }
 
-// toolCallErrorThenRecoveryStream is the transient-failure shape: the gateway
-// injects `event: error`, then recovers and still delivers a real answer that
-// ends with message_delta/message_stop and [DONE].
 func toolCallErrorThenRecoveryStream(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)

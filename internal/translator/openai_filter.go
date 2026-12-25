@@ -29,7 +29,6 @@ const (
 	claudeBlockToolUse          = "tool_use"
 )
 
-// validOpenAIContentTypes mirrors VALID_OPENAI_CONTENT_TYPES.
 var validOpenAIContentTypes = map[string]bool{
 	openaiBlockText:       true,
 	openaiBlockImageURL:   true,
@@ -66,10 +65,6 @@ func FilterToOpenAIFormat(body map[string]any, opts FilterOptions) map[string]an
 	return body
 }
 
-// filterToOpenAIFormat normalises the body and reports whether it changed
-// anything. The JSON entry point needs the flag: a body the filter does not
-// touch is returned byte for byte, so a plain request pays no
-// re-serialisation on the way out.
 func filterToOpenAIFormat(body map[string]any, opts FilterOptions) bool {
 	changed := false
 	if msgs, ok := body["messages"].([]any); ok {
@@ -90,11 +85,6 @@ func filterToOpenAIFormat(body map[string]any, opts FilterOptions) bool {
 	return changed
 }
 
-// capOpenAICacheControlMarkers enforces Anthropic's four-breakpoint limit on a
-// direct OpenAI-format request body when PreserveCacheControl is set, dropping
-// the leading markers so at most four survive. It returns true when a marker
-// was removed. Markers are gathered across the top-level system field, tools
-// and messages in document order, mirroring capOpenAICacheControlBlocks.
 func capOpenAICacheControlMarkers(body map[string]any) bool {
 	markers := make([]map[string]any, 0, 8)
 	if sys, ok := body["system"].([]any); ok {
@@ -197,9 +187,6 @@ func FilterToOpenAIFormatJSONMap(m map[string]any, opts FilterOptions) ([]byte, 
 	return out, nil
 }
 
-// stripBlock drops the signature and, unless the provider keeps them, the
-// cache_control markers from a kept block. The bool reports whether anything
-// was dropped.
 func stripBlock(block map[string]any, opts FilterOptions) (map[string]any, bool) {
 	out := shallowCopy(block)
 	changed := false
@@ -229,10 +216,6 @@ func stringField(m map[string]any, key string) string {
 	return s
 }
 
-// openAIToolFunction builds the Chat Completions `{type:"function",function:{…}}`
-// tool. "description" is set only for a non-empty value: Bedrock Converse
-// rejects a tool declaration whose description is "" with HTTP 400, and an MCP
-// tool with no description is common.
 func openAIToolFunction(name, description string, parameters any) map[string]any {
 	fn := map[string]any{
 		"name":       name,

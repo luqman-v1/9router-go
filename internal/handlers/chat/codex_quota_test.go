@@ -394,7 +394,6 @@ func withCodexUsageURL(t *testing.T, url string) {
 	t.Cleanup(func() { codexquota.UsageURL = prev })
 }
 
-// expireCodexRefresh ages the throttle stamp so the next call actually refetches.
 func expireCodexRefresh(t *testing.T, connectionID string) {
 	t.Helper()
 	codexQuotaMu.Lock()

@@ -31,9 +31,6 @@ func (r *mcpDedupRecorder) handler(w http.ResponseWriter, req *http.Request) {
 
 func (r *mcpDedupRecorder) reset() { r.path, r.body = "", nil }
 
-// withMCPDedupRegistryHost points the alitp-intl registry endpoints at rec's
-// server, the shape a real Token Plan connection has (no baseUrl of its own),
-// so both lanes under test resolve from the registry.
 func withMCPDedupRegistryHost(t *testing.T, rec *mcpDedupRecorder) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(rec.handler))
@@ -46,8 +43,6 @@ func withMCPDedupRegistryHost(t *testing.T, rec *mcpDedupRecorder) *httptest.Ser
 	return srv
 }
 
-// seedMCPDedupConn seeds one alitp-intl connection carrying apiKey and hands
-// back its resolved connection data for tryForwardWithConnection.
 func seedMCPDedupConn(t *testing.T, h *ChatHandler, id, apiKey string) *ConnectionData {
 	t.Helper()
 	data := map[string]any{"apiKey": apiKey}
@@ -79,8 +74,6 @@ func mcpDedupBody(extra string) []byte {
 		`{"name":"Bash","description":"keep","input_schema":{"type":"object"}}]}`)
 }
 
-// mcpToolNames reads the declared tool names out of a dispatched body, in
-// either wire shape (Claude flat name, OpenAI function wrapper).
 func mcpToolNames(t *testing.T, raw any) []string {
 	t.Helper()
 	list, ok := raw.([]any)

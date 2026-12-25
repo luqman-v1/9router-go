@@ -82,13 +82,6 @@ func (c Capabilities) CanForceToolChoice() bool {
 	return c.ForcedToolChoice == nil || *c.ForcedToolChoice
 }
 
-// providerCapsTable returns the static capability table for a provider id,
-// accepting the published alias (/v1/models prefixes ids with
-// GetProviderAlias, e.g. "mmc" for minimax-code) as well as the canonical
-// key the tables are written under. Same canonicalization the token-limit
-// lookup does via providerCapabilityKeys: without it an alias-keyed lookup
-// silently skipped the provider's own rows and fell to the model-name
-// patterns, which advertise a different wire shape.
 func providerCapsTable(provider string) (map[string]Capabilities, bool) {
 	if pCaps, ok := providerCapabilities[provider]; ok {
 		return pCaps, true
@@ -293,13 +286,8 @@ func ExplicitToolSupport(provider, model string) bool {
 	return false
 }
 
-// explicitBool returns a pointer to b, for the tri-state capability fields.
 func explicitBool(b bool) *bool { return &b }
 
-// toolsAfterMerge resolves the Tools flag for a merged row. An explicit
-// ToolsDeclared verdict wins, so a table can publish tools:false; otherwise
-// the default is OR-ed in, so a row that only names modalities keeps tool
-// support.
 func toolsAfterMerge(baseTools bool, overlay Capabilities) bool {
 	if overlay.ToolsDeclared != nil {
 		return *overlay.ToolsDeclared

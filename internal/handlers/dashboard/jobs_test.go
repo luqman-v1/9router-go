@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// jobsFixtureTables creates the two registry tables the handler reads. The
-// statements are the fixture-local copy of the jobRegistryTables declarations,
-// the same way setupTestDB carries fixture-local copies of the core tables.
 func jobsFixtureTables(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	for _, stmt := range []string{

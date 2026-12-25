@@ -18,9 +18,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// setupSettingsTestDB extends the shared dashboard schema with the tables the
-// backup export walks (providerNodes/proxyPools are created elsewhere in prod).
-// DATA_DIR is isolated per test so the CLI-token files never touch ~/.9router.
 func setupSettingsTestDB(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	t.Setenv("DATA_DIR", t.TempDir())

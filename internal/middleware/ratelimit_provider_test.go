@@ -6,13 +6,6 @@ import (
 	"time"
 )
 
-// Provider-scope admission, exercised through the limiter's own state rather than
-// through reported behaviour alone: a refusal that reported the right axis but
-// leaked a concurrency slot or kept a TPM charge would look correct from the
-// outside and be wrong in exactly the way that takes a node offline an hour later.
-
-// bucketTokens reads a scope's token bucket. The bucket refills continuously, so
-// every assertion below compares against a tolerance rather than an exact number.
 func bucketTokens(rl *RateLimiter, scope string) float64 {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()

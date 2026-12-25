@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// fakeStore is an in-memory entryStore + retentionStore + chainReader, so the
-// recorder and Verify can be exercised without SQLite. Rows are appended in
-// write order; the chain columns are whatever the recorder set on them.
 type fakeStore struct {
 	mu   sync.Mutex
 	rows []Entry
@@ -144,7 +141,6 @@ func TestSeverityFor(t *testing.T) {
 	}
 }
 
-// writeSome records n events and forces a flush so they are in the store.
 func writeSome(t *testing.T, r *Recorder, store *fakeStore, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {

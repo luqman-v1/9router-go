@@ -9,11 +9,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// "Test Connection" on a relayed connection must exercise the relay. It used to
-// skip the pool entirely, so the probe answered from the host's own IP: it could
-// pass while production traffic failed, fail while the relay was healthy, and
-// it published the egress IP on the very request run to confirm a proxy.
-
 func TestProbeRelayClient_RoutesThroughTheRelay(t *testing.T) {
 	var gotTarget, gotPath, gotHost string
 	var hitRelay bool

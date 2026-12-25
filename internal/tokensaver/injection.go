@@ -6,11 +6,6 @@ import (
 	"regexp"
 )
 
-// Injection patterns: heuristics for classic prompt-injection attempts where a
-// user message tries to override system instructions. This is a tag/flag only,
-// never a hard block — false positives would break legitimate requests.
-// ponytail: heuristic keyword scan; upgrade to a model-based classifier when a
-// real false-positive budget is measured.
 var injectionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)ignore (all |any |the )?(previous|prior|above|earlier).{0,40}(instructions|prompt|directives)`),
 	regexp.MustCompile(`(?i)(disregard|forget|forget about) (the )?(above|previous|prior|system).{0,30}(instructions|prompt|rules)`),
@@ -30,26 +25,6 @@ type InjectionResult struct {
 	MessageID int      `json:"messageId,omitempty"` // index of first flagged message
 }
 
-// injectionGatePattern lists, per injectionPatterns entry, the literal groups
-// a match requires: a pattern can only match when the body contains one
-// literal from every group, so a body that fails any group cannot be flagged
-// and DetectInjection can skip the decode and the nine (?i) regexps. One
-// single-literal group is the common case; a group with several literals is
-// one of the pattern's alternation branches, and a pattern with several
-// groups needs all of them (e.g. pattern 4 needs a reveal/show/print/output
-// verb AND a system-prompt object — an ordinary "show me" chat message fires
-// neither the second group nor the pattern).
-//
-// The literals are matched against bytes.ToLower(body), so every literal is
-// checked case-insensitively. The gate is an over-approximation by design: a
-// body carrying one literal without a match costs one walk that finds
-// nothing. The failure mode that matters is a false negative — a body the
-// patterns would flag must always gate true — so
-// TestInjectionGateMatchesEveryPattern keeps this table sound.
-//
-// The literals are plain byte scans, never one (?i) alternation regexp: that
-// form measured ~200us per call on a ~350-byte payload, twice the cost of
-// the walk it was gating (secret-gate lesson, PR #1737).
 var injectionGatePattern = func() [][][][]byte {
 	groups := [][][]string{
 
@@ -84,17 +59,6 @@ var injectionGatePattern = func() [][][][]byte {
 	return out
 }()
 
-// bodyMentionsInjection reports whether body may carry text an injection
-// pattern would match, so DetectInjection can skip the decode and the regexp
-// walk when nothing in the body can produce a flag. It never reports false
-// on a body the patterns would flag; it may report true on a body they would
-// not.
-//
-// JSON allows \uXXXX escapes inside keys and string values, so a pure
-// literal scan would under-approximate: a "tools" key spelled "tool\u0073",
-// or a pattern literal spelled "\u0069gnore", decodes to bytes the raw body
-// does not contain. A body carrying any backslash byte therefore takes the
-// walk, which closes that corner — an escaped spelling always contains one.
 func bodyMentionsInjection(body []byte) bool {
 	if bytes.IndexByte(body, '\\') >= 0 {
 		return true
@@ -169,9 +133,6 @@ func DetectInjection(body []byte) InjectionResult {
 	return out
 }
 
-// extractTexts pulls every user-visible string out of a message: string
-// content, Claude content[] blocks (including tool_result output), and
-// tool output.
 func extractTexts(msg map[string]any) []string {
 	var texts []string
 	if s, ok := msg["content"].(string); ok {
@@ -193,9 +154,6 @@ func extractTexts(msg map[string]any) []string {
 	return texts
 }
 
-// extractBlockTexts walks a content block and returns every user-visible
-// string: text fields plus nested content (tool_result carries its output in
-// "content", either as a string or an array of text blocks).
 func extractBlockTexts(part any) []string {
 	var texts []string
 	blk, ok := part.(map[string]any)

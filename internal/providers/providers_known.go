@@ -636,7 +636,7 @@ var KnownProviders = map[string]ProviderConfig{
 	"commandcode-go": {
 		// The CLI's own generate lane, reached with the API key the OAuth
 		// sign-in at commandcode.ai/studio issues (user_...). Headers follow
-		// command-code@1.96.2 (cmdcode2api reference, verified on
+		// command-code@1.100.1 (current npm-published CLI build; verified against
 		// /v1/generate); the executor adds the per-conversation
 		// x-session-id and x-project-slug/x-taste-learning.
 		BaseURL:    "https://api.commandcode.ai/v1/generate",
@@ -644,7 +644,7 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
 			"User-Agent":             "cli",
-			"x-command-code-version": "1.96.2",
+			"x-command-code-version": "1.100.1",
 			"x-cli-environment":      "production",
 		},
 	},
@@ -653,11 +653,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
-			// Static identity headers of command-code@1.96.1
-			// buildCommandAuthHeaders() (upstream decolua/9router de47e14a,
-			// v0.6.3; versions were 1.88.5 at b114fa9f, 1.88.0 at b1effa03).
+			// Static identity headers of command-code@1.100.1 (current
+			// npm-published CLI build; versions were 1.96.1 at de47e14a,
+			// 1.88.5 at b114fa9f, 1.88.0 at b1effa03).
 			"User-Agent":             "cli",
-			"x-command-code-version": "1.96.1",
+			"x-command-code-version": "1.100.1",
 			"x-cli-environment":      "production",
 			"x-cli-surface":          "cli",
 			"x-taste-learning":       "false",
@@ -1305,6 +1305,32 @@ var KnownProviders = map[string]ProviderConfig{
 	// Atlara - local-first, OpenAI-compatible API (https://atlara.ai).
 	"atlara": {
 		BaseURL:    "https://api.atlara.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	// Hopscotch - OpenAI-compatible LLM router (https://hopscotchlabs.ai).
+	"hopscotch": {
+		BaseURL:    "https://api.hopscotchlabs.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	"sidehop": {
+		BaseURL:    "https://api.sidehop.com/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	// MartLLM - OpenAI-compatible API, one key for many model makers (https://martllm.com).
+	// Like openrouter and venice it takes OpenAI-style reasoning_effort for
+	// every model, so thinking never switches to a vendor's native field.
+	"martllm": {
+		BaseURL:        "https://api.martllm.com/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "openai",
+	},
+	// Scrokroad - OpenAI-compatible API for open-weight models (https://scrokroad.com/docs).
+	"scrokroad": {
+		BaseURL:    "https://api.scrokroad.com/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},

@@ -6,15 +6,8 @@ import (
 	"testing"
 )
 
-// openRouterAnthropicModel is the OpenRouter wire id of an Anthropic-served
-// model. OpenRouter forwards the whole OpenAI body to the provider named in the
-// model id, so a model under this prefix reaches Anthropic's own API, which
-// honours the cache_control breakpoints a Claude Code caller sent.
 const openRouterAnthropicModel = "anthropic/claude-3.5-sonnet"
 
-// translateForTest converts a Claude body and runs the OpenAI filter the way
-// tryForwardWithConnection does, returning the filtered bytes and the parsed
-// request body.
 func translateForTest(t *testing.T, claudeBody []byte, provider, model string) (string, map[string]any) {
 	t.Helper()
 	translated, err := TranslateClaudeToOpenAI(claudeBody, provider, model)

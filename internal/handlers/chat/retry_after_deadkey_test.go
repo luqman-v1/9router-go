@@ -13,14 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// A key whose balance is exhausted is not rate-limited: waiting does not
-// restore it, so a short lock only re-samples a dead key until the operator
-// tops it up. The 402 status already holds the account out on the billing
-// window (issue #2330, proven in 9router-pro v0.5.109-pro.33); this file pins
-// the 9router-pro v0.5.109-pro.19 (opt80) delta those tests do not cover: the
-// unambiguous balance phrases, which arrive on other statuses. The expected
-// value is spelled as a literal so this file compiles on a tree without the
-// park.
 const wantBalanceDeadParkSec = 24 * 60 * 60
 
 func balanceDeadBody(msg string) string {
@@ -85,8 +77,6 @@ func TestRetryableCooldownSec_NonDeadVerdictsUnchanged(t *testing.T) {
 	}
 }
 
-// blockedFor reads the earliest instant the connection becomes selectable
-// again, across every park the turn wrote.
 func blockedFor(t *testing.T, database *sql.DB, connID string) time.Time {
 	t.Helper()
 	var rawData string

@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// hostedWebSSE builds one SSE answer for the loop tests.
 func hostedWebSSE(t *testing.T, chunks ...map[string]any) []byte {
 	t.Helper()
 	var out bytes.Buffer

@@ -7,10 +7,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// normalizeProviderToken folds a provider spelling to its canonical id:
-// trimmed, lowercased, and run through the alias table so "oa" and "openai"
-// are one name. Unknown spellings pass through unchanged, which is what
-// lets a custom provider-node id match itself.
 func normalizeProviderToken(token string) string {
 	return resolveProviderAlias(strings.ToLower(strings.TrimSpace(token)))
 }
@@ -48,11 +44,6 @@ func providerIDList(tokens []string) []string {
 	return lo.Uniq(out)
 }
 
-// entryProviderID reports the provider id a "provider/model" entry
-// dispatches through. prefixToNode maps a custom provider-node prefix to
-// that node's id, which is the provider id node-prefixed entries resolve
-// to; without a hit the prefix itself is the id (a canonical provider id
-// or an alias of one).
 func entryProviderID(entry string, prefixToNode map[string]string) string {
 	prefix, _ := splitProviderModel(entry)
 	prefix = strings.ToLower(strings.TrimSpace(prefix))
@@ -62,13 +53,6 @@ func entryProviderID(entry string, prefixToNode map[string]string) string {
 	return normalizeProviderToken(prefix)
 }
 
-// entryMatchesAny reports whether a candidate entry is named by the token
-// set, under either of its spellings: the provider id it dispatches to, or
-// the literal prefix the client wrote. The prefix spelling is taken
-// literally — a prefix that is also a registry alias ("oa" with an OpenAI
-// node behind it) must not be alias-folded, because custom prefixes shadow
-// aliases in resolution and folding it would exclude the custom node as if
-// it were the registry provider.
 func entryMatchesAny(set map[string]bool, entry string, prefixToNode map[string]string) bool {
 	if len(set) == 0 {
 		return false
@@ -80,9 +64,6 @@ func entryMatchesAny(set map[string]bool, entry string, prefixToNode map[string]
 	return set[strings.ToLower(strings.TrimSpace(prefix))]
 }
 
-// spellingMatches is entryMatchesAny for the single-model path, where the
-// entry's spelling is the resolved provider id and any registered prefix of
-// that node.
 func spellingMatches(tokens []string, id string, prefixToNode map[string]string) bool {
 	set := providerIDSet(tokens)
 	if set[id] {
@@ -96,10 +77,6 @@ func spellingMatches(tokens []string, id string, prefixToNode map[string]string)
 	return false
 }
 
-// orderCandidates stably moves entries whose provider appears in order to
-// the front, in the order's sequence; unlisted entries keep their relative
-// order behind them. A stable sort matters: equal-rank entries must not be
-// shuffled by Go's unstable sort.
 func orderCandidates(entries, order []string, prefixToNode map[string]string) []string {
 	if len(order) == 0 || len(entries) < 2 {
 		return entries
@@ -124,9 +101,6 @@ func orderCandidates(entries, order []string, prefixToNode map[string]string) []
 	return out
 }
 
-// splitProviderModel splits a "provider/model" entry into its two parts.
-// An entry without a slash returns it whole as the provider, which is the
-// shape resolveModelEntry itself produces for a bare provider.
 func splitProviderModel(entry string) (provider, model string) {
 	if i := strings.Index(entry, "/"); i >= 0 {
 		return entry[:i], entry[i+1:]

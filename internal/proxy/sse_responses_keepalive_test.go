@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// keepAliveEvent is one decoded keep-alive frame: the SSE event name plus the
-// JSON of its data line.
 type keepAliveEvent struct {
 	Type     string `json:"type"`
 	Sequence int64  `json:"sequence_number"`
@@ -22,8 +20,6 @@ type keepAliveEvent struct {
 	} `json:"response"`
 }
 
-// lastKeepAliveFrame decodes the most recent frame the writer emitted, so a
-// test sees the identity in force at that moment rather than the first tick's.
 func lastKeepAliveFrame(t *testing.T, out string) keepAliveEvent {
 	t.Helper()
 	frames := strings.Split(strings.TrimRight(out, "\n"), "\n\n")

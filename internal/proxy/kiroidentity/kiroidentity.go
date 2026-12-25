@@ -1,9 +1,3 @@
-// Package kiroidentity builds the Kiro IDE identity headers shared by every
-// Kiro / Amazon Q call. Kiro's client-version gate rejects older identities,
-// so inference, refresh and CreateResponse must all present the same floor.
-//
-// The machine id is a sha256 of a stable account identifier: a rotating access
-// token keeps the same id, and no raw credential reaches the wire.
 package kiroidentity
 
 import (

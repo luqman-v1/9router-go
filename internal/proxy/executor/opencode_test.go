@@ -418,11 +418,17 @@ func TestForwardOpencode_HarnessBodyIsCanonicalizedForTheGate(t *testing.T) {
 			t.Errorf("builtin placeholder %q missing from the gate request: %s", want, sentRaw)
 		}
 	}
-	// Caller tools stay declared natively so the model emits their real
-	// names; the built-ins travel as inert placeholders.
-	for _, keep := range []string{"Read", "Task"} {
-		if !names[keep] {
-			t.Errorf("caller tool %q must stay declared: %s", keep, sentRaw)
+	// Caller tools travel under f1/f2 aliases on the free lane (#3023: the
+	// gate 429s on declared original name pairs); the restoring writer maps
+	// them back to Read/Task for the client. Original names must not leak.
+	for _, alias := range []string{"f1", "f2"} {
+		if !names[alias] {
+			t.Errorf("caller alias %q missing from the gate request: %s", alias, sentRaw)
+		}
+	}
+	for _, leaked := range []string{"Read", "Task"} {
+		if names[leaked] {
+			t.Errorf("original caller name %q leaked into the gate request: %s", leaked, sentRaw)
 		}
 	}
 	system, _ := sent["messages"].([]any)[0].(map[string]any)["content"].(string)

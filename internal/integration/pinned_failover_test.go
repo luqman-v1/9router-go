@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// seedPinnedNode creates a custom provider node whose prefix pins a request to
-// one of its two accounts: the account at priority 1 answers first, and the
-// priority-2 account is the rest of the node's rotation.
 func seedPinnedNode(t *testing.T, env *Env, prefix string, pinned, healthy *Upstream) string {
 	t.Helper()
 	nodeID := "openai-compatible-chat-" + prefix

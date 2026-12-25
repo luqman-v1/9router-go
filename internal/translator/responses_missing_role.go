@@ -10,9 +10,6 @@ import (
 // request is rejected there, so the gateway refuses it locally instead.
 var ErrMissingMessageRole = errors.New("missing message role")
 
-// rejectResponsesMissingRole fails a Responses request whose input holds a
-// message item with no role. Only the array form is walked: a string input
-// becomes a user message and any other shape is left unconverted.
 func rejectResponsesMissingRole(rawInput any) error {
 	items, ok := rawInput.([]any)
 	if !ok {

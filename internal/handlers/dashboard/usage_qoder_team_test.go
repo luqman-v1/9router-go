@@ -25,3 +25,34 @@ func TestFetchProviderUsage_QoderTeamDispatchesToQoderUsage(t *testing.T) {
 		t.Fatalf("expected the user quota in %v", res.quotas)
 	}
 }
+
+func TestFetchQoderUsage_ExchangesPATForQuotaToken(t *testing.T) {
+	var quotaAuth string
+	quota := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		quotaAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"userQuota":{"total":300,"used":1,"remaining":299,"unit":"credits"}}`))
+	}))
+	defer quota.Close()
+	exchange := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/jobToken/exchange" {
+			t.Errorf("exchange path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"token":"jt-quota-test"}`))
+	}))
+	defer exchange.Close()
+	prev := qoderQuotaJobTokenURL
+	qoderQuotaJobTokenURL = func(string) string { return exchange.URL + "/jobToken/exchange" }
+	t.Cleanup(func() { qoderQuotaJobTokenURL = prev })
+
+	res := fetchQoderUsageAt(t.Context(), "pt-test", quota.URL)
+	if res.message != "" {
+		t.Fatalf("unexpected message: %s", res.message)
+	}
+	if quotaAuth != "Bearer jt-quota-test" {
+		t.Fatalf("quota Authorization = %q, want exchanged job token", quotaAuth)
+	}
+	if _, ok := res.quotas["user"]; !ok {
+		t.Fatalf("expected user quota in %v", res.quotas)
+	}
+}

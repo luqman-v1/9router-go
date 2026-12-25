@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-// zcodeUUID returns a random RFC 4122 v4 UUID — the shape every identity
-// field on this lane (deviceId, sessionSeed) must have.
 func zcodeUUID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -28,7 +26,6 @@ func zcodeUUID() string {
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// zcodeOAuthOrigin returns the Z.ai OAuth base URL (overridable via env).
 func zcodeOAuthOrigin() string {
 	if v := strings.TrimSpace(os.Getenv("ZCODE_OAUTH_ORIGIN")); v != "" {
 		return v
@@ -36,16 +33,8 @@ func zcodeOAuthOrigin() string {
 	return "https://zcode.z.ai"
 }
 
-// zcodeLoginAppVersion is the shipped client's package version, mirrored
-// from buildCliZCodeSourceHeaders in the ZCode 4.2.1 bundle. The executor
-// lane pins the same version (zcodeAppVersion in internal/proxy/executor);
-// keep the two in step when recapturing.
 const zcodeLoginAppVersion = "4.2.1"
 
-// zcodeLoginHeaders mirrors the shipped client's source headers for the
-// device-flow init/poll calls. The account's device registration is
-// fingerprinted at login, so a plain Go-http-client login is what ties the
-// account to a non-official client thereafter.
 func zcodeLoginHeaders() map[string]string {
 	return map[string]string{
 		"User-Agent":          "ZCode/" + zcodeLoginAppVersion,
@@ -92,16 +81,6 @@ func applyZcodeLoginHeaders(req *http.Request) {
 	}
 }
 
-// zcodeStart begins a ZCode device-code (CLI) OAuth flow.
-// Port of bridge auth.js:startDeviceFlow. Returns the standard deviceStart shape
-// so the existing HandleDeviceStart / HandleDevicePoll frontend path works as-is.
-//
-// ZCode's flow differs from standard OAuth device flows: there is no user_code
-// (the user approves via browser → no code to type). verification_uri_complete
-// is the authorizeUrl the gateway returns and the user opens in any browser.
-// The flowId + pollToken are threaded through the session map.
-// zcodeStartContext begins a ZCode device-code (CLI) OAuth flow. The context
-// is the caller's request context, so a cancelled login stops dialling.
 func zcodeStartContext(ctx context.Context, provider string) (map[string]any, error) {
 	origin := zcodeOAuthOrigin()
 	// 32 random bytes hex-encoded (64 chars) — same shape as the bridge's
@@ -182,10 +161,6 @@ func zcodeStartContext(ctx context.Context, provider string) (map[string]any, er
 	}, nil
 }
 
-// zcodePoll polls one tick of a ZCode device flow.
-// code = flowId (device_code from zcodeStart).
-// session must contain "pollToken".
-// zcodePollContext polls one tick of a ZCode device flow.
 func zcodePollContext(ctx context.Context, provider, flowID string, session map[string]any) (deviceTokens, error) {
 	var t deviceTokens
 	pollToken, _ := session["pollToken"].(string)
@@ -282,12 +257,6 @@ func zcodePollContext(ctx context.Context, provider, flowID string, session map[
 	return t, nil
 }
 
-// zcodeExistingIdentity finds the connection already stored for this z.ai
-// account. Re-login mints a fresh plan JWT, so the row must be reused by
-// account (email) rather than by credential hash: the new token bumps
-// token_version and leaves the credential-keyed row permanently unusable.
-// Returns the row id and its providerSpecificData (deviceId, sessionSeed,
-// accountUUID) to preserve.
 func zcodeExistingIdentity(ctx context.Context, db *sql.DB, email string) (string, map[string]any) {
 	email = strings.TrimSpace(email)
 	if db == nil || email == "" {

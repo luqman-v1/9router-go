@@ -145,8 +145,6 @@ func pkceLookup(provider string) *pkceConfig {
 	return nil
 }
 
-// HandlePKCEAuthorize returns the authorization URL + PKCE challenge for a provider.
-// GET /api/oauth/pkce/authorize?provider=claude|codex|xai|gitlab&redirect_uri=...&state=...
 func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
 	cfg := pkceLookup(provider)
@@ -243,7 +241,6 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// pkceExchangeBody is the JSON payload accepted by POST /api/oauth/pkce/exchange.
 type pkceExchangeBody struct {
 	Provider     string `json:"provider"`
 	Code         string `json:"code"`
@@ -260,10 +257,6 @@ type pkceExchangeBody struct {
 	Nonce string `json:"nonce"`
 }
 
-// pkceExchange is one resolved authorization_code exchange. Resolving it once
-// keeps the HTTP handler and the Codex loopback proxy — which receives the
-// callback on a separate listener and has no dashboard request to parse — on
-// exactly one exchange code path.
 type pkceExchange struct {
 	cfg          *pkceConfig
 	provider     string
@@ -280,7 +273,6 @@ type pkceExchange struct {
 	nonce string
 }
 
-// pkceTokens is the token endpoint's response, normalized across providers.
 type pkceTokens struct {
 	AccessToken  string
 	RefreshToken string
@@ -293,14 +285,12 @@ type pkceTokens struct {
 	EarliestRefreshAt any
 }
 
-// pkceExchangeResult reports a completed exchange to HTTP and proxy callers.
 type pkceExchangeResult struct {
 	ConnectionID string
 	Name         string
 	Email        string
 }
 
-// exchangeError carries the HTTP status a failed exchange step surfaces as.
 type exchangeError struct {
 	status  int
 	message string
@@ -317,9 +307,6 @@ func exchangeFail(status int, format string, args ...any) *exchangeError {
 	return &exchangeError{status: status, message: fmt.Sprintf(format, args...)}
 }
 
-// resolvePKCEExchange validates the request and fills in the provider's
-// endpoints. The only network I/O is xAI's OIDC discovery; everything else is
-// pure validation so a bad request never reaches the token endpoint.
 func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange, *exchangeError) {
 	cfg := pkceLookup(body.Provider)
 	if cfg == nil {
@@ -379,9 +366,6 @@ func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange,
 	return ex, nil
 }
 
-// requestToken swaps the authorization code for tokens. Providers differ only
-// in request encoding (Claude uses a JSON body, everyone else form-encoded)
-// and in whether state rides along.
 func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchangeError) {
 	var tokenReq *http.Request
 	var err error
@@ -469,15 +453,8 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 	}, nil
 }
 
-// pkceTokenErrorBodyCap bounds the failure body kept for an error message. A
-// provider answers a small JSON error; a 1 MiB body is a proxy or CDN page,
-// and pasting it into the dashboard verbatim is what turned a broken egress
-// proxy into an unreadable "got an error" report (#2313).
 const pkceTokenErrorBodyCap = 8 << 10
 
-// pkceTokenErrorMessage shapes one failed token response into an actionable
-// message. A provider's JSON OAuth error keeps its description; anything else
-// names the endpoint host and says a middlebox answered, without the body.
 func pkceTokenErrorMessage(tokenURL string, body []byte) string {
 	if len(body) > pkceTokenErrorBodyCap {
 		body = body[:pkceTokenErrorBodyCap]
@@ -505,8 +482,6 @@ func pkceTokenErrorMessage(tokenURL string, body []byte) string {
 	return fmt.Sprintf("non-JSON body from %s: a proxy or CDN between this host and the provider failed the request — check this host's egress proxy", host)
 }
 
-// truncateForError caps one detail line so an oversized provider message
-// cannot flood the dashboard.
 func truncateForErrorMessage(msg string) string {
 	msg = strings.Join(strings.Fields(msg), " ")
 	if len(msg) > 300 {
@@ -515,11 +490,6 @@ func truncateForErrorMessage(msg string) string {
 	return msg
 }
 
-// oauthErrorCode reads the OAuth error code out of a rejected token
-// response. The SIWC flow needs it: invalid_grant is the one failure whose
-// retry (a fresh authorize attempt on the same registration) succeeds, so
-// the loopback proxy keys its single retry on this code rather than on a
-// message match. A non-JSON body has no code.
 func oauthErrorCode(body []byte) string {
 	if len(body) > pkceTokenErrorBodyCap {
 		body = body[:pkceTokenErrorBodyCap]
@@ -534,10 +504,6 @@ func oauthErrorCode(body []byte) string {
 	return firstNonEmpty(wire.Error, wire.ErrorCode)
 }
 
-// buildConnectionData maps tokens plus provider-specific claims onto the
-// connection's stored data blob. Codex additionally keeps the ChatGPT account
-// id and plan from the id_token: the codex endpoint rejects requests that do
-// not carry chatgpt-account-id, and plan type drives quota routing.
 func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTokens) (map[string]any, string, *exchangeError) {
 	email, extra := "", map[string]any{}
 	if ex.cfg.emailFromIDTok {
@@ -604,10 +570,6 @@ func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTok
 	return dataMap, email, nil
 }
 
-// validateCodexConnectionData fails a codex login whose id_token carried no
-// ChatGPT account id. The codex backend rejects every request without the
-// chatgpt-account-id header, so persisting such a connection would authorize
-// a login that can never complete a single call.
 func validateCodexConnectionData(provider string, dataMap map[string]any) *exchangeError {
 	if provider != "codex" {
 		return nil
@@ -619,8 +581,6 @@ func validateCodexConnectionData(provider string, dataMap map[string]any) *excha
 	return nil
 }
 
-// completePKCEExchange runs the token swap and persists the resulting
-// connection, returning the outcome shared by the HTTP and proxy paths.
 func (h *OAuthHandler) completePKCEExchange(ctx context.Context, ex *pkceExchange) (pkceExchangeResult, *exchangeError) {
 	tokens, fail := ex.requestToken(ctx)
 	if fail != nil {
@@ -641,9 +601,6 @@ func (h *OAuthHandler) completePKCEExchange(ctx context.Context, ex *pkceExchang
 	return pkceExchangeResult{ConnectionID: connID, Name: connName, Email: email}, nil
 }
 
-// persistConnection upserts a connection row, keeping the stored refresh token
-// when the provider's response omitted one (Codex only rotates it on the
-// first exchange).
 func (h *OAuthHandler) persistConnection(ctx context.Context, connID, provider, connName string, dataMap map[string]any, refreshToken string) error {
 	if h.Repo == nil {
 		return nil
@@ -668,8 +625,6 @@ func (h *OAuthHandler) persistConnection(ctx context.Context, connID, provider, 
 	return h.Repo.CreateProviderConnectionFull(ctx, connID, provider, "oauth", connName, &priority, string(dataBytes))
 }
 
-// HandlePKCEExchange exchanges the authorization code and stores the connection.
-// POST /api/oauth/pkce/exchange
 func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request) {
 	var body pkceExchangeBody
 	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
@@ -691,7 +646,6 @@ func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// pkceVerifier generates a PKCE code verifier (unreserved chars only).
 func pkceVerifier() string {
 	b := make([]byte, 48)
 	if _, err := rand.Read(b); err != nil {
@@ -702,7 +656,6 @@ func pkceVerifier() string {
 
 type oidcEndpoints struct{ authorizeURL, tokenURL string }
 
-// discoverOIDCEndpoints fetches OIDC discovery, falling back to static config.
 func discoverOIDCEndpoints(issuer string) (oidcEndpoints, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration")
@@ -727,7 +680,6 @@ func discoverOIDCEndpoints(issuer string) (oidcEndpoints, error) {
 	return oidcEndpoints{doc.AuthorizationEndpoint, doc.TokenEndpoint}, nil
 }
 
-// fetchOAuthUserInfo GETs a bearer-authenticated userinfo endpoint.
 func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURL, nil)
 	if err != nil {

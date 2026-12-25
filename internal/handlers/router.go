@@ -35,14 +35,6 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 	return shared.NewTokenSaverConfig(rtk, caveman, ponytail)
 }
 
-// SetupRoutes mounts all domain handlers on the provided router. It returns the
-// engine's chat handler, which owns the semantic cache the engine actually
-// reads and writes. The caller must pass that same handler to
-// SetupDashboardRoutes: a second NewChatHandler builds a second
-// PersistentStore over the same SQLite file with its own in-memory LRU, so the
-// dashboard would report zero entries while the engine served hits, and
-// clearing entries from the dashboard would leave the engine still serving them.
-
 func SetupConsoleLogRoutes(r chi.Router, repo *db.Repo) {
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireConsoleLogAuth(repo))

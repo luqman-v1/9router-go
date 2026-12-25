@@ -10,13 +10,10 @@ import (
 	"9router/proxy/internal/proc"
 )
 
-// pidLine renders a claim the way writePID does.
 func pidLine(pid int, exe string) string {
 	return strconv.Itoa(pid) + pidFieldSep + exe
 }
 
-// selfExecutable is the binary this test process runs: a claim naming it names
-// a copy of this binary, which is what livePID spawns.
 func selfExecutable(t *testing.T) string {
 	t.Helper()
 	self, err := proc.SelfExecutable()
@@ -26,8 +23,6 @@ func selfExecutable(t *testing.T) string {
 	return self
 }
 
-// foreignExecutable is a path no live process runs, so a claim carrying it is a
-// verifiable-looking number pointing at somebody else.
 func foreignExecutable(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "not-this-binary")

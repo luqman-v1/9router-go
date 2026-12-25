@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// shrinkComboFirstResponseWindow shrinks the default first-response window
-// for one test, restoring it afterwards (the antigravityProbeDelay pattern).
 func shrinkComboFirstResponseWindow(t *testing.T, d time.Duration) {
 	t.Helper()
 	old := comboFirstResponseWindow

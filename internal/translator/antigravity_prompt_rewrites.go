@@ -162,8 +162,6 @@ var antigravityAgentFingerprintWholeLines = []antigravityFingerprintRewrite{
 	wholeLineFingerprint(`^[ 	]*You are ZCode[^\n]*(?:\r?\n)?`, ""),
 }
 
-// Inline spellings of the same identities: a line that carries more than the
-// identity keeps its other content, the identity phrase alone goes.
 var antigravityAgentFingerprintInline = []antigravityFingerprintRewrite{
 	regexpFingerprint(`You are Claude Code(?:, Anthropic's official CLI for (?:Claude|coding)\.?)?`, ""),
 	literalFingerprint("Claude Agent SDK", "Agent SDK"),
@@ -194,10 +192,6 @@ func rewriteAntigravityHermesWholeLines(text string) string {
 	return text
 }
 
-// rewriteAntigravityFingerprints replaces every known harness fingerprint with
-// neutral wording. It is applied to system instructions and tool descriptions,
-// the two prompt slots the backend scans for competing-client branding;
-// conversation turns keep the caller's own vocabulary.
 func rewriteAntigravityFingerprints(text string) string {
 	if text == "" {
 		return text
@@ -213,12 +207,6 @@ func rewriteAntigravityFingerprints(text string) string {
 	return text
 }
 
-// sanitizeAntigravityToolFingerprints rewrites fingerprinted harness text in
-// tool descriptions. Descriptions are prompt text the model reads, and the
-// backend scans them the same way it scans the system instruction, so a
-// Hermes-tagged tool description can earn the same false 429. The input slice
-// and its declarations are copied, never mutated, because StripCompetitivePrompts
-// receives a caller-owned request.
 func sanitizeAntigravityToolFingerprints(tools []GeminiTool) []GeminiTool {
 	if len(tools) == 0 {
 		return tools

@@ -329,7 +329,6 @@ func ParseGroqQuotasFromHeaders(header http.Header) (*ProviderQuotaInfo, error) 
 	}, nil
 }
 
-// clampPercentage bounds a float64 percentage value to [0, 100].
 func clampPercentage(p float64) float64 {
 	if p < 0 {
 		return 0

@@ -24,20 +24,6 @@ import (
 var loadCodeAssistURL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
 var onboardUserURL = "https://cloudcode-pa.googleapis.com/v1internal:onboardUser"
 
-// antigravityProjectUserAgent returns the User-Agent the Antigravity onboarding
-// RPCs must be sent as.
-//
-// The value is load-bearing, not cosmetic. Google answers the generic
-// `google-api-nodejs-client` identity with a 200 that OMITS
-// `cloudaicompanionProject` even for a fully provisioned account, so a caller
-// sending it concludes "no project" and every chat then returns 502 for a
-// healthy login. Verified live on one token: the generic UA yields no project,
-// while the Antigravity identity returns the real project id.
-//
-// The profile comes from the connection, so an account signed in as the CLI is
-// discovered as the CLI rather than as the IDE. A caller with no connection
-// data (the media lanes, which only carry a token) falls back to the CLI shape,
-// which is the identity that keeps working for the Gemini 4 Argon tiers.
 func antigravityProjectUserAgent(connData *shared.ConnectionData) string {
 	profile := providers.AntigravityProfileCLI
 	if connData != nil && connData.ProviderSpecificData != nil {
@@ -91,17 +77,10 @@ func GetAntigravityPlatformEnum(goos, goarch string) int {
 	return 0 // PLATFORM_UNSPECIFIED
 }
 
-// projectNoCache short-circuits re-probing the onboarding RPCs for a token whose
-// project Google has already confirmed missing (unprovisioned Antigravity/GCP
-// account). Without it, every retried request re-hits loadCodeAssist+onboardUser,
-// ramming the rate limit — the source of the repeated 429s.
 var projectNoCache sync.Map // connID -> unix expiry
 
 const projectNoCacheTTL = 10 * time.Minute
 
-// antigravityProbeDelay is the base backoff between onboarding retries (a var
-// so tests can shorten it). The actual delay doubles per attempt (2s, 4s, ...)
-// so we do not hammer Google's RPCs during a 429 burst.
 var antigravityProbeDelay = 2 * time.Second
 
 func getOnboardMaxAttempts() int {
@@ -125,10 +104,6 @@ func getOnboardRetryDelay() time.Duration {
 	return 2 * time.Second // upstream shared poll interval (1b08e9ad)
 }
 
-// getOnboardAttemptTimeout bounds ONE onboardUser attempt. onboardUser is a
-// long-running operation: Google answers {"done": false} until the project
-// exists and expects the same request again, so a stalled operation must be
-// abandoned inside the attempt budget instead of holding the request open.
 func getOnboardAttemptTimeout() time.Duration {
 	if s := os.Getenv("ONBOARD_TIMEOUT_MS"); s != "" {
 		if ms, err := strconv.Atoi(s); err == nil && ms > 0 {

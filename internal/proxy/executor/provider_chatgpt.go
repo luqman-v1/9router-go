@@ -25,7 +25,6 @@ import (
 //     (function/custom) tools, so client tools move into an additional_tools
 //     input item and every system role is rewritten to developer.
 
-// chatgptPlanScope is the scope a ChatGPT plan token must carry.
 const chatgptPlanScope = "chatgpt.tokens.use.direct"
 
 // chatgptPlanScopeMessage mirrors upstream's refusal text.
@@ -43,10 +42,8 @@ var chatgptOmitFields = []string{
 	"top_p", "truncation", "user", "previous_response_id",
 }
 
-// chatgptHostedToolTypes run server-side; client tools move to additional_tools.
 var chatgptHostedToolTypes = map[string]bool{"web_search": true, "web_search_preview": true}
 
-// chatgptClientToolTypes are the tool types the client executes.
 var chatgptClientToolTypes = map[string]bool{"function": true, "custom": true}
 
 // chatgptToolMaxDepth bounds the namespace recursion (upstream checkTools).
@@ -82,10 +79,6 @@ func ForwardChatGptPlan(w http.ResponseWriter, req *Request) error {
 	return handleCodexStream(w, req, resp.Body)
 }
 
-// chatgptPlanScopeGranted reports whether the connection's token carries the
-// plan scope. The login stored the granted scopes; a refresh keeps them in
-// step. A row without scopes fails closed: the scope is what makes the plan
-// quota spendable, and an unverified token must not spend it.
 func chatgptPlanScopeGranted(connData map[string]any) bool {
 	if connData == nil {
 		return false

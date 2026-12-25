@@ -11,11 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// The Mistral Vibe wire contract from github.com/Classic298/mistral-gateway.
-// Every helper here is inert unless the connection explicitly sets
-// usageLane = "vibe", so an ordinary Mistral API connection keeps the generic
-// OpenAI-compatible path unchanged.
-
 var mistralVibeEffortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 func isMistralVibeRequest(req *Request) bool {
@@ -175,8 +170,6 @@ func normalizeMistralVibeRequest(body []byte) []byte {
 	return out
 }
 
-// flattenMistralVibeContent reduces GLM's typed content parts to the plain
-// string and reasoning_content that OpenAI-shaped clients expect.
 func flattenMistralVibeContent(parts []any) (text string, reasoning string) {
 	var texts, thoughts []string
 	for _, raw := range parts {
@@ -216,7 +209,6 @@ func flattenMistralVibeContent(parts []any) (text string, reasoning string) {
 	return strings.Join(texts, ""), strings.Join(thoughts, "")
 }
 
-// normalizeMistralVibeCompletion rewrites one unary Chat Completions body.
 func normalizeMistralVibeCompletion(body []byte) []byte {
 	if !bytes.Contains(body, []byte(`"choices"`)) {
 		return body
@@ -264,8 +256,6 @@ func normalizeMistralVibeCompletion(body []byte) []byte {
 	return out
 }
 
-// mistralVibeStreamPatcher rewrites one SSE data payload. sawToolCall persists
-// across chunks because the terminal chunk carries no tool-call deltas.
 type mistralVibeStreamPatcher struct {
 	sawToolCall bool
 }
@@ -321,13 +311,6 @@ func (p *mistralVibeStreamPatcher) Process(payload []byte) []byte {
 	return out
 }
 
-// mistralVibeSSEPatchReader applies the stream patcher to raw SSE before the
-// Responses bridge consumes it. The passthrough lane uses SSECopy's patcher
-// hook instead, so this wrapper exists only for Clients using /v1/responses.
-// ssePayloadPatchReader rewrites each `data:` payload of a raw SSE body with
-// the given patcher before the bytes reach the client. A provider whose lane
-// bypasses the generic passthrough uses it to apply a payload rewrite (the
-// reasoning-alias lift) at its own writer.
 type ssePayloadPatchReader struct {
 	src     io.Reader
 	pending []byte
@@ -399,9 +382,6 @@ func (r *ssePayloadPatchReader) patchLine(line []byte) []byte {
 	return append(out, '\n')
 }
 
-// mistralVibeSupportedEffort derives the levels a model accepts from the
-// reference gateway's README table. Unknown models get no reasoning support,
-// which matches the gateway's behaviour of dropping the field for them.
 func mistralVibeSupportedEffort(model string) []string {
 	lower := strings.ToLower(model)
 	switch {
@@ -418,10 +398,6 @@ func mistralVibeSupportedEffort(model string) []string {
 	}
 }
 
-// snapMistralVibeReasoningEffort retries a 400/422 whose body names
-// reasoning_effort. The error text is authoritative when it lists supported
-// levels; otherwise the README table supplies them. It returns nil when the
-// request cannot be usefully rewritten.
 func snapMistralVibeReasoningEffort(body, detail []byte) ([]byte, bool) {
 	lowerDetail := strings.ToLower(string(detail))
 	if !strings.Contains(lowerDetail, "reasoning") {

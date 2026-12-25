@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// stubTailscaleHost pins both tailscale seams for the duration of the test.
-// Without it these handlers exec the real binary, so the assertions below
-// describe whatever state the developer's daemon happens to be in — and
-// HandleTailscaleEnable would run `tailscale up --reset` against it.
 func stubTailscaleHost(t *testing.T, bin string, exec func(ctx context.Context, bin string, args ...string) ([]byte, error)) {
 	t.Helper()
 	origBin, origExec := tailscaleBinFn, tailscaleExec

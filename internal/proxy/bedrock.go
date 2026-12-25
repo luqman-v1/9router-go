@@ -23,8 +23,6 @@ import (
 // stalled dial must not eat the client's whole timeout budget.
 const bedrockConnectTimeout = 30 * time.Second
 
-// Bedrock in-band error types, surfaced verbatim so a throttled or validation-failed
-// call is not reported to the client as a generic failure.
 const (
 	bedrockErrValidation   = "ValidationException"
 	bedrockErrThrottling   = "ThrottlingException"
@@ -137,10 +135,6 @@ func ForwardBedrock(ctx context.Context, client *http.Client, cfg *providers.Pro
 	return resp, nil
 }
 
-// cancelReadCloser releases the request deadline when the caller is done with
-// the body. ForwardBedrock returns a live response whose reads must outlive
-// the function, so the timeout's cancel cannot ride a defer: it belongs to
-// the last read, which is Close.
 type cancelReadCloser struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -151,15 +145,6 @@ func (c *cancelReadCloser) Close() error {
 	return c.ReadCloser.Close()
 }
 
-// bedrockRuntimeURL builds the signed request URL.
-//
-// The host is regionalised from the validated region — an unvalidated region would let a
-// connection redirect signed traffic to an arbitrary origin — unless the connection or a
-// custom node names its own base URL, which is how a VPC endpoint or a local fake is
-// dialed instead of the public runtime.
-//
-// The model id is escaped once here; the signer escapes it a second time for the
-// canonical request, which is what Bedrock expects for a ":0"-suffixed version.
 func bedrockRuntimeURL(cfg *providers.ProviderConfig, region, model string, isStream bool) string {
 	action := providers.BedrockInvokePath
 	if isStream {
@@ -285,8 +270,6 @@ func DecodeBedrockEvents(upstream io.Reader) ([]BedrockStreamEvent, error) {
 	}
 }
 
-// bedrockChunkPayload base64-decodes a chunk frame's `bytes` field into the Anthropic (or
-// Chat Completions) event it carries.
 func bedrockChunkPayload(payload []byte) ([]byte, error) {
 	var wrapper struct {
 		Bytes string `json:"bytes"`
@@ -431,7 +414,6 @@ func BedrockProbe(ctx context.Context, client *http.Client, apiKey string, psd m
 	return false, "AWS rejected the credentials (" + reason + ")"
 }
 
-// psdStr reads a trimmed string from a provider-specific-data map.
 func psdStr(psd map[string]any, key string) string {
 	if psd == nil {
 		return ""

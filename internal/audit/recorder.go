@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// entryStore is the slice of the audit store the recorder writes through.
 type entryStore interface {
 	BatchInsert(ctx context.Context, entries []Entry) error
 }
@@ -109,7 +108,6 @@ func NewInstanceID() string {
 	return "ins_" + hex.EncodeToString(b[:])
 }
 
-// Record queues ev. It never blocks.
 func (r *Recorder) Record(ev Event) {
 	if r == nil {
 		return
@@ -122,7 +120,6 @@ func (r *Recorder) Record(ev Event) {
 	}
 }
 
-// Flush writes everything queued so far and waits for it (or ctx).
 func (r *Recorder) Flush(ctx context.Context) {
 	if r == nil {
 		return
@@ -141,7 +138,6 @@ func (r *Recorder) Flush(ctx context.Context) {
 	}
 }
 
-// Stop drains the queue (bounded by deadline), then stops the exporter.
 func (r *Recorder) Stop(deadline time.Duration) {
 	if r == nil {
 		return
@@ -157,9 +153,6 @@ func (r *Recorder) Stop(deadline time.Duration) {
 	}
 }
 
-// ExporterStats reports the OTLP exporter counters, or ok=false when no
-// exporter is attached (export off). It lets /api/audit/status tell "export
-// off" from "export on but the collector is refusing".
 func (r *Recorder) ExporterStats() (ExporterStats, bool) {
 	if r == nil || r.exporter == nil {
 		return ExporterStats{}, false
@@ -171,7 +164,6 @@ func (r *Recorder) ExporterStats() (ExporterStats, bool) {
 	return st.Stats(), true
 }
 
-// ChainID is this writer's hash chain id.
 func (r *Recorder) ChainID() string {
 	if r == nil {
 		return ""
@@ -179,7 +171,6 @@ func (r *Recorder) ChainID() string {
 	return r.chainID
 }
 
-// Key is the chain signing key, for Verify.
 func (r *Recorder) Key() []byte {
 	if r == nil {
 		return nil
@@ -197,7 +188,6 @@ type Stats struct {
 	Dropped int64  `json:"dropped"`
 }
 
-// Stats returns a snapshot of the recorder's counters.
 func (r *Recorder) Stats() Stats {
 	if r == nil {
 		return Stats{}
@@ -258,10 +248,6 @@ func (r *Recorder) run() {
 	}
 }
 
-// write links batch into the chain and inserts it. The chain only advances
-// when the insert commits, so a failed batch leaves no gap behind it: the
-// next successful batch continues from the last committed row, and Verify
-// reads exactly what is in the database.
 func (r *Recorder) write(batch []Entry) {
 	seq, prev := r.seq, r.prevHash
 	for i := range batch {

@@ -345,7 +345,6 @@ func glmSuccessCode(code string) bool {
 	return false
 }
 
-// floatOr reads a numeric field, returning fallback when absent/invalid.
 func floatOr(m map[string]any, key string, fallback float64) float64 {
 	if f, ok := m[key].(float64); ok && f == f {
 		return f

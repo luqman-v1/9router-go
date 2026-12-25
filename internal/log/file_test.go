@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// rotatedStamp is the timestamp format a rotated file name carries, matching
-// the reference contract (<base>.<YYYY-MM-DD_HHMMSS><ext>).
 const rotatedStamp = "2006-01-02_150405"
 
 func writeFile(t *testing.T, path, content string) {

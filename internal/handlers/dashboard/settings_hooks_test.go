@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// Operator hooks (issue #2715) are URLs the gateway dials around every
-// dispatch, so a malformed entry is refused at the boundary: a hook saved
-// without a URL could only ever fail its dial, and a hook whose timeout is a
-// string would silently read as the default while the settings page showed
-// what was typed.
-
 func TestValidateHookSettingsAcceptsWellFormedLists(t *testing.T) {
 	updates := map[string]any{
 		"preCallHooks":  []any{map[string]any{"url": "http://h1.local/check", "timeoutMs": float64(2500), "blocking": true}},

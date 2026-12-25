@@ -39,14 +39,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// freePiConversationOwnershipRefusal is the family of 200-body refusals this
-// detector answers.
-//
-// The executor first tries the same fresh-session replay as the non-200
-// conversation-lock path: a conversation opened under another account can
-// continue when this account presents a new session id. If that replay is
-// refused the same way, the honest outcome is a real, actionable error the
-// fallback layer can act on, never the notice relayed as an answer.
 type freePiConversationOwnershipRefusal struct {
 	status  int
 	message string
@@ -66,10 +58,6 @@ var freePiConversationOwnershipMarkers = []string{
 	"one account per person",
 }
 
-// freePiOwnershipRefusalInBody reports whether a 200 body is a conversation
-// ownership refusal rather than a completion.
-//
-// Both signals must hold: a marker phrase AND zero completion tokens.
 func freePiOwnershipRefusalInBody(body []byte) (freePiConversationOwnershipRefusal, bool) {
 	trimmed := bytes.TrimSpace(body)
 	// An event stream is not this shape; the streaming peek judges that one.
@@ -102,8 +90,6 @@ func freePiOwnershipRefusalInBody(body []byte) (freePiConversationOwnershipRefus
 	return freePiConversationOwnershipRefusal{}, false
 }
 
-// freePiOwnershipProbe reads only the fields the detector needs: where the text
-// lives across the three wire shapes, and the usage counter.
 type freePiOwnershipProbe struct {
 	Choices jsontext.Value `json:"choices"`
 	Content jsontext.Value `json:"content"`
@@ -115,12 +101,10 @@ type freePiOwnershipProbe struct {
 	} `json:"usage"`
 }
 
-// completionTokens is the spent-token count under either spelling.
 func (p freePiOwnershipProbe) completionTokens() int {
 	return p.Usage.CompletionTokens + p.Usage.OutputTokens
 }
 
-// contentText extracts the assistant text from whichever wire shape carried it.
 func (p freePiOwnershipProbe) contentText() string {
 	if len(p.Choices) > 0 {
 		var choices []struct {
@@ -165,8 +149,6 @@ func (p freePiOwnershipProbe) contentText() string {
 	return ""
 }
 
-// freePiDecodeContent decodes a content field that is either a plain string or
-// an array of parts.
 func freePiDecodeContent(raw jsontext.Value) string {
 	if len(raw) == 0 {
 		return ""

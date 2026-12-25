@@ -10,16 +10,11 @@ import (
 	"testing"
 )
 
-// mockTimeoutError is a test fixture: a net.Error that always reports timeout.
 type mockTimeoutError struct{}
 
 func (m *mockTimeoutError) Error() string   { return "i/o timeout" }
 func (m *mockTimeoutError) Timeout() bool   { return true }
 func (m *mockTimeoutError) Temporary() bool { return true }
-
-// ============================================================================
-// Contract Test Suite: TestImagePrefetch_ClassifiedErrors
-// ============================================================================
 
 func TestImagePrefetch_ClassifiedErrors(t *testing.T) {
 	t.Run("InvalidScheme", func(t *testing.T) {

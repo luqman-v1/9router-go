@@ -73,17 +73,8 @@ func opencodeStableSessionKey(req *Request, free bool) string {
 	return key
 }
 
-// maxClientSessionKeyBytes is the longest client-supplied session id kept
-// verbatim in a stable-session cache key. Real client ids are UUIDs (36
-// bytes); anything past this bound is hashed to a fixed 64-byte hex digest,
-// so one request can retain at most a constant-size key for the cache TTL.
 const maxClientSessionKeyBytes = 64
 
-// boundClientSessionKey maps a client session id to the bounded form used in
-// stable-session cache keys: ids up to maxClientSessionKeyBytes pass through
-// unchanged, longer ones collapse to their sha256 hex digest. The hash only
-// has to be collision-resistant within the live cache (1024 entries), which
-// 256 bits covers with room to spare.
 func boundClientSessionKey(sessionID string) string {
 	if len(sessionID) <= maxClientSessionKeyBytes {
 		return sessionID
@@ -92,18 +83,6 @@ func boundClientSessionKey(sessionID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// opencodeSessionRotation returns the rotation hook for every router-owned
-// session. It is only invoked on a 429 FreeUsageLimitError, so gating it on
-// "the session has prior turns" suppressed exactly the recovery an omp client
-// needs when it opens a new conversation: the fresh session gets a fast 429
-// and the caller sees it with no replay at all (measured 652 ms, ttft 0, on
-// 2026-11-30). A single rotation costs one extra round-trip and is recovered
-// by a fresh session whenever the verdict was about the old id; when the
-// allowance is really spent on this egress the replay logs that distinction
-// instead of silently giving up.
-//
-// Client-supplied native `ses_` ids and keyed lanes stay client-owned: their
-// stable key is empty, so they get no hook here just as before.
 func opencodeSessionRotation(req *Request, free bool, failed string, install func(session string)) func() {
 	stableKey := opencodeStableSessionKey(req, free)
 	if stableKey == "" {
@@ -112,13 +91,6 @@ func opencodeSessionRotation(req *Request, free bool, failed string, install fun
 	return rotateOpencodeStableSession(stableKey, failed, install)
 }
 
-// rotateOpencodeStableSession builds the rotation hook forwardOpenCodeRotating
-// calls when the gate reports the stable session's budget spent: expire the
-// session that just failed and install a freshly minted one via install. A
-// nil key (a client-supplied native session, or a keyed lane) yields no hook at
-// all. The expiry is conditional on failed so a rotation that loses a race
-// against an already-rotated request keeps the newer session instead of
-// discarding its fresh budget.
 func rotateOpencodeStableSession(stableKey, failed string, install func(session string)) func() {
 	if stableKey == "" {
 		return nil
@@ -126,6 +98,11 @@ func rotateOpencodeStableSession(stableKey, failed string, install func(session 
 	return func() {
 		proxy.ExpireStableOpenCodeSession(stableKey, failed)
 		if fresh := proxy.StableOpenCodeSessionID(stableKey); fresh != failed {
+			// The gate also accounts quota per x-opencode-project, and a
+			// fresh session on the spent installation project is refused
+			// again; register a fresh project for the fresh session before
+			// the install rebuilds headers.
+			proxy.RotateOpenCodeProjectForSession(failed, fresh)
 			install(fresh)
 		}
 	}

@@ -5,71 +5,6 @@ import (
 	"time"
 )
 
-// The OpenCode free-tier inference gate fingerprints the request body, not just
-// the transport: measured live on 2026-10-25 against
-// https://opencode.ai/inference/v1/chat/completions, a request whose system
-// prompt lacks the CLI harness preamble, or whose declared tools are not the
-// CLI's built-in definitions, is answered with 429 FreeUsageLimitError ("Free
-// models work in OpenCode") even though the transport fingerprint is perfect.
-//
-// The gate accepts exactly:
-//
-//   - a system prompt that starts with the CLI's harness preamble (an 8,247
-//     character preamble measured on v2.1.4; a 2,000-char prefix fails, while
-//     appending caller instructions after the full preamble passes);
-//   - tool declarations drawn only from the CLI's built-in set, byte-exact
-//     definitions: a foreign-named tool, a renamed clone of a genuine one, or a
-//     genuine name with an edited description all answer 400 "Request
-//     validation failed";
-//   - at least six genuine definitions (four measured failing), any order.
-//
-// Tool CALLS are not constrained: an assistant history may carry calls to
-// undeclared names, and the model may emit them, so caller tools travel as
-// prompt text and history, never as declarations.
-//
-// # Provenance of the capture
-//
-// openCodeHarnessTemplate and openCodeGenuineToolsJSON are captured from the
-// shipped CLI, not transcribed: opencode v2.6.4 (opencode.exe, sha256
-// 4731e1ebaa0bd111c0bc746c0e1336606f438a83a06d9ab727b8402810793ef7) was run in
-// an empty project with a clean HOME and the request it sent to
-// /inference/openai/v1/responses was recorded through its own http.request
-// plugin hook (internal/translator/testdata/opencode-v264/capture.json). The
-// developer prompt it built is 17,413 characters and declares 12 built-in
-// tools. The previous capture was v2.5.1 (11,006 characters); measured live
-// on 2026-12-18 the v2.5.1 bytes still pass the gate, but the v2.6.4 prompt
-// has drifted (a longer harness with Behavior sections and a Code Mode
-// catalog split into ## Tools / ## Namespaces, plus reworded shell, question,
-// subagent and execute definitions), so the capture is refreshed before the
-// drift reaches the stale-capture failure the v2.3.2 bytes hit on 2026-12-10:
-// the gate answered the v2.3.2 bytes with 429 FreeUsageLimitError on every
-// free lane (muse-ember-1.1-free included) while the then-current bytes
-// passed — the gate registers a structurally genuine fingerprint on first
-// sight (a clean-HOME CLI run 429s once, then passes) and never registers
-// the stale one.
-//
-// # What is a template and what is captured
-//
-// The gate fingerprints the harness bytes, so everything that the CLI itself
-// varies per request is substituted at render time and nothing else is edited:
-// the "# Your Model" block, "Today's date", and the <env> values. A real CLI
-// sends its own local date (measured: the v2.6.4 capture says "Fri Dec 18
-// 2026"), so the renderer uses the gateway host's local date rather than UTC.
-//
-// The remaining dynamic sections are kept as captured: the Code Mode catalog,
-// the skills block and the worktree sentence. They are plausible for a CLI
-// install and the gate cannot compare them against a per-request truth.
-//
-// The Code Mode section is stripped at injection time (stripOpencodeCodeMode)
-// because its instructions route every tool call through the built-ins, which
-// are inert placeholders here; the harness bullets are kept, because they are
-// part of every real CLI prompt and removing them made the prefix diverge from
-// a genuine prompt at the third bullet.
-
-// openCodePersona is the host identity the free-lane harness claims. The gate
-// cannot observe the gateway host, so one self-consistent persona is used for
-// every request: the <env> values below must agree with the shell tool's
-// description in openCodeGenuineToolsJSON ("Commands run on Linux using bash").
 type openCodePersona struct {
 	Platform string
 	CWD      string
@@ -90,18 +25,10 @@ var openCodeFreePersona = openCodePersona{
 	Git:      "no",
 }
 
-// openCodeHarnessProviderID is the provider id the harness reports. The CLI
-// talking to the free gate calls itself "opencode", on every free lane.
 const openCodeHarnessProviderID = "opencode"
 
-// openCodeHarnessFallbackModel keeps the "# Your Model" block well-formed when
-// a caller reaches the shaping path without a model id. The gateway resolves a
-// model before this runs, so the fallback is unreachable in production.
 const openCodeHarnessFallbackModel = "opencode"
 
-// renderOpenCodeHarness fills the per-request values into the captured
-// template. now is rendered the way the CLI's Date#toDateString does
-// ("Sun Nov 29 2026"), in the host's local time.
 func renderOpenCodeHarness(now time.Time, modelName, providerID, modelID string, p openCodePersona) string {
 	if modelID == "" {
 		modelID = openCodeHarnessFallbackModel
@@ -124,8 +51,6 @@ func renderOpenCodeHarness(now time.Time, modelName, providerID, modelID string,
 	).Replace(openCodeHarnessTemplate)
 }
 
-// openCodeHarnessModel resolves the model a request body names, for the
-// per-request "# Your Model" block.
 func openCodeHarnessModel(request map[string]any) string {
 	model, _ := request["model"].(string)
 	return strings.TrimSpace(model)

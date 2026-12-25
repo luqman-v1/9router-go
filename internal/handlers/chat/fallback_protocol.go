@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// requestDeadlineBody is the JSON body that travels with a 504 caused by the
-// gateway's end-to-end request bound.
 func requestDeadlineBody() []byte {
 	return []byte(`{"error":{"message":"request exceeded the gateway's total request timeout","type":"server_error","code":"gateway_timeout"}}`)
 }
@@ -70,13 +68,6 @@ func recordPersonaInjection(origTokens, savedTokens *int, beforeLen, afterLen in
 	}
 }
 
-// claudeCacheTTL is the operator's head-anchor prompt-cache window. It reads
-
-// claudeSessionIDFromBody reads the session id the cloak wrote into
-// metadata.user_id, so it can be echoed in x-claude-code-session-id.
-// claudeBetaBody parses the outbound body for the per-request beta assembly.
-// A nil map reads as "no body signals": the assembly then carries the
-// model-derived profile alone, which is the safe default.
 func claudeBetaBody(body []byte) map[string]any {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -120,11 +111,6 @@ func isAccountAuthFailure(lower string) bool {
 		strings.Contains(lower, "insufficient funds for organization")
 }
 
-// isModelQuotaText reports a refusal that names one model's quota rather than
-// the account's standing. These lock the model, not the connection: a Qoder
-// account whose paid models are out of credits still serves its free ones, and
-// parking the whole connection answered `dfmodel` with "all in cooldown" after
-// a single `dmodel` refusal.
 func isModelQuotaText(errorText string) bool {
 	upper := strings.ToUpper(errorText)
 	return strings.Contains(upper, "QUOTA_EXHAUSTED") ||
@@ -195,11 +181,6 @@ func isOpencodeFreeTierRefusal(provider string, ue *upstreamError) bool {
 	return false
 }
 
-// isConversationOwnedRefusal reports whether a failure says the CONVERSATION was
-// opened by another account. Like the OpenCode free-tier refusal it is not a
-// verdict on the credential: the account still serves any other conversation,
-// so the failover loops exclude it for the rest of the pass and write no lock.
-// The shapes and the status are the provider's own (providers.FreePi…).
 func isConversationOwnedRefusal(ue *upstreamError) bool {
 	return ue != nil && providers.FreePiIsConversationOwnershipRefusal(ue.StatusCode, ue.Body)
 }
@@ -243,11 +224,16 @@ func isModelScopedError(statusCode int, errorText string, model string, bodies .
 		return false
 	}
 
-	// 402 Insufficient account funds on providers serving tiered models (e.g. Zen paid models)
+	// 402 Insufficient account funds or tier/subscription gating on one model
+	// must not park unrelated free/eligible models on the same connection.
 	if statusCode == http.StatusPaymentRequired {
-		if (strings.Contains(lower, "insufficient account funds") || strings.Contains(lower, "insufficient funds")) &&
-			!strings.Contains(lower, "credits are exhausted") && !strings.Contains(lower, "spending limit") {
-			return true
+		if !strings.Contains(lower, "credits are exhausted") && !strings.Contains(lower, "spending limit") {
+			if strings.Contains(lower, "insufficient account funds") ||
+				strings.Contains(lower, "insufficient funds") ||
+				strings.Contains(lower, "insufficient balance") ||
+				(strings.Contains(lower, "this model") && (strings.Contains(lower, "subscription") || strings.Contains(lower, "plan") || strings.Contains(lower, "tier"))) {
+				return true
+			}
 		}
 	}
 
@@ -284,19 +270,6 @@ func sanitizeOutboundToolSchemas(body []byte, provider string) []byte {
 	return body
 }
 
-// credentialRejected reports a refusal of the credential itself — the only
-// class a forced OAuth refresh can answer.
-//
-// A 401 always is one. A 403 is not: an unentitled, geo-blocked or quota-refused
-// account is refused the same way, and spending the single-use refresh token on
-// that would park an otherwise healthy account. So a 403 counts only when its
-// body names the token. Kiro answers a dead OAuth access token with
-//
-//	403 {"message":"The bearer token included in the request is invalid."}
-//
-// instead of 401, which is why the reactive refresh never fired for it and the
-// account stayed unusable — 403 on every turn — until someone logged in again
-// by hand.
 func credentialRejected(ue *upstreamError) bool {
 	if ue == nil {
 		return false
@@ -318,12 +291,6 @@ func credentialRejected(ue *upstreamError) bool {
 	return false
 }
 
-// bodySpeaksOpenAIChat reports whether this request body is in Chat
-// Completions shape rather than the Claude Messages shape a /v1/messages
-// client sends. A combo converts a client's body once, for its first member,
-// so by the time a Claude member is tried the wire can be OpenAI's even though
-// the provider is Anthropic — and the Messages API then answers 400 "Input tag
-// 'function' found using 'type'".
 func bodySpeaksOpenAIChat(body []byte) bool {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -412,23 +379,10 @@ func claudeBodyForNonClaudeUpstream(body []byte, upstreamSpeaksClaude bool, prov
 	return out
 }
 
-// isMinimaxCodeProvider reports whether provider is one of the two MiniMax Code
-// lanes. Both speak Messages on MiniMax's mavis gateway and pin their own header
-// set, so a caller-injected Anthropic-Beta must not reach them (AGENTS.md §3.A:
-// the two sites are never aliased onto each other, and neither is aliased here).
 func isMinimaxCodeProvider(provider string) bool {
 	return provider == "minimax-code" || provider == "minimax-code-global"
 }
 
-// bodySpeaksClaudeMessages reports whether body is an Anthropic Messages
-// request rather than Chat Completions.
-//
-// It keys on what only Messages carries: a top-level `system` (Chat puts the
-// system turn inside messages), tools declared with `input_schema` (Chat uses
-// `function.parameters`), and the block types Chat has no spelling for. A plain
-// text-only Messages body with neither system nor tools is left alone on
-// purpose — it is wire-compatible either way, and guessing wrong would hand
-// TranslateClaudeToOpenAI a body it must not touch.
 func bodySpeaksClaudeMessages(body []byte) bool {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {

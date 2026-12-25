@@ -8,9 +8,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// opencodeACPError maps an opencode-acp failure onto the HTTP status the
-// router acts on. It is the opencode counterpart of acpError, which serves
-// the agy-acp lane.
 func opencodeACPError(err error) error {
 	if err == nil {
 		return nil

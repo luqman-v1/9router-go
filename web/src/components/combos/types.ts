@@ -871,14 +871,22 @@ export function smartPolicyLabel(info: ComboStrategyInfo): string {
  * a node's own prefix replaces the raw id; otherwise the stored value is
  * returned unchanged so nothing is hidden when the mapping is unavailable.
  * Issue #1258: badges on combo cards were rendering the raw row id.
+ *
+ * A connection-pinned member ("<connection-id>/<model>") gets the same
+ * treatment from `connectionLabels`, so a pin reads as the account it names.
  */
-export function displayModelInCombo(model: string, providerNodes?: ProviderNode[]): string {
+export function displayModelInCombo(
+  model: string,
+  providerNodes?: ProviderNode[],
+  connectionLabels?: { id: string; label: string }[],
+): string {
   const slash = model.indexOf('/')
   if (slash <= 0) return model
   const provider = model.slice(0, slash)
   const rest = model.slice(slash + 1)
   if (!provider || !rest) return model
   const node = providerNodes?.find((n) => n.id === provider)
-  const display = node?.prefix || provider
+  const pinned = connectionLabels?.find((c) => c.id === provider)
+  const display = node?.prefix || pinned?.label || provider
   return `${display}/${rest}`
 }

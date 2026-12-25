@@ -25,14 +25,8 @@ import (
 
 const StatusClientClosedRequest = 499
 
-// clientClosedBody is the JSON body that travels with StatusClientClosedRequest.
-// Single-sourced so the combo and account-fallback paths cannot drift apart.
 const clientClosedBody = `{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`
 
-// persistAutoclawCredentials writes the tokens rotated during a chat request
-// back to the connection row. AutoClaw rotates refresh_token on every call;
-// leaving the consumed token on the row breaks the next request once the
-// refresher's dedup cache expires.
 func (h *ChatHandler) persistAutoclawCredentials(ctx context.Context, connectionID, accessToken, refreshToken string) error {
 	if h.Repo == nil || connectionID == "" {
 		return nil
@@ -81,10 +75,6 @@ func (h *ChatHandler) persistAutoclawCredentials(ctx context.Context, connection
 	return h.Repo.UpdateConnectionData(ctx, connectionID, string(encoded))
 }
 
-// borrowZenKeyForGo returns the identity and key of an active opencode-zen
-// connection for the paid go lane, which shares the same backend account.
-// Only used when no go connection exists at all; resolution goes through the
-// standard connection path so health, stickiness and token refresh apply.
 func (h *ChatHandler) borrowZenKeyForGo(ctx context.Context, model string) (connID, connName, connEmail, apiKey string, err error) {
 	zenConns, err := h.Repo.ProviderConnectionsForRequest(ctx, "opencode-zen", true)
 	if err != nil {
@@ -102,9 +92,6 @@ func (h *ChatHandler) borrowZenKeyForGo(ctx context.Context, model string) (conn
 	return "", "", "", "", fmt.Errorf("no active opencode-zen connection with an API key")
 }
 
-// attachProviderRetryPolicy lifts the provider's configured retry policy
-// (issue #2685) onto ctx, the same ride the seat budget takes from settings
-// to the send call. A provider without a policy leaves ctx untouched.
 func attachProviderRetryPolicy(ctx context.Context, ov db.ProviderOverrides) context.Context {
 	if ov.RetryPolicy == nil {
 		return ctx
@@ -117,7 +104,6 @@ func attachProviderRetryPolicy(ctx context.Context, ov db.ProviderOverrides) con
 	})
 }
 
-// handleAccountFallback attempts to forward a request with automatic account fallback.
 func (h *ChatHandler) handleAccountFallback(
 	ctx context.Context,
 	w http.ResponseWriter,
@@ -611,7 +597,6 @@ func (h *ChatHandler) handleAccountFallback(
 	return fmt.Errorf("no available connections for provider: %s", provider)
 }
 
-// quarantineAntigravityTOS handles the account-level verdict for both routing paths.
 func (h *ChatHandler) quarantineAntigravityTOS(ctx context.Context, provider, connID string, ue *upstreamError) bool {
 	if provider != "antigravity" || ue == nil || !providers.IsAntigravityStructuredTOS(ue.StatusCode, ue.Body) {
 		return false
@@ -638,16 +623,6 @@ func isProxyEgressRefusal(err error) bool {
 		bytes.Contains(ue.Body, []byte(`"type":"proxy_error"`))
 }
 
-// failoverWithoutPark reports whether one account's failure is worth retrying
-// on the next account of the same provider even though it is not one of the
-// retryable statuses that parks the credential.
-//
-// The class is deliberately narrow. A request-scoped 4xx is the same answer on
-// every account, so it stays terminal. A policy block is final for the whole
-// turn. A transport failure or an unclassified 5xx is worth one attempt
-// elsewhere because the credential, the connection or the egress may be what
-// failed — but it never cools an account, since the next account may be the
-// one that proves the provider itself is down.
 func failoverWithoutPark(ctx context.Context, w http.ResponseWriter, err error) bool {
 	if err == nil || writerCommitted(w) || isClientCanceled(ctx, err) || isGuardrailBlock(err) || isHookRejection(err) {
 		return false

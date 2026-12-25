@@ -88,10 +88,6 @@ func extractErrorText(body []byte) string {
 	return ""
 }
 
-// creditErrorCodeString renders a structured error code for the classifier. A
-// numeric code says nothing about billing and a non-string is not a code, so
-// both yield "". error.code wins over the top-level code, the same precedence
-// providers.BodyErrorCode uses.
 func creditErrorCodeString(codes ...any) string {
 	for _, v := range codes {
 		if s, ok := v.(string); ok {
@@ -113,11 +109,6 @@ const (
 	maxResetCooldown = 2 * time.Hour
 )
 
-// extractResetDuration attempts to extract a structured reset duration from an error payload.
-// It parses:
-// 1. Google RPC ErrorInfo metadata: quotaResetDelay / quota_reset_delay ("1h12m28.109534319s")
-// 2. Text message patterns: "Resets in 1h12m28s."
-// 3. Clamps duration between 5 seconds and 2 hours to prevent deadlock / indefinite lockout.
 func extractResetDuration(body []byte) (time.Duration, bool) {
 	if len(body) == 0 {
 		return 0, false
@@ -208,10 +199,6 @@ func clampResetDuration(dur time.Duration) time.Duration {
 // MAX_SHORT_RETRY_HINT_MS).
 const maxRetryHintDelay = 24 * time.Hour
 
-// maxRetryAfterInstant is how far ahead an absolute reset instant may sit.
-// A quota window is hours at most; an instant years out is a malformed or
-// hostile value, and reading one produced a header and a body naming two
-// different dates (the wait overflowed int64 on its way to the header).
 const maxRetryAfterInstant = 365 * 24 * time.Hour
 
 // extractRetryAfter extracts a retryAfter ISO timestamp from an upstream error JSON body.
@@ -288,8 +275,6 @@ func extractRetryAfter(body []byte) string {
 	return ""
 }
 
-// retryAfterResetInstant reads an absolute reset instant: an RFC3339 string, a
-// Unix epoch in seconds or milliseconds, or a numeric string of either.
 func retryAfterResetInstant(raw jsontext.Value) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
@@ -308,9 +293,6 @@ func retryAfterResetInstant(raw jsontext.Value) (string, bool) {
 	return retryAfterEpochInstant(raw)
 }
 
-// retryAfterEpochInstant reads a Unix epoch in seconds or milliseconds, written
-// as a number or as an all-digit string. A value at or before now carries no wait,
-// and neither does a number too large to be a date.
 func retryAfterEpochInstant(raw jsontext.Value) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
@@ -345,7 +327,6 @@ func retryAfterEpochInstant(raw jsontext.Value) (string, bool) {
 	return retryAfterInstantString(instant)
 }
 
-// unquoteJSON reads a JSON string value.
 func unquoteJSON(raw jsontext.Value) (string, bool) {
 	var s string
 	if json.Unmarshal(raw, &s) != nil {
@@ -354,9 +335,6 @@ func unquoteJSON(raw jsontext.Value) (string, bool) {
 	return s, true
 }
 
-// retryAfterDelayInstant reads a relative hint — a number, or a numeric string,
-// in milliseconds or seconds — and returns the instant it ends at, capped at
-// maxRetryHintDelay.
 func retryAfterDelayInstant(raw jsontext.Value, unit time.Duration) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
@@ -386,9 +364,6 @@ func retryAfterDelayInstant(raw jsontext.Value, unit time.Duration) (string, boo
 	return time.Now().UTC().Add(d).Format(time.RFC3339), true
 }
 
-// retryAfterNumber reads a JSON number as whole units plus its fractional digits.
-// It rejects what is not a finite positive number, so 1e999, -1 and a bare word
-// all read as "no hint".
 func retryAfterNumber(raw jsontext.Value) (int64, string, bool) {
 	if len(raw) == 0 || raw.Kind() == '"' {
 		return 0, "", false
@@ -426,8 +401,6 @@ func retryAfterInstantString(ts time.Time) (string, bool) {
 	return ts.UTC().Format(time.RFC3339), true
 }
 
-// formatRetryAfter formats an ISO timestamp into a human-readable "reset after Xm Ys" string.
-// Returns "" when the timestamp is empty, unparseable, or in the past.
 func formatRetryAfter(isoTimestamp string) string {
 	if isoTimestamp == "" {
 		return ""

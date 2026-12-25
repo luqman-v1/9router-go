@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// seedSettingsRow writes a settings row the request path can read. The shape is
-// the same blob the dashboard writes; the values are the ones the three
-// request-path helpers read (rate-limit defaults, the guardrails kill-switch,
-// and a provider's header overrides).
 func seedSettingsRow(t *testing.T, r *Repo, extra string) {
 	t.Helper()
 	blob := `{"guardrailsEnabled":false,"rateLimitEnabled":true,"defaultRpm":42,` +
@@ -25,7 +21,6 @@ func seedSettingsRow(t *testing.T, r *Repo, extra string) {
 	}
 }
 
-// openSettingsRawTestRepo opens the house test database with a settings table.
 func openSettingsRawTestRepo(t *testing.T) *Repo {
 	t.Helper()
 	database, cleanup := setupTestDB(t)
@@ -39,9 +34,6 @@ func openSettingsRawTestRepo(t *testing.T) *Repo {
 	return NewRepo(database)
 }
 
-// allocBytesPerCall reports the bytes one call allocates in the steady state:
-// the warm-up runs are discarded and a GC is forced before the measurement
-// window so nothing already-garbage is counted.
 func allocBytesPerCall(t *testing.T, warmup, runs int, fn func()) float64 {
 	t.Helper()
 	for range warmup {

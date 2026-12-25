@@ -14,53 +14,20 @@ import (
 	"9router/proxy/internal/updater"
 )
 
-// Cline / ClinePass model discovery.
-//
-// Cline publishes no OpenAI-style `/models` route, so the generic branch answered
-// "provider cline does not support models listing" and the dashboard's fetch
-// button was dead. It does expose two live catalogues on the same host:
-//
-//	GET /api/v1/ai/cline/models               -> the full catalogue
-//	GET /api/v1/ai/cline/recommended-models   -> {recommended, free, clinePass, clineCloud}
-//
-// Both take the WorkOS-prefixed bearer token and the Cline client-identity
-// headers. The two namespaces are kept deliberately disjoint, which is what
-// stops Import advertising a subscription-only model on the free Cline
-// connection (which answers 403 ENTITLEMENT_ERROR) or the reverse:
-//
-//   - `cline`     = the full catalogue, minus the `cline-pass/*` subscription
-//     namespace and minus non-text-output rows (embedding/rerank entries cannot
-//     serve a chat completion).
-//   - `clinepass` = ONLY the `cline-pass/*` rows, from the recommended
-//     endpoint's clinePass bucket.
-//
-// The URLs are vars so a test can repoint them at an httptest server;
-// production never mutates them.
 var (
 	clineModelsURL            = "https://api.cline.bot/api/v1/ai/cline/models"
 	clineRecommendedModelsURL = "https://api.cline.bot/api/v1/ai/cline/recommended-models"
 )
 
-// clineModelItem is one row of the catalogue as the dashboard renders it. It
-// matches the shape connections.go emits for every other provider, so the
-// frontend needs no Cline-specific branch.
 type clineModelItem struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
-// clineCatalogTimeout bounds the live catalogue fetch. The dashboard's fetch
-// button is a person waiting on it, so this is deliberately short; a slow
-// catalogue falls back to the offline list rather than hanging the request.
 const clineCatalogTimeout = 15 * time.Second
 
-// clinePassModelPrefix is the ClinePass subscription namespace.
 const clinePassModelPrefix = "cline-pass/"
 
-// clineStaticFallbackModels is the offline catalogue, used only when live
-// discovery is unreachable, so Import degrades to a useful list instead of
-// failing. ClinePass ids are deliberately absent: that namespace is served by
-// the sibling provider and an id here would be offered on the wrong connection.
 var clineStaticFallbackModels = []string{
 	"cline-free/deepseek-v4.1-flash",
 	"cline-free/muse-spark-1.3-contributor",
@@ -74,14 +41,6 @@ var clineStaticFallbackModels = []string{
 	"google/gemini-3.1-pro-preview",
 }
 
-// clineExtraCatalogRows lists ids the gateway demonstrably serves but the live
-// catalogue omits. Probed on a live account against POST /api/v1/chat/completions:
-// the gateway answers 402 (auth accepted, billing) for these ids while unknown
-// ids get 404 "model not found" — so they are real, they just dropped out of the
-// listing. cline-free/deepseek-v4.1-flash answers 200 with content, yet the
-// listing carries zero cline-free/* rows.
-//
-// A row already present in the live catalogue is kept as-is (no override).
 var clineExtraCatalogRows = []string{
 	"cline-free/deepseek-v4.1-flash",
 	"cline-free/muse-spark-1.3-contributor",
@@ -89,7 +48,6 @@ var clineExtraCatalogRows = []string{
 	"openrouter/pixel-canary",
 }
 
-// isClineProvider reports whether the provider id is the free Cline connection.
 func isClineProvider(providerID string) bool {
 	switch strings.ToLower(strings.TrimSpace(providerID)) {
 	case "cline", "cl":
@@ -99,9 +57,6 @@ func isClineProvider(providerID string) bool {
 	}
 }
 
-// isClinePassProvider reports whether the provider id is the ClinePass
-// subscription connection. They share a host and auth contract, so they are
-// resolved together and differ only in which namespace they expose.
 func isClinePassProvider(providerID string) bool {
 	switch strings.ToLower(strings.TrimSpace(providerID)) {
 	case "clinepass", "cline-pass", "cp":
@@ -111,13 +66,10 @@ func isClinePassProvider(providerID string) bool {
 	}
 }
 
-// isClineFamily reports whether the provider belongs to either Cline namespace.
 func isClineFamily(providerID string) bool {
 	return isClineProvider(providerID) || isClinePassProvider(providerID)
 }
 
-// clineCanonical names the provider the catalogue is reported under, so a
-// connection saved under an alias still reports the canonical id.
 func clineCanonical(providerID string) string {
 	if isClinePassProvider(providerID) {
 		return "clinepass"
@@ -125,11 +77,6 @@ func clineCanonical(providerID string) string {
 	return "cline"
 }
 
-// fetchClineModels resolves the catalogue for a Cline / ClinePass connection.
-//
-// Every failure path falls back to the offline catalogue with a Warning rather
-// than returning an error: the Import button completes and the operator sees why
-// the list is static, which is more useful than a dead button.
 func fetchClineModels(ctx context.Context, providerID, data string, timeout time.Duration) ([]clineModelItem, string, error) {
 	canonical := clineCanonical(providerID)
 	isPass := canonical == "clinepass"
@@ -154,9 +101,6 @@ func fetchClineModels(ctx context.Context, providerID, data string, timeout time
 	return items, "", nil
 }
 
-// clineTokenFromData reads the Cline credential out of a connection's data
-// blob. Both spellings exist in the wild: accessToken for OAuth connections and
-// apiKey for a ClinePass key pasted into the same field.
 func clineTokenFromData(data string) string {
 	var parsed struct {
 		AccessToken string `json:"accessToken"`
@@ -177,9 +121,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// mergeClineExtraCatalogRows appends the known-but-unlisted ids unless already
-// present. ClinePass has its own subscription namespace, so the rows are not
-// offered there.
 func mergeClineExtraCatalogRows(items []clineModelItem, isPass bool) []clineModelItem {
 	if isPass {
 		return items
@@ -198,9 +139,6 @@ func mergeClineExtraCatalogRows(items []clineModelItem, isPass bool) []clineMode
 	return items
 }
 
-// clineEndpointFor picks the catalogue endpoint for the namespace. The full
-// catalogue backs `cline`; ClinePass uses the recommended endpoint because its
-// subscription bucket is only published there.
 func clineEndpointFor(isPass bool) string {
 	if isPass {
 		return clineRecommendedModelsURL
@@ -208,12 +146,6 @@ func clineEndpointFor(isPass bool) string {
 	return clineModelsURL
 }
 
-// getClineCatalog performs the authenticated catalogue GET with Cline's client
-// identity headers.
-//
-// The token is normalized to the `workos:` form here, so a connection saved
-// before that normalization still imports correctly. ClinePass keys ride plain
-// Bearer — NormalizeProviderToken makes exactly that distinction.
 func getClineCatalog(ctx context.Context, url, token string, timeout time.Duration) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -238,8 +170,6 @@ func getClineCatalog(ctx context.Context, url, token string, timeout time.Durati
 	return raw, resp.StatusCode, nil
 }
 
-// clineCatalogRow covers both endpoint shapes; the full catalogue and the
-// recommended buckets share the same id/name fields.
 type clineCatalogRow struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -307,7 +237,6 @@ func parseClineCatalog(raw []byte, isPass bool) []clineModelItem {
 	return out
 }
 
-// clineDisplayName prefers the human-readable name, falling back to the id.
 func clineDisplayName(row clineCatalogRow) string {
 	if n := strings.TrimSpace(row.Name); n != "" {
 		return n
@@ -315,9 +244,6 @@ func clineDisplayName(row clineCatalogRow) string {
 	return strings.TrimSpace(row.ID)
 }
 
-// clineHasTextOutput reports whether the row can serve a chat completion. Rows
-// without architecture metadata are admitted (fail-open) so a schema change
-// degrades to a longer list rather than an empty one.
 func clineHasTextOutput(row clineCatalogRow) bool {
 	if row.Architecture == nil {
 		return true
@@ -357,10 +283,6 @@ func clineAuthHeader(token string) string {
 	return t
 }
 
-// clineFallbackModels returns the offline catalogue for the namespace. ClinePass
-// has no meaningful offline subset — its ids are subscription-gated and would be
-// offered on a connection that answers 403 — so it resolves to an empty list and
-// the Warning explains why.
 func clineFallbackModels(isPass bool) []clineModelItem {
 	if isPass {
 		return []clineModelItem{}

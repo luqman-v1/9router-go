@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// comboCustomOrderEnv seeds a fallback combo whose first seat is a custom
-// provider node's model and whose second seat is a registry vision model.
-// The capacity-adapter pools are disabled so no default pool model can dial
-// a real endpoint and mask the ordering under test.
 func comboCustomOrderEnv(t *testing.T, customResponder func(w http.ResponseWriter, r *http.Request)) (env *Env, customUp, builtinUp *Upstream) {
 	t.Helper()
 	env = newEnv(t)

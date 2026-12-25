@@ -131,7 +131,6 @@ func qoderUploadImageData(uctx *qoderUploadCtx, b64, mediaType string) *qoderUpl
 	return &qoderUploadResult{stub: true, bytes: bytesCount, mime: mediaType}
 }
 
-// qoderParseDataURI parses `data:image/png;base64,...` returning mimeType and raw base64.
 func qoderParseDataURI(uri string) (string, string, bool) {
 	if !strings.HasPrefix(strings.ToLower(uri), "data:") {
 		return "", "", false

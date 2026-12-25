@@ -12,11 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The provider id of a custom node is the address every model, connection and
-// usage row points at. These cases pin what a hand-written urlSuffix produces,
-// what it refuses, and that renaming a node carries the node's whole footprint
-// to the new id instead of orphaning it.
-
 func postNode(t *testing.T, router http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/provider-nodes", bytes.NewReader([]byte(body)))

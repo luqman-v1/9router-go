@@ -80,15 +80,6 @@ type Request struct {
 	ProxyURL string
 }
 
-// markTTFT stamps the time-to-first-token on the first emitted chunk, once.
-// The usage recorder reads metrics.TTFT into latency.ttft for the dashboard
-// detail row; a stream that never calls this records TTFT as unseen (0),
-// which renders as "— (non-stream)" and is excluded from the TTFT averages.
-// Every streaming executor must call it before flushing the first
-// client-visible frame — the semantic first token, not the first byte or an
-// empty role-only delta. startTime comes from req.StartTime so the value
-// matches what the chat handler measures. Taking the ttft pointer directly
-// lets per-chunk call sites skip building a throwaway Request.
 func markTTFT(ttft *int64, startTime time.Time) {
 	if ttft == nil || *ttft != 0 {
 		return

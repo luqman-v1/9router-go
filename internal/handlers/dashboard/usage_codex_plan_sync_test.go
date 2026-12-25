@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// newCodexPlanSyncConn seeds one Codex connection whose stored provider-specific
-// data is the given map, and answers the live usage read with the plan under
-// test. It returns the handler, the repo and the connection id.
 func newCodexPlanSyncConn(t *testing.T, psd map[string]any, livePlan string) (*DashboardHandler, *db.Repo, string) {
 	t.Helper()
 	repo, cleanup := setupTestDB(t)
@@ -39,8 +36,6 @@ func newCodexPlanSyncConn(t *testing.T, psd map[string]any, livePlan string) (*D
 	return NewDashboardHandler(repo), repo, "codex-1"
 }
 
-// readStoredCodexPSD reads the connection's providerSpecificData back the way
-// every other reader of that blob does.
 func readStoredCodexPSD(t *testing.T, repo *db.Repo, connID string) map[string]any {
 	t.Helper()
 	conn, err := repo.GetProviderConnectionByID(connID)

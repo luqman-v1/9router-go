@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// heads schedules a strategy n times and returns the member that led each
-// order — the one the combo loop tries first.
 func heads(h *ChatHandler, strategy string, models []string, comboName string, n int) []string {
 	out := make([]string, 0, n)
 	for i := 0; i < n; i++ {

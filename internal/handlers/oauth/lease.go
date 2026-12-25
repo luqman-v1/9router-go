@@ -14,25 +14,16 @@ import (
 	"9router/proxy/internal/proxy/executor/mcodelease"
 )
 
-// leaseProviders are the MiniMax Code connections that can borrow the desktop
-// app's sign-in. Both lanes share one protocol, so the broker is the same for
-// each.
 var leaseProviders = map[string]string{
 	"minimax-code":        "MiniMax Desktop (Lease)",
 	"minimax-code-global": "MiniMax Desktop (Lease, Global)",
 }
 
-// isLeaseProvider reports whether a provider supports lease auth mode.
 func isLeaseProvider(provider string) bool {
 	_, ok := leaseProviders[provider]
 	return ok
 }
 
-// HandleLeaseStatus probes the MiniMax Code desktop broker: is the desktop app
-// installed, running and signed in on this machine? Read-only — it leases
-// nothing, so it is safe to call from the dashboard's connect button.
-//
-// GET /api/oauth/{provider}/lease-status?data_dir=<absolute path>
 func (h *OAuthHandler) HandleLeaseStatus(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
 	if !isLeaseProvider(provider) {
@@ -60,9 +51,6 @@ func (h *OAuthHandler) HandleLeaseStatus(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// writeLeaseError reports a lease failure with the broker's own code, so the
-// dashboard can tell "sign in to the desktop app" from "start the desktop
-// app" instead of showing one generic message.
 func writeLeaseError(w http.ResponseWriter, err error, dataDir string) {
 	code := "INTERNAL_ERROR"
 	var le *mcodelease.AuthLeaseError
@@ -77,11 +65,6 @@ func writeLeaseError(w http.ResponseWriter, err error, dataDir string) {
 	})
 }
 
-// HandleLeaseConnect creates a connection that borrows the desktop app's
-// sign-in over the local auth-lease pipe. The router stores no tokens for it —
-// the desktop broker owns refresh.
-//
-// POST /api/oauth/{provider}/lease-connect  {"dataDir":"/absolute/path"}
 func (h *OAuthHandler) HandleLeaseConnect(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
 	name, ok := leaseProviders[provider]
@@ -141,10 +124,6 @@ func (h *OAuthHandler) HandleLeaseConnect(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// findLeaseConnection returns the id of the connection that already borrows
-// this desktop install, or "". Idempotency is keyed on (provider, data dir)
-// because that pair identifies one sign-in: a second connection would lease
-// the same token and look like two accounts.
 func (h *OAuthHandler) findLeaseConnection(provider, dataDir string) string {
 	conns, err := h.Repo.GetProviderConnections(provider, false)
 	if err != nil {
@@ -166,9 +145,6 @@ func (h *OAuthHandler) findLeaseConnection(provider, dataDir string) string {
 	return ""
 }
 
-// createLeaseConnection stores the connection. No credential is written: the
-// data column holds only the data dir the broker is resolved from, and the
-// desktop app owns the token.
 func (h *OAuthHandler) createLeaseConnection(ctx context.Context, provider, name, dataDir string) (string, error) {
 	connID := provider + "-lease-" + randomString(12)
 	data, err := json.Marshal(map[string]any{"mcodeDataDir": dataDir})
@@ -181,8 +157,6 @@ func (h *OAuthHandler) createLeaseConnection(ctx context.Context, provider, name
 	return connID, nil
 }
 
-// readAll drains the request body. The dashboard sends a small JSON object,
-// so there is no streaming to preserve.
 func readAll(r *http.Request) []byte {
 	if r.Body == nil {
 		return nil
@@ -194,7 +168,6 @@ func readAll(r *http.Request) []byte {
 	return body
 }
 
-// asLeaseError reports whether err is a broker-reported lease failure.
 func asLeaseError(err error, target **mcodelease.AuthLeaseError) bool {
 	return errors.As(err, target)
 }

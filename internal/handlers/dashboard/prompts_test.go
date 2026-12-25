@@ -12,9 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// newPromptTemplatesDashboard builds a DashboardHandler over a database that
-// carries the prompt_templates table, plus a router mounting the prompt
-// endpoints the way SetupRoutes does.
 func newPromptTemplatesDashboard(t *testing.T) (*DashboardHandler, http.Handler) {
 	t.Helper()
 	conn, err := db.OpenDatabase(t.TempDir() + "/prompt-templates.sqlite")

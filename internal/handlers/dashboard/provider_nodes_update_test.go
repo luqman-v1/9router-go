@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// setupNodeTestDB extends the shared dashboard schema with the providerNodes
-// table the node handlers read/write.
 func setupNodeTestDB(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	repo, cleanup := setupTestDB(t)

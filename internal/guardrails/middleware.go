@@ -11,17 +11,8 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// maxScanBody caps how much of a request body is read for scanning. A larger
-// body is forwarded unscanned rather than buffered without bound, so a hostile
-// client cannot make the gateway hold an arbitrarily large body in memory on
-// the guardrails path — and a request that is not inspected is still delivered
-// intact.
 const maxScanBody = 8 << 20 // 8 MiB
 
-// joinReadCloser reattaches the unread remainder of a request body to the
-// prefix already consumed for a size check, while keeping the original Close.
-// The server closes the body after the handler returns, so the wrapper must
-// forward that call rather than swallow it.
 type joinReadCloser struct {
 	io.Reader
 	io.Closer
@@ -151,8 +142,6 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 	}
 }
 
-// apiKeyID reads the authenticated key id without importing the middleware
-// package's auth types into this package's public surface.
 func apiKeyID(r *http.Request) string {
 	if k := middleware.GetAuthenticatedApiKey(r); k != nil {
 		return k.ID
@@ -160,7 +149,6 @@ func apiKeyID(r *http.Request) string {
 	return ""
 }
 
-// itoa is strconv.Itoa without the import; the value is a body length.
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

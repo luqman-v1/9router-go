@@ -14,13 +14,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// applyJailbreak is the injection boundary for every chat request. These tests
-// pin the gate that matters: a model id with the toggle off (or no document)
-// passes through untouched, and an armed model gets the prompt before the
-// original content — in both wire formats — with the context flag set so the
-// Gemini path can add safetySettings. Keys are the ids /v1/models serves,
-// exactly as the client sends them: prefixes and suffixes are part of the key.
-
 func newTestRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

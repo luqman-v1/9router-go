@@ -2,16 +2,6 @@ package clientconfig
 
 import "fmt"
 
-// JSONC has no stdlib reader that reports byte offsets or keeps comments, so
-// the lexer here is written by hand. It is the smallest thing that satisfies
-// §3.3 of docs/specs/config-patch-spec.md: it knows when it is inside a string,
-// so the "//" of "https://…" is never mistaken for a comment.
-//
-// The lexer only classifies bytes; it never rewrites the document. A patch
-// replaces the byte range of exactly one literal and lets every other byte
-// through untouched, which is what keeps comments, key order, indentation and
-// trailing commas intact.
-
 type jsonKind int
 
 const (
@@ -27,8 +17,6 @@ const (
 	jComment
 )
 
-// jsonTok is one lexical token. Offsets are absolute byte positions, so a token
-// can be spliced without any line/column arithmetic.
 type jsonTok struct {
 	kind jsonKind
 	off  int
@@ -114,7 +102,6 @@ func scanJSONComment(src []byte, i int) (jsonKind, int, error) {
 	return 0, 0, fmt.Errorf("%w: lone '/' at offset %d", ErrParseFailure, i)
 }
 
-// scanJSONString returns the length of the literal including both quotes.
 func scanJSONString(src []byte, i int) (int, error) {
 	for j := i + 1; j < len(src); j++ {
 		switch src[j] {

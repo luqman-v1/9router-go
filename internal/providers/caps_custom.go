@@ -12,13 +12,8 @@ var (
 	capsCache   = make(map[unique.Handle[string]]Capabilities)
 )
 
-// capsCacheMax bounds capsCache the way tokenLimitsCacheMax bounds its
-// sibling: the cache is keyed by provider+model strings from client-controlled
-// request paths, so a scanner sending distinct ids must not grow it unbounded.
 const capsCacheMax = 20000
 
-// storeCapsCache inserts res under key, resetting the map wholesale at the
-// cap (the same guard caps_token_limits.go keeps on tokenLimitsCache).
 func storeCapsCache(key unique.Handle[string], res Capabilities) {
 	capsCacheMu.Lock()
 	if len(capsCache) >= capsCacheMax {
@@ -73,12 +68,6 @@ func SetCustomModelCaps(provider, model string, caps Capabilities) {
 	InvalidateCapabilitiesCache()
 }
 
-// staticCatalogOwnsModel reports whether the static registry catalog for
-// provider already lists model. GetProviderModels resolves provider aliases
-// itself ("ocz" finds the opencode-zen catalog), and a provider-qualified id
-// ("ocz/mimo-v2.6-flash-free") is matched by its bare id as well, mirroring the
-// two keys SetCustomModelCaps writes. A provider node prefix has no static
-// catalog, so nothing published under one is refused.
 func staticCatalogOwnsModel(provider, model string) bool {
 	ids := GetProviderModels(provider)
 	if len(ids) == 0 {
@@ -118,10 +107,6 @@ func ClearCustomModelCaps() {
 	InvalidateCapabilitiesCache()
 }
 
-// jailbreakNameMarkers are the tokens a model id carries when the model is
-// sold as uncensored. They are matched as a hyphen/underscore-delimited
-// segment, not a substring: "unrestricted" inside "unrestrictedly-fast" is a
-// false positive, and a bare "jail" is not a marker at all.
 var jailbreakNameMarkers = []string{
 	"uncensored",
 	"unrestricted",
@@ -132,9 +117,6 @@ var jailbreakNameMarkers = []string{
 	"nofilter",
 }
 
-// jailbreakNamePairs are two-token markers: the id spells them as two
-// hyphen-delimited segments ("no-filter"), so a single-segment comparison
-// never sees them. Both segments must be adjacent and in order.
 var jailbreakNamePairs = [][2]string{
 	{"no", "filter"},
 	{"no", "moderation"},

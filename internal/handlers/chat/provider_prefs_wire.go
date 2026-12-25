@@ -7,33 +7,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// takeProviderPreferences reads the provider object off a request body and
-// returns the body with that member removed, in one pass.
-//
-// An armed require_parameters also resolves the capability set the request
-// body carries, here rather than at each lane's own detection call: the
-// filter runs inside resolution and inside the combo fallback recursion,
-// neither of which holds the body, and the requirement has to reach both
-// cache keys as part of the steer. It is the only extra decode the feature
-// costs, and it is paid only by a request that asked for the filter — a
-// steer-less body still does no work beyond the presence scan it always did.
-//
-// The scan is token-level rather than a literal-byte precheck: a JSON key
-// may be written with escapes ("prov\u0069der") and still be the provider
-// member, and a byte precheck silently skips both the steer and the strip
-// for those bodies. jsontext name tokens compare unescaped, so the escaped
-// spelling is found. A body without the member is returned untouched — the
-// scan allocates nothing beyond the tokens it reads.
-
-// providerPreferencesWire is the decode shape for the provider object. It
-// embeds providerPreferences so every steer field decodes exactly once,
-// but shadows MaxPrice with the raw value: a malformed ceiling has to be
-// droppable on its own, without arming a zero cap and without aborting the
-// members decoded after it. The outer field wins over the embedded one —
-// it sits one level shallower — so the ceiling bytes land here and the
-// sibling fields land in the embedded struct, whichever order the client
-// wrote them in. jsontext.Value is the repo's raw-value carrier for this
-// (internal/db/aliases.go, internal/headroom/mcp.go).
 type providerPreferencesWire struct {
 	providerPreferences
 	// MaxPrice holds the raw max_price value, decoded separately by
@@ -75,9 +48,6 @@ func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
 	return prefs, spliceWithoutProvider(body)
 }
 
-// parseProviderPreferences reads the provider object off a request body.
-// Thin wrapper over takeProviderPreferences for callers that only need the
-// steer; see there for why the precheck is token-level.
 func parseProviderPreferences(body []byte) providerPreferences {
 	prefs, _ := takeProviderPreferences(body)
 	return prefs
@@ -99,9 +69,6 @@ func stripProviderPreferencesField(body []byte) []byte {
 	return spliceWithoutProvider(body)
 }
 
-// spliceWithoutProvider removes the top-level provider member from a body
-// already known to carry one. Presence was established by the caller's scan,
-// so this is the only pass over the body on a steered request.
 func spliceWithoutProvider(body []byte) []byte {
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.ReadToken()
@@ -150,17 +117,10 @@ func spliceWithoutProvider(body []byte) []byte {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 }
 
-// providerMemberValue reads the client-only provider steer member.
 func providerMemberValue(body []byte) (jsontext.Value, error) {
 	return topLevelMemberValue(body, providerPreferencesKey)
 }
 
-// topLevelMemberValue scans a body's top-level members and returns the raw
-// bytes of the named member's value, or nil when the body has no such
-// member. The scan writes nothing, so it is the cheap presence gate the
-// splice and the parse both run before doing any work. Name tokens compare
-// unescaped, which is what lets an escaped key spelling ("prov\u0069der")
-// be recognised as the member.
 func topLevelMemberValue(body []byte, key string) (jsontext.Value, error) {
 	// Fast path: a body with neither the literal key nor an escape sequence
 	// cannot name the member. Every escaped spelling of a key contains a \u

@@ -2,10 +2,6 @@ package translator
 
 import "context"
 
-// clientFormatCtxKey stores the wire format the calling client speaks, so the
-// executors can tell a /v1/responses caller from an OpenAI Chat Completions one
-// without another field on every request struct — the same trick
-// WithRequestedModel already plays for the echoed model.
 type clientFormatCtxKey struct{}
 
 // ClientFormat names a wire format the gateway accepts.
@@ -67,11 +63,6 @@ func NeedsResponsesBridge(ctx context.Context) bool {
 	return v
 }
 
-// customToolNamesCtxKey carries the freeform custom tools the client declared
-// in a Responses request, so the response bridge can replay their calls as
-// custom_tool_call_input. It travels in the context because the request
-// conversion that discovers them happens in the handler while the response
-// that needs them is produced in an executor.
 type customToolNamesCtxKey struct{}
 
 // WithCustomToolNames records the freeform custom tools of a Responses request.

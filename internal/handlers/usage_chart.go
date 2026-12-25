@@ -22,9 +22,6 @@ type chartBucket struct {
 	ByModel map[string]int64 `json:"byModel"`
 }
 
-// codenameFamilies maps opaque or proprietary codenames to the product family
-// they belong to (e.g. Qoder's qfmodel → qwen, dfmodel → deepseek). Ported from
-// 10router's CODENAME_FAMILIES so the chart legend shows one bar per product.
 var codenameFamilies = []struct {
 	name   string
 	family string
@@ -42,14 +39,8 @@ var codenameFamilies = []struct {
 	{"performance", "claude"},
 }
 
-// brandFamilies folds different product-line prefixes of one brand into a
-// single family (stepaudio → step), applied after the first-segment strip.
 var brandFamilies = map[string]string{"stepaudio": "step"}
 
-// modelFamilyName reduces a model id to its chart family. The rules mirror
-// 10router: strip a provider prefix, fold known codenames, drop a trailing
-// version run from the first hyphen segment (gpt-5.6-sol → gpt), and classify
-// custom-channel uuid prefixes as "other".
 func modelFamilyName(model string) string {
 	raw := strings.TrimSpace(model)
 	if raw == "" {
@@ -98,9 +89,6 @@ func hasHexPrefix(s string, n int) bool {
 	return count == n
 }
 
-// trimTrailingVersion drops a trailing numeric run (with optional dot groups)
-// from a family candidate: "gpt5" → "gpt", "qwen3.8" → "qwen". A purely
-// numeric segment is left intact instead of collapsing to "".
 func trimTrailingVersion(s string) string {
 	i := len(s)
 	for i > 0 {
@@ -156,14 +144,10 @@ func finalizeChartBuckets(buckets []chartBucket, maxFamilies int) {
 	}
 }
 
-// dayKeyFor is the UTC calendar key of a timestamp. usageDaily rows are keyed
-// by UTC day (see the chat usage writer), so the chart buckets by UTC too —
-// mixing a local key here would split one day's rollup across two buckets.
 func dayKeyFor(t time.Time) string {
 	return t.UTC().Format("2006-01-02")
 }
 
-// addFamily folds a row's tokens into a bucket's family map.
 func addFamily(byModel map[string]int64, model string, tokens int64) {
 	if tokens == 0 {
 		return
@@ -171,8 +155,6 @@ func addFamily(byModel map[string]int64, model string, tokens int64) {
 	byModel[modelFamilyName(model)] += tokens
 }
 
-// parseChartPeriod maps the ?period parameter onto a bucket kind and count.
-// It mirrors the dashboard presets; anything unrecognized falls back to 7d.
 func parseChartPeriod(raw string) (kind string, count int) {
 	switch raw {
 	case "today", "24h":
@@ -229,7 +211,6 @@ func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 	}
 }
 
-// hourlyChartBuckets builds count one-hour buckets from raw history rows.
 func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket {
 	buckets := make([]chartBucket, count)
 	for i := range buckets {
@@ -256,10 +237,6 @@ func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket
 	return buckets
 }
 
-// dailyChartBuckets builds one bucket per calendar day ending today. Totals
-// come from the usageDaily rollup; the per-family split comes from a range
-// scan of usageHistory over the same window (the rollup carries only totals).
-// count == 0 means "all recorded days", derived from the earliest daily row.
 func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 	dayRows, err := repo.GetUsageDailyRange(allUsageDays)
 	if err != nil {

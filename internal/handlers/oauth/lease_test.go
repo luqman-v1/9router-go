@@ -17,8 +17,6 @@ import (
 	"9router/proxy/internal/proxy/executor/mcodelease"
 )
 
-// leaseTestHandler boots the handler against a real temp database, so the
-// endpoints are exercised through the same repo the production router uses.
 func leaseTestHandler(t *testing.T) *OAuthHandler {
 	t.Helper()
 	dir := t.TempDir()
@@ -154,7 +152,7 @@ func TestFindLeaseConnectionDistinguishesAuthType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	if err := h.Repo.CreateProviderConnectionFull(context.Background(), 
+	if err := h.Repo.CreateProviderConnectionFull(context.Background(),
 		"minimax-code-key-1", "minimax-code", "api_key", "Stored Key", nil, string(keyData),
 	); err != nil {
 		t.Fatalf("seed key connection: %v", err)
@@ -166,7 +164,7 @@ func TestFindLeaseConnectionDistinguishesAuthType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	if err := h.Repo.CreateProviderConnectionFull(context.Background(), 
+	if err := h.Repo.CreateProviderConnectionFull(context.Background(),
 		"minimax-code-lease-1", "minimax-code", "mcode-lease", "Desktop App", nil, string(leaseData),
 	); err != nil {
 		t.Fatalf("seed lease connection: %v", err)

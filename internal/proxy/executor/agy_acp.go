@@ -351,9 +351,6 @@ func jsonError(msg string) []byte {
 	return b
 }
 
-// seedToolResults maps tool names to their prior results from the OpenAI
-// message history, so a multi-turn tool call gets the real data instead of an
-// "awaiting result" placeholder.
 func seedToolResults(messages []agy.ChatMessage) map[string]string {
 	byID := map[string]string{}
 	byName := map[string]string{}

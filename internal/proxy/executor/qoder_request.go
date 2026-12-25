@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/providers"
 )
 
 // Qoder chat payload — port of open-sse/executors/qoder.js: extractText,
@@ -26,10 +27,6 @@ import (
 // to the model's own max_output_tokens and the client's request.
 const qoderDefaultMaxTokens = 32_768
 
-// qoderSystemRole and qoderDeveloperRole carry system instructions in OpenAI
-// requests. Qoder's agent_chat_generation rejects role:developer (400
-// invalid_parameter) and ignores top-level system on format=openai models,
-// reading system instructions from a leading role:system entry in messages.
 const (
 	qoderSystemRole    = "system"
 	qoderDeveloperRole = "developer"
@@ -139,7 +136,7 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 		"model_config": qoderChatModelConfig(modelConfig),
 		"business": map[string]any{
 			"product":  "cli",
-			"version":  "1.0.0",
+			"version":  providers.QoderCLIVersion(),
 			"type":     "agent",
 			"stage":    "start",
 			"id":       uuid.NewString(),
@@ -155,7 +152,6 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 	return qoderBuiltChat{QoderKey: qoderKey, Payload: payload, ModelConfig: modelConfig}, nil
 }
 
-// orEmptySlice keeps a nil tools array marshalling as [] rather than null.
 func orEmptySlice(items []any) []any {
 	if items == nil {
 		return []any{}

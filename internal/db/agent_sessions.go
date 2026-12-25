@@ -11,11 +11,6 @@ import (
 	"time"
 )
 
-// Per-agent-session usage aggregation (issue #2710, port of OmniRoute
-// lib/db/agentSessions.ts): one aggregate row per coding-agent session.
-// recordAgentSessionTx runs INSIDE WriteUsageBundle's transaction, so a usage
-// row and its session counters always move together.
-
 // AgentSessionIdleWindow is how far back a request without a client session id
 // joins the key's most recent anonymous session; older ones start a new
 // session. (OmniRoute AGENT_SESSION_IDLE_WINDOW_MS.)
@@ -88,8 +83,6 @@ func AgentSessionRowID(clientKey, clientSessionID string) string {
 	return "as_" + hex.EncodeToString(h[:])[:32]
 }
 
-// newAgentSessionRowID mints the id of a session created by the idle-window
-// join, which has no client-side id to fingerprint.
 func newAgentSessionRowID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -123,8 +116,6 @@ ON CONFLICT(id) DO UPDATE SET
 	last_model = COALESCE(excluded.last_model, agent_sessions.last_model),
 	last_connection_id = COALESCE(excluded.last_connection_id, agent_sessions.last_connection_id)`
 
-// findIdleWindowSessionTx returns the id of the key's most recent anonymous
-// session (client_session_id IS NULL) seen within the idle window, or "".
 func findIdleWindowSessionTx(ctx context.Context, tx *sql.Tx, clientKey, cutoff string) (string, error) {
 	var id string
 	err := tx.QueryRowContext(ctx,
@@ -139,11 +130,6 @@ func findIdleWindowSessionTx(ctx context.Context, tx *sql.Tx, clientKey, cutoff 
 	return id, err
 }
 
-// recordAgentSessionTx resolves the request's session and upserts its
-// counters. tx is the caller's transaction (WriteUsageBundle's), so the
-// session counters commit atomically with the usage row — a rolled-back
-// bundle never leaves a session row behind, and a dedup no-op never double
-// counts.
 func recordAgentSessionTx(ctx context.Context, tx *sql.Tx, s AgentSessionUpsert) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := ""
@@ -192,7 +178,6 @@ func nullableText(v string) any {
 	return v
 }
 
-// agentSessionSortColumns maps the list endpoint's sort names to SQL columns.
 var agentSessionSortColumns = map[string]string{
 	"lastSeen":  "last_seen_at",
 	"firstSeen": "first_seen_at",
@@ -201,8 +186,6 @@ var agentSessionSortColumns = map[string]string{
 	"cost":      "cost",
 }
 
-// ListAgentSessions returns one page of the agent-session aggregate for the
-// dashboard. The filter's absent fields do not filter.
 func (r *Repo) ListAgentSessions(ctx context.Context, f AgentSessionFilter) ([]AgentSessionRow, int, error) {
 	where := ""
 	args := []any{}

@@ -15,8 +15,6 @@ import (
 	"testing"
 )
 
-// withGzipTargetHost points the eligibility gate at an httptest server, the Go
-// form of OmniRoute's ANTHROPIC_URL test seam.
 func withGzipTargetHost(t *testing.T, rawURL string) {
 	t.Helper()
 	u, err := url.Parse(rawURL)
@@ -28,7 +26,6 @@ func withGzipTargetHost(t *testing.T, rawURL string) {
 	t.Cleanup(func() { gzipTargetHost, gzipAllowLoopbackPort = previousHost, previousPort })
 }
 
-// gzipTestServer records what it received and answers with status.
 type gzipTestServer struct {
 	*httptest.Server
 	gotEncoding string
@@ -55,7 +52,6 @@ func newGzipTestServer(t *testing.T, status int, headers map[string]string, body
 	return rec
 }
 
-// bigBody is a JSON body comfortably over the 4096-byte threshold.
 func bigBody(t *testing.T) []byte {
 	t.Helper()
 	pad := strings.Repeat("x", 8192)

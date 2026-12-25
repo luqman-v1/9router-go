@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// goDownloadFlood builds the fresh-tree wall of `go: downloading` lines a
-// `go build`/`go mod download` prints, one distinct module per line.
 func goDownloadFlood(n int) string {
 	var sb strings.Builder
 	for i := 0; i < n; i++ {

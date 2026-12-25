@@ -10,19 +10,8 @@ import (
 	"time"
 )
 
-// Validation for the two governance columns that carry a resale contract:
-// apiKeys.expiresAt (when the contract ends) and apiKeys.metadata (who pays
-// what, for how long). Both are written by HandleUpdateApiKey and read back by
-// the dashboard, so a value that cannot be interpreted is refused at the write
-// rather than stored and discovered later.
-
-// maxAPIKeyMetadataBytes bounds the resale metadata blob. It is returned with
-// every /api/keys listing and rendered in the dashboard dialog, so an unbounded
-// blob would ride along on every call.
 const maxAPIKeyMetadataBytes = 2048
 
-// Bounds on the individual metadata fields. priceCents is a count of cents, so
-// it stays a whole number far inside the range a float64 represents exactly.
 const (
 	maxMetadataCustomerIDLen = 128
 	maxMetadataTextLen       = 500
@@ -39,22 +28,10 @@ const (
 	maxMetadataAllowedConnections = 64
 )
 
-// metadataBillingCycles is the accepted vocabulary for a contract's billing
-// cycle. An unknown cycle would never match a renewal calculation, so it is
-// refused here rather than stored as a string only its author understands.
 var metadataBillingCycles = []string{"one-off", "monthly", "quarterly", "yearly"}
 
-// metadataScopesVocabulary is the accepted vocabulary for a key's behaviour
-// classes. lease:exclusive puts a key in the exclusive-connection-lease
-// class (internal/handlers/chat/exclusive_lease.go); an unknown scope would
-// never match a gate, so it is refused rather than stored.
 var metadataScopesVocabulary = []string{"lease:exclusive"}
 
-// metadataFieldRules maps every accepted metadata key to the rule its value
-// must satisfy. An unknown key is refused instead of stored: this blob is
-// the resale bookkeeping, and a typo ("customerID", "pricecent") would
-// silently drop a key out of the revenue report instead of failing where an
-// operator can see it.
 var metadataFieldRules = map[string]func(value any) error{
 	"customerId":         metadataString(maxMetadataCustomerIDLen),
 	"contact":            metadataString(maxMetadataTextLen),
@@ -65,8 +42,6 @@ var metadataFieldRules = map[string]func(value any) error{
 	"allowedConnections": metadataAllowedConnections,
 }
 
-// validateAPIKeyMetadata accepts the blob stored on a key, or returns the reason
-// to refuse it. An empty value is a deliberate clear.
 func validateAPIKeyMetadata(meta string) error {
 	if meta == "" {
 		return nil
@@ -96,7 +71,6 @@ func validateAPIKeyMetadata(meta string) error {
 	return nil
 }
 
-// metadataString requires a non-empty string within maxLen bytes.
 func metadataString(maxLen int) func(any) error {
 	return func(value any) error {
 		s, ok := value.(string)
@@ -113,9 +87,6 @@ func metadataString(maxLen int) func(any) error {
 	}
 }
 
-// metadataPriceCents requires a whole, non-negative amount. A fractional amount
-// is refused rather than rounded: the operator typed a price, and changing it by
-// a cent behind their back is worse than asking again.
 func metadataPriceCents(value any) error {
 	cents, ok := value.(float64)
 	if !ok || math.IsNaN(cents) || math.IsInf(cents, 0) || math.Trunc(cents) != cents {
@@ -127,7 +98,6 @@ func metadataPriceCents(value any) error {
 	return nil
 }
 
-// metadataBillingCycle requires one of the known cycles.
 func metadataBillingCycle(value any) error {
 	s, ok := value.(string)
 	if !ok {
@@ -139,7 +109,6 @@ func metadataBillingCycle(value any) error {
 	return nil
 }
 
-// metadataScopes requires a non-empty array of known scope names.
 func metadataScopes(value any) error {
 	list, ok := value.([]any)
 	if !ok || len(list) == 0 {
@@ -154,8 +123,6 @@ func metadataScopes(value any) error {
 	return nil
 }
 
-// metadataAllowedConnections requires a non-empty array of connection ids,
-// bounded by maxMetadataAllowedConnections.
 func metadataAllowedConnections(value any) error {
 	list, ok := value.([]any)
 	if !ok || len(list) == 0 {
@@ -173,12 +140,6 @@ func metadataAllowedConnections(value any) error {
 	return nil
 }
 
-// validateAPIKeyExpiry accepts the contract end date written on a key, or
-// returns the reason to refuse it. An empty value means "no expiry".
-//
-// The format is load-bearing: the auth middleware enforces an expiry with
-// time.Parse(time.RFC3339, ...) and skips a value that fails to parse, so a
-// mistyped timestamp used to be stored as a contract that never ends.
 func validateAPIKeyExpiry(expiresAt string) error {
 	if expiresAt == "" {
 		return nil
@@ -189,8 +150,6 @@ func validateAPIKeyExpiry(expiresAt string) error {
 	return nil
 }
 
-// errValue is a validation failure whose message is returned verbatim in the 400
-// body. It is the general counterpart of errNegative, which predates it.
 type errValue string
 
 func (e errValue) Error() string { return string(e) }

@@ -69,8 +69,6 @@ func (r *FallbackAttemptRecorder) Snapshot() []FallbackAttempt {
 	return out
 }
 
-// RecordDecisionFactor appends one dispatch-time routing factor, guarded like
-// the attempts it sits beside.
 func (r *FallbackAttemptRecorder) RecordDecisionFactor(f RouteDecisionFactor) {
 	if r == nil {
 		return
@@ -80,7 +78,6 @@ func (r *FallbackAttemptRecorder) RecordDecisionFactor(f RouteDecisionFactor) {
 	r.decision = append(r.decision, f)
 }
 
-// routeDecisionSnapshot copies the recorded dispatch factors, nil when none.
 func (r *FallbackAttemptRecorder) routeDecisionSnapshot() []RouteDecisionFactor {
 	if r == nil {
 		return nil

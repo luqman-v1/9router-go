@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// longRequest builds a conversation of turns alternating user and assistant,
-// each `width` characters wide.
 func longRequest(turns, width int, budget map[string]any) []byte {
 	msgs := make([]map[string]any, 0, turns)
 	for i := range turns {
@@ -27,7 +25,6 @@ func longRequest(turns, width int, budget map[string]any) []byte {
 	return out
 }
 
-// tokensOf measures a decoded body the way the ceiling measures it.
 func tokensOf(t *testing.T, body []byte) int {
 	t.Helper()
 	var req map[string]any
@@ -104,8 +101,16 @@ func TestContextLimitRefusesARequestThatCannotFit(t *testing.T) {
 	// One user message far wider than the whole ceiling: there is no history
 	// to drop, so no trim can bring it under.
 	body := longRequest(1, 400000, nil)
-	if _, err := applyKeyContextLimit(body, 20000, 200000, 4096); err == nil {
+	_, err := applyKeyContextLimit(body, 20000, 200000, 4096)
+	if err == nil {
 		t.Fatal("an untrimmable request over the ceiling was accepted")
+	}
+	// Preserve the conventional prompt-too-long prefix for clients.
+	if !strings.HasPrefix(err.Error(), "prompt is too long: ") {
+		t.Errorf("refusal %q does not open with the phrase clients match to compact", err.Error())
+	}
+	if !strings.Contains(err.Error(), "> 15904 maximum") {
+		t.Errorf("refusal %q does not name the effective input budget", err.Error())
 	}
 }
 
@@ -291,7 +296,30 @@ func TestContextLimitWithoutACeilingLeavesTheBodyAlone(t *testing.T) {
 	}
 }
 
-// middlewareTokens measures a decoded body with the limiter's own estimator.
 func middlewareTokens(req map[string]any) int {
 	return middleware.EstimatePromptTokensFromMap(req)
+}
+
+func TestContextLimitReportsEffectiveInputBudget(t *testing.T) {
+	tests := []struct {
+		name                              string
+		limit, modelWindow, output, width int
+		want                              string
+	}{
+		{"output reservation", 20000, 200000, 4096, 68000, "> 15904 maximum"},
+		{"model window binds", 30000, 20000, 4096, 68000, "> 15904 maximum"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := longRequest(1, tt.width, nil)
+			used := tokensOf(t, body)
+			if used <= 15904 || used >= 20000 {
+				t.Fatalf("test input %d must be between input budget and window", used)
+			}
+			_, err := applyKeyContextLimit(body, tt.limit, tt.modelWindow, tt.output)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
 }

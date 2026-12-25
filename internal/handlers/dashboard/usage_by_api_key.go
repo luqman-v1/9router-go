@@ -70,11 +70,6 @@ type UsageByAPIKeyTotals struct {
 	Cost             float64 `json:"cost"`
 }
 
-// HandleGetUsageByAPIKey handles GET /api/usage/api-keys.
-//
-// The window is the `period` parameter the rest of the Usage page uses,
-// resolved through analyticsrange so this panel and the Overview cannot
-// disagree about what "7d" means.
 func (h *DashboardHandler) HandleGetUsageByAPIKey(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("period")
 	win := analyticsrange.Resolve(raw, time.Now())
@@ -134,7 +129,6 @@ func (h *DashboardHandler) HandleGetUsageByAPIKey(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// usageClientKeyInfo is what the panel needs to name a masked ledger row.
 type usageClientKeyInfo struct {
 	id      string
 	name    string
@@ -142,20 +136,12 @@ type usageClientKeyInfo struct {
 	active  bool
 }
 
-// usageClientKeyIndex resolves a masked ledger row to the key it belongs to.
-//
-// The ledger stores the masked form of the key the caller presented, so the
-// lookup is by mask. The suffix index is the fallback for a row whose mask
-// does not match the stored one — a key whose secret was rotated, or a row
-// written before the mask format changed — and the last four characters are
-// the part that tells two keys of the same machine apart.
 type usageClientKeyIndex struct {
 	byMask    map[string]usageClientKeyInfo
 	bySuffix  map[string]usageClientKeyInfo
 	ambiguous map[string]bool
 }
 
-// lookup finds the key a masked ledger row belongs to.
 func (m usageClientKeyIndex) lookup(mask string) (usageClientKeyInfo, bool) {
 	if info, ok := m.byMask[mask]; ok {
 		return info, true
@@ -170,7 +156,6 @@ func (m usageClientKeyIndex) lookup(mask string) (usageClientKeyInfo, bool) {
 	return usageClientKeyInfo{}, false
 }
 
-// resolveUsageClientKeys reads the key rows and indexes them by mask.
 func (h *DashboardHandler) resolveUsageClientKeys() usageClientKeyIndex {
 	index := usageClientKeyIndex{
 		byMask:    map[string]usageClientKeyInfo{},
@@ -228,8 +213,6 @@ func (h *DashboardHandler) resolveUsageClientKeys() usageClientKeyIndex {
 	return index
 }
 
-// keyTail returns the last four characters of a key or a masked key, which is
-// the part that tells two keys of the same machine apart.
 func keyTail(key string) string {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" || trimmed == "***" {
@@ -241,8 +224,6 @@ func keyTail(key string) string {
 	return handlerutil.RuneSuffix(trimmed, 4)
 }
 
-// apiKeyLabel returns the key's name, falling back to the masked key so a row
-// without a name still reads as something a person can recognize.
 func apiKeyLabel(name, display, ledgerMask string) string {
 	if strings.TrimSpace(name) != "" {
 		return strings.TrimSpace(name)
@@ -253,7 +234,6 @@ func apiKeyLabel(name, display, ledgerMask string) string {
 	return ledgerMask
 }
 
-// apiKeyName returns the key's label, or an empty string when it has none.
 func apiKeyName(name *string) string {
 	if name == nil {
 		return ""
@@ -261,7 +241,6 @@ func apiKeyName(name *string) string {
 	return strings.TrimSpace(*name)
 }
 
-// apiKeyDisplayOf returns the masked key in the API keys page's own form.
 func apiKeyDisplayOf(k *models.APIKey) string {
 	if k.KeyDisplay != nil && *k.KeyDisplay != "" {
 		return *k.KeyDisplay
@@ -272,8 +251,6 @@ func apiKeyDisplayOf(k *models.APIKey) string {
 	return keikey.Mask(k.Key)
 }
 
-// sortUsageByAPIKey orders the rows by spend, heaviest first, with the key
-// name as the tiebreak so the order is stable across refreshes.
 func sortUsageByAPIKey(items []UsageByAPIKeyItem) {
 	sort.SliceStable(items, func(a, b int) bool {
 		x, y := items[a], items[b]

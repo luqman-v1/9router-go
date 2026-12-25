@@ -14,12 +14,8 @@ import (
 //
 // Port of open-sse/providers/visionPatterns.js.
 
-// nameSep is the set of separators that can bound a modality word in a model id.
 const nameSep = "[-_/:.]"
 
-// notVisionName matches image GENERATION, video generation, and non-chat models
-// that also carry modality words but take no image input. Checked first so they
-// can never match.
 var notVisionName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`(^|` + nameSep + `)(image|img)(` + nameSep + `|$)`,
 	"stable-image", "gen[0-9]_image", "nanobanana", "imagine",
@@ -28,9 +24,6 @@ var notVisionName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	"tts", "stt", "whisper", "voice", "speech", "audio",
 }, "|"))
 
-// visionName matches explicit modality words plus the "<digit>v" suffix vendors
-// use for vision variants (glm-4.6v, glm-5v-turbo). The digit-v branch
-// requires a dotted version so the never-shipped `gpt-4v` cannot match.
 var visionName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`(^|` + nameSep + `)(vision|vl|vlm|multimodal|omni|visual)(` + nameSep + `|$)`,
 	`[0-9]\.[0-9]+v(` + nameSep + `|$)`,
@@ -38,8 +31,6 @@ var visionName = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	"(^|[-_/:.])(llava|pixtral|internvl|cogvlm|minicpm-v|moondream|idefics|fuyu)",
 }, "|"))
 
-// looksLikeVisionModel reports whether a model id looks like a vision model by
-// name signal alone.
 func looksLikeVisionModel(modelID string) bool {
 	if modelID == "" {
 		return false

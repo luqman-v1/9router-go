@@ -26,7 +26,6 @@ var freebuffAdClient = &http.Client{
 	Timeout:   freebuffAdsTimeout,
 }
 
-// freebuffCreative is the renderable part of a Freebuff ad.
 type freebuffCreative struct {
 	Title       string `json:"title,omitempty"`
 	Body        string `json:"body,omitempty"`
@@ -36,7 +35,6 @@ type freebuffCreative struct {
 	BrandColor  string `json:"brandColor,omitempty"`
 }
 
-// freebuffAd is one ad served by POST /api/v1/ads.
 type freebuffAd struct {
 	AdID      string           `json:"adId"`
 	ClickURL  string           `json:"clickUrl,omitempty"`

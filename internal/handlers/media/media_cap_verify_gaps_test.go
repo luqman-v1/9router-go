@@ -19,10 +19,6 @@ import (
 // image fields, a request over the sum cap but under every other one, and an
 // upstream allowed to rewrite the usage numbers the gateway itself measured.
 
-// noFilenamePart builds a body whose media part is named like a media field but
-// carries no `filename=` attribute. The part media type is a parameter so the
-// filename-less bypass can be exercised on audio while the per-item cap — which
-// exempts audio — is exercised on an image.
 func noFilenamePart(t *testing.T, model string, payload []byte, partType string) (*bytes.Buffer, string) {
 	t.Helper()
 	buf := &bytes.Buffer{}

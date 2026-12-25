@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// newPromptTemplatesHandler builds a handler over a database that carries the
-// prompt_templates table (issue #2706).
 func newPromptTemplatesHandler(t *testing.T) (*ChatHandler, *db.Repo) {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

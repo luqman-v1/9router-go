@@ -26,16 +26,8 @@ var ErrApiKeyImportConflict = errors.New("api key import conflict")
 // secret or an id that is not a UUID. The handler maps it to 400.
 var ErrApiKeyImportInvalid = errors.New("api key import invalid")
 
-// apiKeyImportPattern is the accepted secret shape: the `sk-` prefix followed
-// by 29..253 characters of the key alphabet, so 32..256 characters in total,
-// with no whitespace and no newline. Anchored at both ends, so a trailing
-// newline pasted with the key is refused rather than silently trimmed into a
-// secret the caller does not hold.
 var apiKeyImportPattern = regexp.MustCompile(`^sk-[A-Za-z0-9_-]{29,253}$`)
 
-// reservedApiKeyEnv is the operator's own key, injected through the
-// environment. It is never a database row, so importing it would create a
-// second credential the operator cannot see or revoke.
 const reservedApiKeyEnv = "9ROUTER_API_KEY"
 
 // ImportApiKeyParams is one import request. ID is optional: an empty one mints
@@ -61,14 +53,6 @@ type ImportApiKeyResult struct {
 	Key     *models.APIKey
 }
 
-// ImportApiKey inserts a client API key idempotently.
-//
-// The contract an importer needs is "apply this key, and applying it twice
-// changes nothing": a row that already holds the id is returned untouched when
-// the supplied secret is the one it holds, and refused when it is not. A
-// duplicate secret without a matching id is always a conflict (409). The
-// secret is checked against the row's argon2id verifier, its plaintext column
-// and its lookup hash; the stored hash columns are never rewritten.
 func (r *Repo) ImportApiKey(ctx context.Context, p ImportApiKeyParams) (ImportApiKeyResult, error) {
 	if r == nil || r.db == nil {
 		return ImportApiKeyResult{}, fmt.Errorf("import api key: nil repo")
@@ -103,10 +87,6 @@ func (r *Repo) ImportApiKey(ctx context.Context, p ImportApiKeyParams) (ImportAp
 	return result, nil
 }
 
-// importApiKeyTx runs the whole import inside one transaction: the id lookup,
-// the secret lookup, the insert and the allowlist write either all land or none
-// do, so a concurrent import can never observe a half-applied key. The stored
-// row is read back before the commit and returned to the caller.
 func (r *Repo) importApiKeyTx(ctx context.Context, tx *sql.Tx, id string, p ImportApiKeyParams) (ImportApiKeyResult, *models.APIKey, error) {
 	// The id decides first: a row already holding it either authenticates the
 	// supplied secret, which is the idempotent answer, or it does not, which is
@@ -146,9 +126,6 @@ func (r *Repo) importApiKeyTx(ctx context.Context, tx *sql.Tx, id string, p Impo
 	return ImportApiKeyResult{Created: true}, stored, nil
 }
 
-// importExisting answers the idempotent case: the row is returned exactly as
-// stored, so a retry rewrites neither the secret nor a name or allowlist the
-// operator may have changed since.
 func (r *Repo) importExisting(ctx context.Context, tx *sql.Tx, id string) (ImportApiKeyResult, *models.APIKey, error) {
 	stored, err := r.importReadBack(ctx, tx, id)
 	if err != nil {
@@ -157,11 +134,6 @@ func (r *Repo) importExisting(ctx context.Context, tx *sql.Tx, id string) (Impor
 	return ImportApiKeyResult{Created: false}, stored, nil
 }
 
-// importRowHoldsKey reports whether a stored row authenticates the supplied
-// secret. A row carrying an argon2id verifier is confirmed with it; otherwise
-// the plaintext column answers, and a row with neither is confirmed only by a
-// matching lookup hash. A row that cannot be confirmed is a mismatch, never a
-// match.
 func importRowHoldsKey(storedKey string, storedHash, storedLookup sql.NullString, key string) bool {
 	if storedHash.Valid && storedHash.String != "" {
 		return keikey.Verify(key, storedHash.String)
@@ -172,10 +144,6 @@ func importRowHoldsKey(storedKey string, storedHash, storedLookup sql.NullString
 	return storedLookup.Valid && storedLookup.String != "" && storedLookup.String == keikey.LookupHash(key)
 }
 
-// importLookupSecret returns the id of the row the secret already identifies,
-// or "" when it identifies none. The lookup hash is the indexed identity of a
-// hashed row and the plaintext column the identity of a legacy one, so both are
-// checked in one statement.
 func importLookupSecret(ctx context.Context, tx *sql.Tx, key string) (string, error) {
 	var id string
 	err := tx.QueryRowContext(ctx,
@@ -191,9 +159,6 @@ func importLookupSecret(ctx context.Context, tx *sql.Tx, key string) (string, er
 	return "", nil
 }
 
-// importInsertRow writes the new row with the secret hashed, the plaintext
-// column holding the hashed-row sentinel, and the allowlist in the same
-// transaction.
 func (r *Repo) importInsertRow(ctx context.Context, tx *sql.Tx, id string, p ImportApiKeyParams) (*models.APIKey, error) {
 	verifier, err := keikey.Hash(p.Key)
 	if err != nil {
@@ -238,9 +203,6 @@ func (r *Repo) importInsertRow(ctx context.Context, tx *sql.Tx, id string, p Imp
 	return r.importReadBack(ctx, tx, id)
 }
 
-// importInsertAllowlist writes the optional per-key allowlist, trimmed and
-// deduplicated the way SetAllowedModels does it. An empty list writes nothing,
-// which leaves the allow-everything default in place.
 func importInsertAllowlist(ctx context.Context, tx *sql.Tx, id string, allowed []string, now string) error {
 	seen := make(map[string]bool, len(allowed))
 	for _, m := range allowed {
@@ -259,8 +221,6 @@ func importInsertAllowlist(ctx context.Context, tx *sql.Tx, id string, allowed [
 	return nil
 }
 
-// importReadBack loads the stored row through the shared column list, so the
-// caller sees exactly what a later GET would report.
 func (r *Repo) importReadBack(ctx context.Context, tx *sql.Tx, id string) (*models.APIKey, error) {
 	var k models.APIKey
 	withAdditive := r.additiveColumnsPresent()

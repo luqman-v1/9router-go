@@ -275,8 +275,6 @@ func TestHandleImages_CloudflareFlux2WithReferenceImage(t *testing.T) {
 	}
 }
 
-// multipartFields reads a multipart body from a mock request and returns its
-// named parts.
 func multipartFields(t *testing.T, r *http.Request) map[string]string {
 	t.Helper()
 	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

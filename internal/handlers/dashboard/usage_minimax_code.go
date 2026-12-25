@@ -37,11 +37,6 @@ const (
 	miniMaxCodeAppID       = "3001"
 )
 
-// miniMaxCodeSite is one mcode site's account and platform hosts.
-//
-// The China site is the odd one: its chat host is agent.minimax.cn, but the
-// account API lives on agent.minimaxi.com. Sign-ins are per site, so the two
-// are never cross-felled (AGENTS.md §3.A).
 type miniMaxCodeSite struct {
 	agent    string
 	platform string
@@ -72,10 +67,6 @@ var errMiniMaxCodeRefused = errors.New("MiniMax Code sign-in refused")
 // the single-use refresh token on it would be wrong.
 var errMiniMaxCodeUnauthorized = errors.New("MiniMax Code sign-in unauthorized")
 
-// miniMaxCodeRefusalError carries the HTTP status of a 401/403 refusal so the
-// check-in hook can tell a 401 (renew) from a 403 (fail) without parsing the
-// message. It satisfies errors.Is for errMiniMaxCodeRefused always, and for
-// errMiniMaxCodeUnauthorized only on a 401.
 type miniMaxCodeRefusalError struct {
 	status int
 	what   string
@@ -89,12 +80,8 @@ func (e *miniMaxCodeRefusalError) Is(target error) bool {
 	return target == errMiniMaxCodeRefused || (e.status == http.StatusUnauthorized && target == errMiniMaxCodeUnauthorized)
 }
 
-// accountRefused reports whether err means the sign-in was refused.
 func accountRefused(err error) bool { return errors.Is(err, errMiniMaxCodeRefused) }
 
-// fetchMiniMaxCodeUsage reads credits, plan and M Plan windows for one
-// connection, returning the normalized {plan, quotas} shape the dashboard
-// parser consumes.
 func fetchMiniMaxCodeUsage(ctx context.Context, provider, accessToken, userID string) usageResult {
 	site, ok := miniMaxCodeSites[provider]
 	if !ok || strings.TrimSpace(accessToken) == "" {
@@ -152,9 +139,6 @@ func fetchMiniMaxCodeUsage(ctx context.Context, provider, accessToken, userID st
 	return result
 }
 
-// miniMaxCodeFailure turns a failure into the shape the route's auth-expired
-// check recognises, so a refused sign-in force-refreshes and retries once
-// instead of being shown as a dead panel.
 func miniMaxCodeFailure(err error) usageResult {
 	if accountRefused(err) {
 		return usageResult{message: fmt.Sprintf("MiniMax Code sign-in expired — unauthorized, please re-authorize (%v)", err)}
@@ -162,14 +146,12 @@ func miniMaxCodeFailure(err error) usageResult {
 	return usageResult{message: err.Error()}
 }
 
-// miniMaxCodeIdentity is who the account is, best-effort.
 type miniMaxCodeIdentity struct {
 	realUserID string
 	email      string
 	name       string
 }
 
-// miniMaxCodeIdentityOf reads the account's identity from the signed API.
 func miniMaxCodeIdentityOf(ctx context.Context, site miniMaxCodeSite, access string) (miniMaxCodeIdentity, error) {
 	env, err := miniMaxCodeAccountCall(ctx, site, "/v1/api/user/info", access, "", nil, "account")
 	if err != nil {
@@ -197,7 +179,6 @@ func miniMaxCodeIdentityOf(ctx context.Context, site miniMaxCodeSite, access str
 	}, nil
 }
 
-// miniMaxCodePlan is the account's plan and credits.
 type miniMaxCodePlan struct {
 	hasTokenPlan bool
 	hasPlanKnown bool
@@ -207,8 +188,6 @@ type miniMaxCodePlan struct {
 	expiresAt    float64
 }
 
-// miniMaxCodeReadPlan reads the account's own workspace (type 0) and then the
-// membership API, merging the two the way MiniMax Code does.
 func miniMaxCodeReadPlan(ctx context.Context, site miniMaxCodeSite, access, userID string) (miniMaxCodePlan, error) {
 	ws, wsFound, err := miniMaxCodeOwnWorkspace(ctx, site, access, userID)
 	if err != nil {
@@ -232,13 +211,11 @@ func miniMaxCodeReadPlan(ctx context.Context, site miniMaxCodeSite, access, user
 	return ws.plan, nil
 }
 
-// ownWorkspace is the account's workspace entry.
 type ownWorkspace struct {
 	workspaceID any
 	plan        miniMaxCodePlan
 }
 
-// miniMaxCodeOwnWorkspace finds the account's own workspace (workspace_type 0).
 func miniMaxCodeOwnWorkspace(ctx context.Context, site miniMaxCodeSite, access, userID string) (ownWorkspace, bool, error) {
 	env, err := miniMaxCodeAccountCall(ctx, site, "/matrix/api/v1/user/get_user_extra_info", access, userID, map[string]any{}, "workspace")
 	if err != nil {
@@ -273,8 +250,6 @@ func miniMaxCodeOwnWorkspace(ctx context.Context, site miniMaxCodeSite, access, 
 	return ownWorkspace{}, false, nil
 }
 
-// miniMaxCodeMembershipInfo reads the membership API, optionally scoped to a
-// workspace.
 func miniMaxCodeMembershipInfo(ctx context.Context, site miniMaxCodeSite, access, userID string, workspaceID any) (miniMaxCodePlan, error) {
 	body := map[string]any{}
 	if workspaceID != nil {
@@ -287,18 +262,10 @@ func miniMaxCodeMembershipInfo(ctx context.Context, site miniMaxCodeSite, access
 	return parseMiniMaxCodeMembership(env), nil
 }
 
-// miniMaxCodeAccountCall performs one signed account-API request and checks the
-// answer's own status envelope.
 func miniMaxCodeAccountCall(ctx context.Context, site miniMaxCodeSite, path, access, userID string, body map[string]any, what string) (map[string]any, error) {
 	return miniMaxCodeAccountCallQuery(ctx, site, path, access, userID, body, nil, what)
 }
 
-// miniMaxCodeAccountCallQuery sends one signed account call, with extra query
-// parameters merged over the mcode defaults and the China site's transport
-// fallback. A call that gets no HTTP answer at all (TLS/DNS/refused connection,
-// but not a timeout or cancellation) is retried once against agentFallback,
-// matching magpie's accountCall. Any HTTP status, business error or timeout is
-// an answer and is never sent twice.
 func miniMaxCodeAccountCallQuery(ctx context.Context, site miniMaxCodeSite, path, access, userID string, body map[string]any, extra url.Values, what string) (map[string]any, error) {
 	send := func(origin string) (int, []byte, error) {
 		s := site
@@ -337,8 +304,6 @@ func miniMaxCodeAccountCallQuery(ctx context.Context, site miniMaxCodeSite, path
 	return checkMiniMaxCodeEnvelope(env, what)
 }
 
-// checkMiniMaxCodeEnvelope rejects the answer's own status envelope, which
-// carries an error inside a 200.
 func checkMiniMaxCodeEnvelope(env map[string]any, what string) (map[string]any, error) {
 	if si := nestedMap(env, "statusInfo"); si != nil {
 		if code := usageNum(si["code"], 0); code != 0 {
@@ -356,18 +321,10 @@ func checkMiniMaxCodeEnvelope(env map[string]any, what string) (map[string]any, 
 	return env, nil
 }
 
-// signedMiniMaxCodeRequest builds a request of the account API as mcode signs
-// one: `yy` over the encoded path+query, the JSON body ("{}" for a GET) and
-// md5(now); `x-signature` over ts (and the body of a POST).
 func signedMiniMaxCodeRequest(site miniMaxCodeSite, path, access, userID string, body map[string]any, now time.Time) (string, map[string]string, string, []byte) {
 	return signedMiniMaxCodeRequestQuery(site, path, access, userID, body, nil, now)
 }
 
-// signedMiniMaxCodeRequestQuery is signedMiniMaxCodeRequest with extra query
-// parameters merged over the mcode defaults. The daily check-in asks as the
-// desktop client (device_platform web, is_desktop 1, desktop_version 0.6.12)
-// rather than as mcode, exactly as magpie's CHECKIN_QUERY does; every other
-// default (biz_id, app_id, version_code, user_id, client) stays the same.
 func signedMiniMaxCodeRequestQuery(site miniMaxCodeSite, path, access, userID string, body map[string]any, extra url.Values, now time.Time) (string, map[string]string, string, []byte) {
 	_, offsetSeconds := now.Zone()
 	q := url.Values{
@@ -418,14 +375,11 @@ func signedMiniMaxCodeRequestQuery(site miniMaxCodeSite, path, access, userID st
 	return rawURL, headers, method, payload
 }
 
-// miniMaxCodeMD5 hex-encodes an md5 digest.
 func miniMaxCodeMD5(s string) string {
 	sum := md5.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
-// encodeURIComponent percent-encodes every character outside JS's
-// encodeURIComponent safe set, which is what the signature is computed over.
 func encodeURIComponent(s string) string {
 	const safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()"
 	var b strings.Builder
@@ -440,8 +394,6 @@ func encodeURIComponent(s string) string {
 	return b.String()
 }
 
-// borrowMiniMaxLease is the seam over the desktop broker so the dashboard
-// usage path can be tested without a running MiniMax Code install.
 var borrowMiniMaxLease = func(ctx context.Context, data map[string]any) (string, bool) {
 	lease, err := mcodelease.GetLeaseToken(ctx, data)
 	if err != nil || strings.TrimSpace(lease.AccessToken) == "" {

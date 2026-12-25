@@ -7,30 +7,16 @@ import (
 	"time"
 )
 
-// Per-API-key model access control (F-7).
-//
-// api_key_model_access holds one row per (key, model-pattern). It is pure
-// policy: it never influences which provider serves a model (AGENTS.md §3).
-//
-// An empty result set means "no allowlist configured" and therefore allows
-// everything, so every key created before this feature keeps behaving exactly
-// as it did before.
-
 const modelAccessTable = "api_key_model_access"
 
 // SentinelDenyAll is the explicit deny-all pattern used to mark restricted-empty
 // keys (keys that have model access restriction enabled but allow no models).
 const SentinelDenyAll = "!*"
 
-// GetAllowedModels returns the model's allowlist patterns for one API key.
-// The returned slice is empty (never nil) when the key has no allowlist, which
-// callers read as "allow all".
 func (r *Repo) GetAllowedModels(apiKeyID string) ([]string, error) {
 	return r.GetAllowedModelsContext(context.Background(), apiKeyID)
 }
 
-// GetAllowedModelsContext runs the allowlist read on the caller's context so a
-// /v1/me request that goes away stops holding its model-access row scan.
 func (r *Repo) GetAllowedModelsContext(ctx context.Context, apiKeyID string) ([]string, error) {
 	if r == nil || r.db == nil || apiKeyID == "" {
 		return []string{}, nil
@@ -69,10 +55,6 @@ func (r *Repo) GetAllowedModelsContext(ctx context.Context, apiKeyID string) ([]
 	return expanded, nil
 }
 
-// GetAllowedModelsForKeys returns the allowlist of every id in one query, so a
-// dashboard listing of N keys costs 1 query instead of N. Keys without a row
-// are present in the map with an empty slice, keeping the caller's
-// "absent == allow all" rule uniform.
 func (r *Repo) GetAllowedModelsForKeys(ids []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(ids))
 	if r == nil || r.db == nil || len(ids) == 0 {
@@ -118,10 +100,6 @@ func (r *Repo) GetAllowedModelsForKeys(ids []string) (map[string][]string, error
 	return out, nil
 }
 
-// SetAllowedModels replaces a key's allowlist in a single transaction: either
-// the whole new list lands or none of it does, so a client can never observe a
-// half-applied policy. Passing an empty list clears the allowlist and restores
-// the allow-everything default.
 func (r *Repo) SetAllowedModels(apiKeyID string, models []string) error {
 	if r == nil || r.db == nil {
 		return fmt.Errorf("set allowed models %s: nil repo", apiKeyID)
@@ -162,10 +140,6 @@ func (r *Repo) SetAllowedModels(apiKeyID string, models []string) error {
 	return nil
 }
 
-// HasAllowedModelsTable reports whether the per-key access table exists. A
-// database created before F-7 answers false, which keeps a missing table a
-// "no allowlist" case instead of a startup failure. The probe reads the
-// catalog of this engine, so PostgreSQL answers it too.
 func (r *Repo) HasAllowedModelsTable() bool {
 	if r == nil || r.db == nil {
 		return false
@@ -174,27 +148,11 @@ func (r *Repo) HasAllowedModelsTable() bool {
 	return err == nil && present
 }
 
-// Model access groups (#2717), the LiteLLM model_access_group adaptation.
-//
-// A group is a named set of model patterns (comma-joined in the `models`
-// column, the same pattern language an allowlist row speaks). An allowlist row
-// whose value carries the `group:` prefix references a group instead of a
-// pattern, and GetAllowedModelsContext replaces the reference with the
-// members the group holds at read time — so editing a group re-scopes every
-// key holding it without rewriting a single allowlist row, which is the whole
-// point of the feature.
-//
-// The two tables stay one namespace: every row is either a pattern or a
-// `group:` reference, so rows written before this feature keep their meaning
-// untouched.
-
 const modelAccessGroupsTable = "model_access_groups"
 
 // ModelAccessGroupRefPrefix marks an allowlist row as a group reference.
 const ModelAccessGroupRefPrefix = "group:"
 
-// maxModelAccessGroupNameLen bounds a group name the same way the dashboard
-// bounds an allowlist entry: the name rides every expanded read.
 const maxModelAccessGroupNameLen = 256
 
 // IsModelAccessGroupRef reports whether an allowlist entry names a model
@@ -211,12 +169,6 @@ type ModelAccessGroup struct {
 	UpdatedAt time.Time
 }
 
-// SetModelAccessGroup upserts one group. The name must be non-empty and free
-// of commas, and members must not contain commas (they are stored
-// comma-joined, so an unescaped comma would corrupt the split). An empty
-// member list stores a group that resolves to nothing — every key holding it
-// fails closed, which is how an operator parks a group without orphaning its
-// references.
 func (r *Repo) SetModelAccessGroup(name string, models []string) error {
 	if r == nil || r.db == nil {
 		return fmt.Errorf("set model access group: nil repo")
@@ -260,9 +212,6 @@ func (r *Repo) SetModelAccessGroup(name string, models []string) error {
 	return nil
 }
 
-// DeleteModelAccessGroup removes one group. Deleting a group that does not
-// exist is a no-op, and keys still referencing it fail closed (their
-// reference resolves to nothing), never open.
 func (r *Repo) DeleteModelAccessGroup(name string) error {
 	if r == nil || r.db == nil {
 		return fmt.Errorf("delete model access group: nil repo")
@@ -275,13 +224,6 @@ func (r *Repo) DeleteModelAccessGroup(name string) error {
 	return nil
 }
 
-// GetModelAccessGroups lists every group ordered by name. A database without
-// the groups table lists nothing — that is absence, not a failure — so a
-// pre-feature database serves an empty dashboard page instead of an error.
-//
-// The read is ctx-less on purpose, matching the policy layer this package
-// already uses (see plans.go): the dashboard list handler calls it
-// synchronously on an already-cancellable request.
 func (r *Repo) GetModelAccessGroups() ([]ModelAccessGroup, error) {
 	if r == nil || r.db == nil {
 		return []ModelAccessGroup{}, nil
@@ -315,9 +257,6 @@ func (r *Repo) GetModelAccessGroups() ([]ModelAccessGroup, error) {
 	return out, nil
 }
 
-// groupsTableMissing reports whether the groups table is absent. A failure to
-// answer is an error, not an absence: a broken database must not read as a
-// database without groups (the same rule classifyPlanReadError applies).
 func (r *Repo) groupsTableMissing() (bool, error) {
 	if r == nil || r.db == nil {
 		return true, nil
@@ -329,10 +268,6 @@ func (r *Repo) groupsTableMissing() (bool, error) {
 	return !present, nil
 }
 
-// groupMembersByRef resolves the named groups to their member patterns in one
-// query, keyed by group name. A missing groups table resolves to no members
-// (the same absence rule GetModelAccessGroups applies); a real storage
-// failure is returned so the caller can fail closed.
 func (r *Repo) groupMembersByRef(ctx context.Context, names []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(names))
 	if r == nil || r.db == nil || len(names) == 0 {
@@ -371,18 +306,6 @@ func (r *Repo) groupMembersByRef(ctx context.Context, names []string) (map[strin
 	return out, nil
 }
 
-// expandGroupRefs replaces every `group:` reference in a raw allowlist with
-// the members its group holds at read time, keeping plain patterns verbatim.
-// The output dedupes and keeps a stable order: patterns first (the row order
-// the caller read them in), then each group's members.
-//
-// The one rule the expansion must never break: a NON-EMPTY raw list never
-// collapses to an empty result. An empty result reads as "no allowlist,
-// allow all", so a key whose every row was a group reference that resolves to
-// nothing (deleted group, empty membership, groups table absent) would
-// silently become unrestricted — the exact fail-open the feature must not
-// introduce. Such a key gets the deny-all sentinel instead, which is how a
-// pattern matching nothing behaves today.
 func (r *Repo) expandGroupRefs(ctx context.Context, raw []string) ([]string, error) {
 	hasRef := false
 	for _, entry := range raw {

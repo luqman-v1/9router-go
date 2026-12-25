@@ -183,9 +183,6 @@ func TestCheckPortReportsGatewayAsHealthy(t *testing.T) {
 	}
 }
 
-// wedgedProbes installs probes describing a daemon that holds the port but never
-// answers /health, which is the state the review of #1517 required doctor to
-// tell apart from a foreign listener.
 func wedgedProbes(t *testing.T, pid int) {
 	t.Helper()
 	originalPID, originalPort, originalHealthy := runningPID, portStatus, healthyAt

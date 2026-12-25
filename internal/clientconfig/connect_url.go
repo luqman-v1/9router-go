@@ -186,12 +186,6 @@ func ValidateConnectURL(raw string, opts ConnectURLOptions) (ConnectEndpoint, er
 	return ConnectEndpoint{URL: canonical}, nil
 }
 
-// schemeHint extracts the scheme from the text before "://".
-//
-// The text there is not necessarily a scheme: "admin:secret@host://api" puts a
-// userinfo prefix in front of it. Only the part before the first "/", "?", "#",
-// "@" or ":" can be a scheme, so that is all this keeps - the rest may be a
-// password and never reaches an error message (§3.4, §6.1).
 func schemeHint(prefix string) string {
 	if j := strings.IndexAny(prefix, "/?#@:"); j >= 0 {
 		return prefix[:j]
@@ -199,14 +193,6 @@ func schemeHint(prefix string) string {
 	return prefix
 }
 
-// sanitizeConnectParseError rewrites net/url's parse error so it names the
-// problem without echoing the input.
-//
-// net/url reports `parse "https://user:secret@host:bad/": invalid port`. The
-// quoted string is the raw input, so wrapping that error verbatim puts the
-// password in the CLI output, in stderr capture and in any crash report. The
-// reason is kept — it is what tells the user what to fix — and only the quoted
-// input is dropped.
 func sanitizeConnectParseError(err error) string {
 	if err == nil {
 		return ""
@@ -223,18 +209,10 @@ func sanitizeConnectParseError(err error) string {
 	return msg
 }
 
-// normalizeConnectHost mirrors handlerutil's unexported normalizeHost: lower
-// case, trailing dots removed. Kept identical rather than similar — two layers
-// that disagree about what a host is are exactly the parser differential this
-// package exists to prevent (§3.8).
 func normalizeConnectHost(host string) string {
 	return strings.ToLower(strings.TrimRight(host, "."))
 }
 
-// isLoopbackHost is the loopback definition of §3.6: the name "localhost", or a
-// literal address net.IP calls loopback. 0.0.0.0 is deliberately not loopback
-// (decision D11): it means "every interface", and whether it reaches only the
-// local machine is a matter of OS configuration.
 func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
@@ -243,8 +221,6 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// canonicalHostPort builds the Host field, dropping the port when it is the
-// scheme's default so one endpoint has one spelling (§3.8).
 func canonicalHostPort(host, port, scheme string) string {
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""

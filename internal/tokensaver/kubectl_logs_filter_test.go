@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// kubectlLogsFixture builds a `kubectl logs --tail=5000` stream: the INFO
-// request-line chatter that floods the context, broken up by the error
-// payload. No trailing newline, so trimmed == text.
 func kubectlLogsFixture(infoRuns []int, inject func(b *strings.Builder)) string {
 	var b strings.Builder
 	for _, run := range infoRuns {

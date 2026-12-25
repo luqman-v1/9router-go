@@ -33,9 +33,6 @@ import (
 // concerned; a caller that must tell them apart reads the node row itself.
 var ErrNoSuchProviderNode = errors.New("no such provider node")
 
-// providerQuotaResetColumn is the providerNodes twin of quotaResetColumn: the
-// usageHistory row id a node's tokenQuota is measured from. It carries the same
-// name on purpose — it means the same thing in both tables.
 const providerQuotaResetColumn = "quotaResetId"
 
 // ProviderLimits is the capacity policy of one custom provider node.
@@ -83,12 +80,8 @@ type ProviderLimits struct {
 	CostHardCutoff bool
 }
 
-// providerLimitColumns is the shared column list for every provider limit read.
 const providerLimitColumns = `rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, upstreamTimeoutMs, quotaResetId, COALESCE(contractExpiresAt, ''), COALESCE(costLimitMicros, 0), COALESCE(costPeriod, ''), COALESCE(costAlertPct, 0), COALESCE(costHardCutoff, 0)`
 
-// providerLimitScanTargets is the destination list for providerLimitColumns,
-// shared by the single-row and list readers so a new column lands in both or
-// neither.
 func providerLimitScanTargets(limits *ProviderLimits) []any {
 	return []any{
 		&limits.RPM, &limits.TPM, &limits.Concurrency, &limits.TokenQuota,
@@ -97,18 +90,10 @@ func providerLimitScanTargets(limits *ProviderLimits) []any {
 	}
 }
 
-// scanProviderLimits fills limits from a row shaped like providerLimitColumns.
 func scanProviderLimits(scan func(dest ...any) error, limits *ProviderLimits) error {
 	return scan(providerLimitScanTargets(limits)...)
 }
 
-// Expired reports whether the node's contract had run out by now. An empty
-// timestamp is no expiry at all.
-//
-// An unparseable timestamp reads as "not expired" rather than as expired. The
-// writers normalise what they store (SetProviderLimits), so the only way to get
-// one is a hand-edited database, and taking a working node offline over a typo
-// would be the more expensive mistake.
 func (l ProviderLimits) Expired(now time.Time) bool {
 	if l.ContractExpiresAt == "" {
 		return false
@@ -120,8 +105,6 @@ func (l ProviderLimits) Expired(now time.Time) bool {
 	return now.After(until)
 }
 
-// GetProviderLimits reads the limits of one node. A node that does not exist
-// answers the zero value, which reads as unlimited.
 func (r *Repo) GetProviderLimits(ctx context.Context, nodeID string) (ProviderLimits, error) {
 	if r == nil || r.db == nil || nodeID == "" {
 		return ProviderLimits{}, nil
@@ -139,10 +122,6 @@ func (r *Repo) GetProviderLimits(ctx context.Context, nodeID string) (ProviderLi
 	return limits, nil
 }
 
-// ListProviderLimits reads every node's limits, keyed by node id.
-//
-// One query rather than a read per node: the dashboard lists every node with its
-// policy, and a per-node read there would be N+1 on a page load.
 func (r *Repo) ListProviderLimits(ctx context.Context) (map[string]ProviderLimits, error) {
 	if r == nil || r.db == nil {
 		return nil, nil
@@ -168,20 +147,6 @@ func (r *Repo) ListProviderLimits(ctx context.Context) (map[string]ProviderLimit
 	return out, nil
 }
 
-// SetProviderLimits writes the whole policy of one node.
-//
-// The write is total, not a merge: the dashboard's PUT reads the row, applies the
-// operator's edit and hands the result here, so "field omitted" is decided by the
-// caller that can see the previous value. Numbers are rejected when negative — the
-// column has no CHECK constraint, and a negative count would reach the limiter as
-// either "block everything" or "unlimited" depending on which comparison it landed
-// in — and an unparseable contract timestamp is refused rather than stored,
-// because the column is parsed on every dispatch and a value that never parses
-// would silently mean "no expiry".
-//
-// quotaResetId is deliberately not written here: it is the reset mark
-// (ResetProviderQuota), and letting a policy save move it would either forgive
-// spend the node actually made or charge it twice.
 func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits ProviderLimits) error {
 	if r == nil || r.db == nil {
 		return fmt.Errorf("set provider limits: nil repo")

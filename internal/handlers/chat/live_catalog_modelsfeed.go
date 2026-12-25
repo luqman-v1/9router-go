@@ -32,11 +32,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// modelsFeedCatalogURL resolves the catalogue endpoint for a connection: the
-// connection's own baseUrl first (a custom endpoint states its own limits),
-// then the registry's models-list URL. Deriving from the chat route keeps the
-// catalogue on the same prefix the operator configured, exactly like the
-// compatible-node path.
 func modelsFeedCatalogURL(connData *shared.ConnectionData, providerID string) string {
 	baseURL := strings.TrimSpace(connData.BaseURL)
 	if baseURL == "" {
@@ -57,14 +52,11 @@ func modelsFeedCatalogURL(connData *shared.ConnectionData, providerID string) st
 	return ""
 }
 
-// providerHasModelsFetcher reports whether the registry declares a models feed
-// for the provider (the dashboard's "Suggested free models" source).
 func providerHasModelsFetcher(providerID string) bool {
 	meta, ok := providers.GetProviderMeta(providerID)
 	return ok && meta.ModelsFetcher != nil && meta.ModelsFetcher.URL != ""
 }
 
-// fetchModelsFeedLiveCatalog reads the provider's OpenAI-style models feed.
 func (h *ChatHandler) fetchModelsFeedLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, providerID, token string) []LiveModel {
 	feedURL := modelsFeedCatalogURL(connData, providerID)
 	if feedURL == "" || token == "" {
@@ -108,12 +100,6 @@ func (h *ChatHandler) fetchModelsFeedLiveCatalog(ctx context.Context, conn *mode
 	return parseModelsFeedLiveModels(body)
 }
 
-// parseModelsFeedLiveModels reads the data/models array, keeping each entry's
-// declared limits. Both spellings are accepted: OpenRouter-style feeds use
-// snake_case (context_length / top_provider.max_completion_tokens), normalized
-// catalogues use camelCase (contextLength / maxOutputTokens). An entry that
-// states a limit marks it authoritative so it outranks the static tables;
-// an entry that states none keeps the static resolution.
 func parseModelsFeedLiveModels(body []byte) []LiveModel {
 	var payload struct {
 		Data   []map[string]any `json:"data"`

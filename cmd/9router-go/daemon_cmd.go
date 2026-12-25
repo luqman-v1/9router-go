@@ -12,13 +12,6 @@ import (
 	"9router/proxy/internal/daemon"
 )
 
-// daemonURL is the address the background daemon is expected to answer on.
-//
-// The port comes from the same resolved config the server binds, not from
-// os.Getenv. A deployment that sets PORT in .env — the common case, and every
-// compose file — was probed on 20130 while the child bound its real port, so
-// waitHealthy polled a dead address for the full 20s StartupTimeout and then
-// reported a start that had actually succeeded as a failure.
 func daemonURL() string {
 	cfg := config.LoadConfig()
 	if cfg.Port <= 0 {
@@ -33,8 +26,6 @@ func daemonURL() string {
 	return "http://127.0.0.1:" + port
 }
 
-// isWildcardHost reports whether a bind address accepts every interface, in
-// which case probing it would target 0.0.0.0 rather than the local listener.
 func isWildcardHost(host string) bool {
 	switch host {
 	case "0.0.0.0", "::", "[::]", "*":
@@ -43,7 +34,6 @@ func isWildcardHost(host string) bool {
 	return false
 }
 
-// joinHostPort wraps bare IPv6 literals in brackets.
 func joinHostPort(host, port string) string {
 	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
 		return "[" + host + "]:" + port
@@ -51,13 +41,8 @@ func joinHostPort(host, port string) string {
 	return host + ":" + port
 }
 
-// daemonStart is the seam the daemon-command tests swap to simulate the two
-// "already running" shapes Start can return — the same pattern menu.go uses
-// with menuDaemonStart.
 var daemonStart = daemon.Start
 
-// startDetached runs the server as a background daemon and returns, leaving
-// the terminal free.
 func startDetached(cCtx *cli.Context) error {
 	url := daemonURL()
 	res, err := daemonStart(url, forwardArgs(cCtx))
@@ -80,7 +65,6 @@ func startDetached(cCtx *cli.Context) error {
 	return nil
 }
 
-// stopDetached stops the background daemon.
 func stopDetached(_ *cli.Context) error {
 	res, err := daemon.Stop()
 	if err != nil {
@@ -94,7 +78,6 @@ func stopDetached(_ *cli.Context) error {
 	return nil
 }
 
-// restartDetached replaces a running daemon with a fresh one.
 func restartDetached(cCtx *cli.Context) error {
 	url := daemonURL()
 	res, err := daemon.Restart(url, forwardArgs(cCtx))
@@ -107,7 +90,6 @@ func restartDetached(cCtx *cli.Context) error {
 	return nil
 }
 
-// statusDetached reports whether a background daemon is live.
 func statusDetached(_ *cli.Context) error {
 	pid := daemon.RunningPID()
 	if pid == 0 {
@@ -120,7 +102,6 @@ func statusDetached(_ *cli.Context) error {
 	return nil
 }
 
-// logsDetached prints the tail of the background run log.
 func logsDetached(cCtx *cli.Context) error {
 	lines := 40
 	if cCtx.IsSet("lines") {
@@ -137,9 +118,6 @@ func logsDetached(cCtx *cli.Context) error {
 	return nil
 }
 
-// forwardArgs returns the global flags to hand to the background child, as
-// `--name=value` pairs so an explicit false survives the hand-off.
-// Sub-command arguments are dropped: the child only runs the server.
 func forwardArgs(cCtx *cli.Context) []string {
 	names := []string{"rtk", "caveman", "ponytail", "adhd", "auto-update", "no-injection-guard"}
 	args := make([]string, 0, len(names))

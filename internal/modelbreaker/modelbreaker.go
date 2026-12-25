@@ -1,29 +1,3 @@
-// Package modelbreaker holds the per-model circuit breaker: it keeps one
-// provider/model pair that keeps failing out of rotation for a bounded
-// cooldown, escalates the cooldown on each further failure, and — after the
-// configured number of cooldown cycles — stops serving that model until an
-// operator lifts it.
-//
-// It exists because the two breakers already in the tree answer the wrong
-// question for this job. internal/resilience/open-sse is per-provider: when one
-// model in a healthy provider starts failing, opening the whole provider takes
-// every sibling offline too. internal/modelhealth probes models on a schedule
-// and disables rows; it does not watch live traffic, so a model that began
-// failing thirty seconds ago still receives requests until the next pass.
-//
-// Two rules keep this layer from doing harm, and both are load-bearing:
-//
-//   - It only charges failures that are the model's own. internal/errclass
-//     already tells a model-scoped failure (the model is gone, the prompt
-//     does not fit) from a provider-scoped one (the host is down) and an
-//     account-scoped one (429, quota). A 5xx or a transport error says the
-//     provider is sick, and the provider breaker is the layer that answers
-//     that — charging it here would put every model of a briefly-down
-//     provider into cooldown, then disable all of them after three cycles,
-//     which is the exact failure this package was written to avoid.
-//   - It never disables without a trace. Every cooldown and every disable is
-//     visible in Status, so an operator sees what the request path decided
-//     and why, and Reset is the one way a disabled model comes back.
 package modelbreaker
 
 import (
@@ -89,9 +63,6 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// CooldownFor returns the cooldown duration of the nth failed cycle, n>=1: the
-// base doubled once per cycle already served, capped. Exported so a caller can
-// show the operator what the next failure will cost without sleeping.
 func (o Options) CooldownFor(cycle int) time.Duration {
 	o = o.withDefaults()
 	if cycle < 1 {
@@ -161,9 +132,6 @@ func BreakerFor(provider, model string, opts Options) *Breaker {
 	return b
 }
 
-// Allow reports whether a request to this model may proceed. It transitions a
-// cooldown that has elapsed back to closed, so the next request is the probe
-// that either clears the cycle or starts the next, longer one.
 func (b *Breaker) Allow() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -191,17 +159,6 @@ func (b *Breaker) Allow() bool {
 	}
 }
 
-// RecordSuccess clears the breaker. A model that answered once is serving, and
-// carrying any state past that point would keep it out of rotation for a
-// failure it has already recovered from.
-//
-// A disabled breaker is deliberately NOT cleared here. The whole point of the
-// escalation is that a model which failed through every cooldown cycle is not
-// going to fix itself, and a disabled model receives no traffic — so a success
-// that arrives while it is disabled cannot have come from that model. It would
-// have to come from a stray caller still allowed through, and honouring it
-// would silently reopen the model the operator asked to be taken out of
-// rotation. Reset is the one path back.
 func (b *Breaker) RecordSuccess() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -218,19 +175,6 @@ func (b *Breaker) RecordSuccess() {
 	b.until = time.Time{}
 }
 
-// RecordFailure charges one model-scoped failure. Callers must only pass
-// failures that CountsTowardBreaker accepted; a provider-scoped or
-// account-scoped failure charged here would put a healthy model out of
-// rotation for something it did not do.
-//
-// A failure that arrives while the model is already cooling down counts as the
-// start of the next cycle rather than being absorbed by the cooldown in
-// progress: a model that is out of rotation and is still being reported as
-// failing has not recovered, and treating its next threshold of failures as one
-// more cycle is what makes the cooldown grow. The counter is tracked as "the
-// failure count that opened the current cooldown", so the next cycle opens when
-// the count has climbed another full threshold past it — the arithmetic is
-// stable whether or not Allow() ran in between and reset the live counter.
 func (b *Breaker) RecordFailure() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -267,9 +211,6 @@ func (b *Breaker) RecordFailure() {
 	b.until = b.now().Add(b.opts.CooldownFor(b.cooldowns))
 }
 
-// Reset closes the breaker by hand. It is the only way a disabled model serves
-// again, and it drops the escalation so the model starts from the first cycle
-// rather than the one that got it disabled.
 func (b *Breaker) Reset() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -295,17 +236,12 @@ type Status struct {
 	RetryAfter int64 `json:"retryAfterMs"`
 }
 
-// State reports the current state. It is production API, not a test
-// convenience: the dashboard's per-model panel reads it to label a row
-// "cooling" or "disabled", and the request path logs it when it refuses.
 func (b *Breaker) State() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.state
 }
 
-// RetryAfter is how long until the breaker admits a probe, or 0 when it is not
-// cooling down.
 func (b *Breaker) RetryAfter() time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -319,9 +255,6 @@ func (b *Breaker) RetryAfter() time.Duration {
 	return d
 }
 
-// Status returns a snapshot of the breaker. Provider and Model are split back
-// out of the registry key so a dashboard row names them the way an operator
-// typed them, rather than showing an internal composite key.
 func (b *Breaker) Status() Status {
 	b.mu.Lock()
 	provider, model := splitName(b.name)
@@ -342,22 +275,12 @@ func (b *Breaker) Status() Status {
 	}
 }
 
-// lastFailureTime reads the last failure stamp under the breaker's own lock.
-//
-// It exists for the registry's eviction, which runs under registryMu and must
-// not take a breaker's lock to decide which entry is oldest. Dropping an entry
-// loses nothing a breaker can recreate: the next BreakerFor starts from the
-// first cooldown cycle, so the cost of evicting a live pair is one warm cooldown
-// rather than a permanently cold one.
 func (b *Breaker) lastFailureTime() time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.lastFailure
 }
 
-// splitName recovers the provider and model halves of a registry key. The key
-// is built by lowercasing both, so this is for display and for grouping in the
-// dashboard, never for a routing decision — routing uses the key itself.
 func splitName(key string) (provider, model string) {
 	if i := strings.Index(key, "/"); i >= 0 {
 		return key[:i], key[i+1:]

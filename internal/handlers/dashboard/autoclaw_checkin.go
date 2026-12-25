@@ -18,25 +18,6 @@ import (
 	"9router/proxy/internal/proxy/oauth"
 )
 
-// AutoClaw daily sign-in (每日签到), ported from the installed desktop client
-// (v2.7.1): jEt.readToday GETs the card at /asset-operation/api/v1/checkin/card
-// and jEt.claim POSTs /asset-operation/api/v1/checkin/claim with a fresh
-// client_request_id, then re-reads the card. The renderer's auto-popup fires
-// that claim with no click when the experiment group resolves to "on_login"
-// (group C) and the card is unclaimed — which is why opening the app grants
-// the daily credits by itself. Dlo.claim separately POSTs
-// /userapi/v1/user-info on every login transition; the desktop client fires
-// it from the account subscribe, so this port fires it best-effort on each
-// tick too: it is the trigger for the server-side daily grant on accounts
-// the card flow does not cover, and a refusal here never fails the check-in.
-//
-// Both calls ride the same signed identity_gateway envelope as the wallet
-// reads (autoclawHeaders) plus the client's X-Request-ID per call. A 401/403
-// spends one guarded refresh — persisted the way the chat executor persists
-// it (apiKey triple + refreshToken + accessToken together, so the next chat
-// turn and the next quota read both spend the rotated pair) — and the
-// account is asked once more, the shape MiniMax Code's check-in uses.
-
 const (
 	autoclawCheckinCardPath  = "/asset-operation/api/v1/checkin/card"
 	autoclawCheckinClaimPath = "/asset-operation/api/v1/checkin/claim"
@@ -48,10 +29,6 @@ const (
 	autoclawCodeAlreadyClaim = 650304
 )
 
-// CheckAutoClaw claims one AutoClaw account's daily sign-in credits for the
-// operator-triggered manual claim (Quota Tracker button). The signed account
-// call and credential refresh live here; the outcome types and ledger live in
-// internal/autoclawcheckin.
 func (h *DashboardHandler) CheckAutoClaw(ctx context.Context, a autoclawcheckin.Account) autoclawcheckin.Result {
 	now := time.Now()
 	failed := func(msg string) autoclawcheckin.Result {
@@ -86,9 +63,6 @@ func (h *DashboardHandler) CheckAutoClaw(ctx context.Context, a autoclawcheckin.
 	return out
 }
 
-// autoclawCheckinAttempt runs one full pass for an access token: best-effort
-// user-info trigger, card read, claim when claimable, card re-read. The
-// returned status is the HTTP status that decided a refresh retry.
 func (h *DashboardHandler) autoclawCheckinAttempt(ctx context.Context, a autoclawcheckin.Account, access string) (autoclawcheckin.Result, int, error) {
 	appKey := a.AppKey
 	if strings.TrimSpace(appKey) == "" {
@@ -159,8 +133,6 @@ func autoclawRequestID() string {
 	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), time.Now().Unix())
 }
 
-// autoclawCheckinCard is the settled view of one card read: the fields the
-// claim decision needs, nothing more.
 type autoclawCheckinCard struct {
 	CardVisible     bool
 	ClaimStatus     string
@@ -210,9 +182,6 @@ type autoclawCardData struct {
 	} `json:"daily"`
 }
 
-// parseAutoClawCard mirrors the desktop client's card normalisation for the
-// fields the claim decision uses: a hidden card is no card, an unknown
-// claim_status is unclaimed.
 func parseAutoClawCard(d *autoclawCardData) *autoclawCheckinCard {
 	if d == nil || !d.CardVisible {
 		return nil
@@ -232,9 +201,6 @@ func parseAutoClawCard(d *autoclawCardData) *autoclawCheckinCard {
 	return card
 }
 
-// evaluateAutoClawCheckinClaim reads the claim answer: code 0 with
-// data.result success/partial_success claimed now, the 6503xx codes mapped
-// the way the desktop client's y5r maps them.
 func evaluateAutoClawCheckinClaim(body map[string]any, status int) (autoclawcheckin.Outcome, float64, error) {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return "", 0, fmt.Errorf("check-in claim: HTTP %d", status)
@@ -262,13 +228,6 @@ func evaluateAutoClawCheckinClaim(body map[string]any, status int) (autoclawchec
 	}
 }
 
-// refreshAutoClawCheckinToken spends one guarded refresh for the account and
-// returns the new access token, or "" when there was nothing to refresh with
-// or the grant is dead. The rotated pair is persisted the way the chat
-// executor persists it — apiKey triple, refreshToken and accessToken in one
-// write — so the refresh token the executor spends next is the token this
-// refresh just rotated to. persistUsageTokens alone would rotate only the
-// loose fields and leave the executor spending the revoked refresh token.
 func (h *DashboardHandler) refreshAutoClawCheckinToken(ctx context.Context, a autoclawcheckin.Account) (string, error) {
 	if h.Repo == nil || a.ID == "" {
 		return "", nil
@@ -337,9 +296,6 @@ func (h *DashboardHandler) refreshAutoClawCheckinToken(ctx context.Context, a au
 	return result.AccessToken, nil
 }
 
-// persistAutoClawCheckinTokens writes the rotated pair back in the executor's
-// triple format. Device id and app key come from the stored credential (or
-// the client's constant), never from the refresh result.
 func (h *DashboardHandler) persistAutoClawCheckinTokens(ctx context.Context, conn *models.ProviderConnection, raw map[string]any, result *oauth.TokenResult, a autoclawcheckin.Account) {
 	deviceID := a.DeviceID
 	appKey := a.AppKey
@@ -380,11 +336,6 @@ func mapFromAny(v any) map[string]any {
 	return nil
 }
 
-// HandleGetAutoClawCheckins returns the last daily check-in outcome per
-// AutoClaw account, keyed by connection id so the quota tracker can look up
-// each row directly. The loop writes one file under DATA_DIR; reading it here
-// keeps the dashboard in sync with the background worker without a network
-// call.
 func (h *DashboardHandler) HandleGetAutoClawCheckins(w http.ResponseWriter, r *http.Request) {
 	ledger, err := autoclawcheckin.NewLedger(filepath.Join(config.ResolveDataDir(), "autoclaw-checkin.json"))
 	if err != nil {
@@ -402,8 +353,6 @@ func (h *DashboardHandler) HandleGetAutoClawCheckins(w http.ResponseWriter, r *h
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"checkins": byAccount})
 }
 
-// HandleAutoClawCheckinNow claims today's check-in for one connection right
-// away (magpie's "Check in now" button), records the outcome and returns it.
 func (h *DashboardHandler) HandleAutoClawCheckinNow(w http.ResponseWriter, r *http.Request) {
 	connID := getURLParam(r, "connectionId")
 	if connID == "" {

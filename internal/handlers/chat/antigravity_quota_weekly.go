@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// Quota-error marker constants backing agQuotaErrorMarkers.
 const (
 	quotaMarkerRateLimitExceeded = "RATE_LIMIT_EXCEEDED"
 	quotaMarkerQuotaExhausted    = "QUOTA_EXHAUSTED"

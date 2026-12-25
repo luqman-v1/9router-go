@@ -7,8 +7,6 @@ import (
 
 const cppSignCompare = "comparison of integer expressions of different signedness: 'int' and 'size_t' [-Wsign-compare]"
 
-// cppWarningFlood builds n warnings that share one signature, differing only
-// in file:line:col, followed by an error diagnostic and the compiler summary.
 func cppWarningFlood(n int) string {
 	var sb strings.Builder
 	for i := 0; i < n; i++ {

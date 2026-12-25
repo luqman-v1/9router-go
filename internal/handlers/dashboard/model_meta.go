@@ -41,17 +41,6 @@ type ModelMeta struct {
 	AudioInput bool `json:"audioInput"`
 }
 
-// HandleGetModelMeta handles GET /api/models/meta.
-//
-// It answers "what do I know about each of my models", which is what the combo
-// editor's sort dropdown consumes. The response is a map keyed by
-// "provider|model" so a caller can look a combo member up directly.
-//
-// Both spellings of a provider node are published — the node id the latency
-// ring and the custom-model rows are keyed by, and the display prefix a combo
-// member is spelled with — because that is the same duality /v1/models and the
-// smart-rule candidates already carry. Publishing only one would leave the
-// editor unable to match half its own members.
 func (h *DashboardHandler) HandleGetModelMeta(w http.ResponseWriter, r *http.Request) {
 	aggs, err := h.Repo.GetModelLatency()
 	if err != nil {

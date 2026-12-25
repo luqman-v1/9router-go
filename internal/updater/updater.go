@@ -17,7 +17,7 @@ import (
 // CurrentVersion is the active 9router-go application version.
 // Can be overridden at build time via -ldflags "-X 9router/proxy/internal/updater.CurrentVersion=1.8.8"
 // Default fallback is read from version.json at init if not overridden.
-var CurrentVersion = "1.9.20"
+var CurrentVersion = "1.9.21-exp.1"
 
 // DefaultUpdateURL is the primary remote version manifest URL.
 var DefaultUpdateURL = "https://raw.githubusercontent.com/luqman-v1/9router-go/main/version.json"
@@ -320,11 +320,6 @@ func CompareVersions(v1, v2 string) int {
 	return compareSemver(parseSemver(v1), parseSemver(v2))
 }
 
-// autoApplyAllowed decides whether the background cycle may install latest over
-// current without a human in the loop. A prerelease never replaces a final
-// release unattended: 1.9.7 must not silently become 1.9.8-rc1. Someone already
-// running a prerelease is opted in, so prereleases keep rolling forward there,
-// and a final release is always welcome.
 func autoApplyAllowed(current, latest string) bool {
 	return parseSemver(current).hasPrerelease() || !parseSemver(latest).hasPrerelease()
 }

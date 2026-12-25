@@ -18,9 +18,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// multimodalPath returns the sub-endpoint URL for a multimodal service.
-// It checks provider-specific sub-endpoint URLs first, then falls back to
-// swapping /chat/completions suffix in the base URL.
 func multimodalPath(cfg *providers.ProviderConfig, path string) string {
 	switch {
 	case path == "/images/generations" && cfg.ImageURL != "":
@@ -38,7 +35,6 @@ func multimodalPath(cfg *providers.ProviderConfig, path string) string {
 	return strings.TrimRight(cfg.BaseURL, "/") + path
 }
 
-// modelsProviderCtx holds the resolved connection + config for a single-model forward.
 type modelsProviderCtx struct {
 	conn        *models.ProviderConnection
 	connData    *ConnectionData
@@ -47,7 +43,6 @@ type modelsProviderCtx struct {
 	modelInfo   *ModelInfo
 }
 
-// resolveSingleModel resolves the model and looks up the best connection/config.
 func (h *ChatHandler) resolveSingleModel(ctx context.Context, body []byte) (*ModelInfo, *modelsProviderCtx, error) {
 	var reqBody struct {
 		Model string `json:"model"`
@@ -67,10 +62,6 @@ func (h *ChatHandler) resolveSingleModel(ctx context.Context, body []byte) (*Mod
 	return h.buildProviderCtx(ctx, modelInfo)
 }
 
-// buildProviderCtx looks up the connection and config for an already-resolved model.
-// The caller's request ctx carries the per-request connection memo (and the
-// service kind), so the dispatch lookup reuses the resolution walk's read
-// instead of paying a second, holderless one.
 func (h *ChatHandler) buildProviderCtx(ctx context.Context, modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
 	conn, connData, err := h.getBestConnectionWithContext(ctx, modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 	if err != nil {
@@ -94,7 +85,6 @@ func (h *ChatHandler) buildProviderCtx(ctx context.Context, modelInfo *ModelInfo
 	return modelInfo, mpc, nil
 }
 
-// statusForModelErr maps a resolve/connection error to an HTTP status.
 func statusForModelErr(err error) int {
 	msg := err.Error()
 	switch {
@@ -230,10 +220,6 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 	}
 }
 
-// ---- Video endpoints (xAI Grok Imagine) ----
-
-// HandleVideoGenerations creates an async video generation job.
-// POST /v1/videos/generations
 func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -250,8 +236,6 @@ func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Requ
 	h.forwardMultimodal(w, r, ctx, "/videos/generations", body)
 }
 
-// HandleVideoEdits creates an async video edit job.
-// POST /v1/videos/edits
 func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -268,8 +252,6 @@ func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	h.forwardMultimodal(w, r, ctx, "/videos/edits", body)
 }
 
-// HandleVideoExtensions creates an async video extension job.
-// POST /v1/videos/extensions
 func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -286,8 +268,6 @@ func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Reque
 	h.forwardMultimodal(w, r, ctx, "/videos/extensions", body)
 }
 
-// HandleVideoGet polls async video job status by request ID.
-// GET /v1/videos/{id}
 func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 	requestID := r.PathValue("id")
 	if requestID == "" {
@@ -351,9 +331,6 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// formatXAIVideoPayload ensures the start frame is formatted as { "url": ... }
-// for xAI video generation and edits, and forwards reference_images when present.
-// xAI API fails with HTTP 422 if image is a bare string.
 func formatXAIVideoPayload(body []byte) []byte {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {

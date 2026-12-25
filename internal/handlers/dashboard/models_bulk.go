@@ -10,29 +10,11 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Bulk custom-model save (docs/provider-limits-plan.md D9).
-//
-// Pasting a list of ids is one action, so it is one request: N calls from the
-// dashboard would leave a half-finished paste with nothing to report it, and the
-// ids that were refused would exist only in the browser. The batch therefore
-// answers with the ids it stored and one entry per line it did not, and the rows
-// it does store land in a single transaction — "8 added" must not become 3 rows
-// plus a crash.
-//
-// Capabilities come in once for the whole pasted list (D10): a per-line syntax
-// like "id vision 8192" is not offered, because an operator who needs different
-// settings can paste the batch and then edit one model. Every entry carries them
-// anyway, so the endpoint stays general and a caller that already has per-entry
-// values is not forced to collapse them.
-
-// The two ways a batch body can be malformed, named so the 400 says which one it
-// was instead of a bare "invalid JSON" for a body that was valid JSON.
 var (
 	errBatchModelsNotAList  = errors.New("models must be a list of ids or model objects")
 	errBatchEntryUnreadable = errors.New("a model entry must be an id string or a model object")
 )
 
-// customModelBatchEntry is one line of a bulk save.
 type customModelBatchEntry struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -43,16 +25,12 @@ type customModelBatchEntry struct {
 	MaxOutput     int    `json:"maxOutput"`
 }
 
-// customModelBatchSkip explains one line the batch left out. Reason is the
-// sentence the dashboard shows next to the id; Code is the machine-readable form
-// of the same refusal, for a caller that wants to group them.
 type customModelBatchSkip struct {
 	ID     string `json:"id"`
 	Reason string `json:"reason"`
 	Code   string `json:"code"`
 }
 
-// saveCustomModelsBatch handles the array form of POST /api/models/custom.
 func (h *DashboardHandler) saveCustomModelsBatch(w http.ResponseWriter, r *http.Request, data map[string]any) {
 	alias := strings.TrimSpace(stringOf(data["providerAlias"]))
 	if alias == "" {
@@ -145,17 +123,10 @@ func (h *DashboardHandler) saveCustomModelsBatch(w http.ResponseWriter, r *http.
 	})
 }
 
-// customModelKey is the kv key of one custom model: the same composition the
-// single save builds, so a batch and a hand-added model land on one row rather
-// than two spellings of it.
 func customModelKey(alias, modelID, modelType string) string {
 	return alias + "|" + modelID + "|" + modelType
 }
 
-// customModelValue is the stored JSON, shaped like the value the single save
-// writes: the reader resolves providerAlias/id/type/caps and the two token limits
-// off it, so a batch entry that omitted any of them would be a model the rest of
-// the gateway cannot size.
 func customModelValue(alias, modelID, modelType string, entry customModelBatchEntry) map[string]any {
 	name := strings.TrimSpace(entry.Name)
 	if name == "" {
@@ -175,9 +146,6 @@ func customModelValue(alias, modelID, modelType string, entry customModelBatchEn
 	}
 }
 
-// decodeBatchEntries accepts both shapes a caller can reasonably send: plain ids,
-// which is what a pasted list is, and objects for a caller that carries per-entry
-// values. Anything else is a 400 rather than a silently dropped line.
 func decodeBatchEntries(raw any) ([]customModelBatchEntry, error) {
 	items, ok := raw.([]any)
 	if !ok {
@@ -205,7 +173,6 @@ func decodeBatchEntries(raw any) ([]customModelBatchEntry, error) {
 	return entries, nil
 }
 
-// stringOf reads a JSON string without panicking on a non-string value.
 func stringOf(v any) string {
 	s, _ := v.(string)
 	return s

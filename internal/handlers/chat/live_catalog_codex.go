@@ -31,17 +31,10 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// codexCatalogURL is the Codex CLI model list. The host part is a variable so
-// tests can point the resolver at a local server; client_version is appended
-// per request because the backend rejects a request without it.
 var codexCatalogURL = "https://chatgpt.com/backend-api/codex/models"
 
-// codexLiveReviewSuffix mirrors providers' synthesized review lane. It is
-// repeated here because the providers constant is unexported.
 const codexLiveReviewSuffix = "-review"
 
-// fetchCodexLiveCatalog returns the models the Codex backend lists for this
-// account, with the windows and reasoning levels it declares for each.
 func (h *ChatHandler) fetchCodexLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
 	reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
 	defer cancel()
@@ -90,10 +83,6 @@ func (h *ChatHandler) fetchCodexLiveCatalog(ctx context.Context, conn *models.Pr
 	return parseCodexLiveModels(body)
 }
 
-// codexFeedModel is the subset of one backend-api/codex/models entry the
-// gateway publishes. The payload carries far more (instructions, tool schemas,
-// truncation policy); only the facts /v1/models and the combo seat walk read
-// are decoded here.
 type codexFeedModel struct {
 	Slug                     string   `json:"slug"`
 	DisplayName              string   `json:"display_name"`

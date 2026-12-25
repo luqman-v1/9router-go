@@ -194,9 +194,6 @@ func TestOllamaConnectionProxiesToConfiguredUpstream(t *testing.T) {
 	}
 }
 
-// executeExecutor runs a request through the provider's real registered
-// executor, the same dispatch handleAccountFallback performs, so the assertion
-// covers the URL actually dialled rather than a hand-rolled request.
 func executeExecutor(t *testing.T, w http.ResponseWriter, r *http.Request, cfg *providers.ProviderConfig, connData *ConnectionData, body []byte) {
 	t.Helper()
 	exec := executor.Get("ollama")

@@ -6,13 +6,6 @@ import (
 	"net/http"
 )
 
-// policyCtxKey carries the resolved response policy on the request context.
-//
-// The executors are shared by every provider and every API key, so a policy
-// cannot live in their signatures — it would have to be threaded through every
-// call site, and each of them would be a place to forget. The context is
-// already the one thing a request carries into all of them, so the resolved
-// policy travels on it and each response path reads it where it writes.
 type policyCtxKey struct{}
 
 // Policy is the response policy governing one request, together with the audit
@@ -26,7 +19,6 @@ type Policy struct {
 	MaskAllow map[string]struct{}
 }
 
-// disabledCtxKey carries the global kill-switch.
 type disabledCtxKey struct{}
 
 // WithSwitch records the global kill-switch on the context so every tap
@@ -74,8 +66,6 @@ func PolicyFrom(ctx context.Context) *Policy {
 // patterns an install runs.
 var ErrBlocked = errors.New(BlockedMessage)
 
-// AuditDecision records one decision against the request's policy. A policy
-// without a sink still enforces; it just leaves no trail.
 func (p *Policy) AuditDecision(d *Decision) {
 	if p == nil || p.Audit == nil || d == nil {
 		return

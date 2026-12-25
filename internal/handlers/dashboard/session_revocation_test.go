@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/auth"
 )
 
-// authCookieValue pulls the session cookie a response set, or "" when it set
-// none.
 func authCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {

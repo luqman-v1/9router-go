@@ -13,12 +13,6 @@ import (
 	"time"
 )
 
-// This file pins the client-visible half of #52, #53, #55 and #56 through the
-// real router, the real middleware stack and a real HTTP listener. Unit tests
-// already cover the helpers; what they cannot see is whether the sanitized
-// schema, the failover and the reset fields actually reach the wire.
-
-// geminiSSE is the streamGenerateContent shape the Gemini executor expects.
 const geminiSSE = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}," +
 	"\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10," +
 	"\"candidatesTokenCount\":2,\"totalTokenCount\":12}}\n\n"
@@ -40,10 +34,6 @@ func lastRequestBody(t *testing.T, up *Upstream) string {
 	return string(up.Last(t).Body)
 }
 
-// addAntigravityConnection stores an OAuth-shaped antigravity connection
-// pointed at up. AddConnection cannot be reused here: it hardcodes the
-// apikey auth type and an OpenAI-style baseUrl, and antigravity is forwarded
-// through TranslateOpenAIToGemini against CloudCode's v1internal endpoint.
 func addAntigravityConnection(t *testing.T, env *Env, up *Upstream) {
 	t.Helper()
 	priority := 1

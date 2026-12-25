@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// buildCodexBody runs a client body through the Codex transform and hands back
-// the forwarded Responses body, so a test asserts on what the backend receives.
 func buildCodexBody(t *testing.T, body string) map[string]any {
 	t.Helper()
 	out, _, err := buildResponsesBody([]byte(body))
@@ -25,8 +23,6 @@ func buildCodexBody(t *testing.T, body string) map[string]any {
 	return req
 }
 
-// inputTypes lists the type of every input item, which is where the Lite
-// prefix shows up.
 func inputTypes(req map[string]any) []string {
 	items, _ := req["input"].([]any)
 	out := make([]string, 0, len(items))
@@ -47,8 +43,6 @@ func hasItemType(req map[string]any, want string) bool {
 	return false
 }
 
-// toolList returns the forwarded top-level tools, or nil when the field is
-// absent or not a list.
 func toolList(req map[string]any) []any {
 	items, _ := req["tools"].([]any)
 	return items
@@ -203,8 +197,6 @@ func TestBuildResponsesBody_CodexLiteAutoWebSearchFlag(t *testing.T) {
 	})
 }
 
-// deterministicJSON re-encodes a body with sorted keys so a golden stays stable
-// across Go versions, whose map key order is not.
 func deterministicJSON(t *testing.T, raw []byte) string {
 	t.Helper()
 	var v any
@@ -218,8 +210,6 @@ func deterministicJSON(t *testing.T, raw []byte) string {
 	return string(out)
 }
 
-// mustMarshal encodes a decoded fragment back to JSON for a helper that only
-// reads text, so a test does not hand-roll the same cast twice.
 func mustMarshal(t *testing.T, v any) []byte {
 	t.Helper()
 	out, err := json.Marshal(v)

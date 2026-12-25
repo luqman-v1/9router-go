@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// gatedPoolACP builds a fake ACP agent whose session/new blocks until a gate
-// file appears, logging each RPC to a per-process log so a test can observe
-// interleaving on the wire.
 func gatedPoolACP(t *testing.T) (bin, logDir, gate string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -68,7 +65,6 @@ func main(){
 	return path, logDir, gate
 }
 
-// logContents returns every per-process log line in logDir.
 func logContents(t *testing.T, logDir string) []string {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(logDir, "log-*"))
@@ -90,7 +86,6 @@ func logContents(t *testing.T, logDir string) []string {
 	return lines
 }
 
-// waitForLogLine fails after timeout unless some log file contains want.
 func waitForLogLine(t *testing.T, logDir, want string, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

@@ -79,8 +79,6 @@ var googleAiPlanPermissionDelaysMS = []int{2000, 4000, 8000, 15000}
 // ladder runs out. A var so a test can shrink the two-second upstream delay.
 var googleAiPlanPermissionDelay = 2 * time.Second
 
-// googleAiPlanPermissionPropagation matches the provisioning refusal in a
-// 403 body — the one 403 worth retrying.
 var googleAiPlanPermissionPropagation = regexp.MustCompile(`(?i)\bpropagation of the new permission may take a few minutes\b`)
 
 // The error classifier's phrase table (upstream's regexes, verbatim semantics).
@@ -111,17 +109,12 @@ var googleAiPlanRPCStatus = map[string]int{
 	"DEADLINE_EXCEEDED":   http.StatusGatewayTimeout,
 }
 
-// googleAiPlanFinishReason maps an Interactions status onto the Gemini
-// finishReason (the Gemini translator maps STOP plus calls onto tool_calls).
 var googleAiPlanFinishReason = map[string]string{
 	"completed":       "STOP",
 	"requires_action": "STOP",
 	"incomplete":      "MAX_TOKENS",
 }
 
-// ---- Interactions request shape ----
-
-// gaipContentPart is one Interactions content part (text or media).
 type gaipContentPart struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
@@ -130,7 +123,6 @@ type gaipContentPart struct {
 	URI      string `json:"uri,omitempty"`
 }
 
-// gaipToolDecl is one Interactions tool declaration.
 type gaipToolDecl struct {
 	Type        string `json:"type"`
 	Name        string `json:"name"`
@@ -138,8 +130,6 @@ type gaipToolDecl struct {
 	Parameters  any    `json:"parameters,omitempty"`
 }
 
-// The Interactions input steps. One struct per step type so each step
-// carries only the members its type owns.
 type (
 	gaipThoughtStep struct {
 		Type      string            `json:"type"`
@@ -170,9 +160,6 @@ type (
 	}
 )
 
-// gaipInteractionsBody is the request body of /interactions:createPerUserQuota.
-// store:false and stream:true are the plan's contract: the endpoint is
-// stateless, so nothing is retained between turns.
 type gaipInteractionsBody struct {
 	Model             string         `json:"model"`
 	Store             bool           `json:"store"`
@@ -183,7 +170,6 @@ type gaipInteractionsBody struct {
 	Input             []any          `json:"input"`
 }
 
-// gaipGeminiGenConfig is the slice of generationConfig this lane reads.
 type gaipGeminiGenConfig struct {
 	ThinkingConfig *struct {
 		ThinkingLevel   string `json:"thinkingLevel"`
@@ -195,8 +181,6 @@ type gaipGeminiGenConfig struct {
 	StopSequences   []string `json:"stopSequences"`
 }
 
-// gaipGeminiRequest is the slice of a Gemini generateContent body this lane
-// reads. The gateway has already translated the client's OpenAI body.
 type gaipGeminiRequest struct {
 	SystemInstruction *translator.GeminiContent  `json:"systemInstruction"`
 	Contents          []translator.GeminiContent `json:"contents"`
@@ -205,18 +189,12 @@ type gaipGeminiRequest struct {
 	GenerationConfig  jsontext.Value             `json:"generationConfig"`
 }
 
-// gaipIsRealSignature reports whether a thought signature can be replayed.
-// The skip placeholder and the translator's hardcoded fallback are not real
-// signatures: Gemini validates the signature, not the summary, so replaying
-// either is refused.
 func gaipIsRealSignature(sig string) bool {
 	return sig != "" && sig != googleAiPlanSkipSignature &&
 		sig != translator.DefaultThinkingSignature &&
 		!strings.HasPrefix(sig, googleAiPlanPackedPrefix)
 }
 
-// gaipPackSignature packs the thought signatures that preceded a call plus
-// the call's own into one per-call signature.
 func gaipPackSignature(thoughts []string, own string) string {
 	if len(thoughts) == 0 && own == "" {
 		return googleAiPlanSkipSignature
@@ -224,7 +202,6 @@ func gaipPackSignature(thoughts []string, own string) string {
 	return googleAiPlanPackedPrefix + strings.Join(thoughts, ",") + ":" + own
 }
 
-// gaipUnpackSignature is the reverse of gaipPackSignature.
 func gaipUnpackSignature(sig string) (thoughts []string, own string) {
 	if !strings.HasPrefix(sig, googleAiPlanPackedPrefix) {
 		if gaipIsRealSignature(sig) {
@@ -244,8 +221,6 @@ func gaipUnpackSignature(sig string) (thoughts []string, own string) {
 	return thoughts, own
 }
 
-// gaipMediaContent maps a Gemini inline/file part onto an Interactions media
-// part: image, audio and video keep their kind, everything else is a document.
 func gaipMediaContent(mimeType string, part gaipContentPart) gaipContentPart {
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
@@ -261,7 +236,6 @@ func gaipMediaContent(mimeType string, part gaipContentPart) gaipContentPart {
 	return part
 }
 
-// gaipPartsText joins the text parts of a content into one system instruction.
 func gaipPartsText(parts []translator.GeminiPart) string {
 	var out []string
 	for _, p := range parts {
@@ -272,15 +246,11 @@ func gaipPartsText(parts []translator.GeminiPart) string {
 	return strings.Join(out, "\n")
 }
 
-// gaipIsResultWrapper reports whether a value nests one more {result: …}
-// level, the shape the Gemini translator emits for tool output.
 func gaipIsResultWrapper(v any) bool {
 	m, ok := v.(map[string]any)
 	return ok && len(m) == 1
 }
 
-// gaipFunctionResultValue flattens the nested {result:{result:…}} wrappers
-// and renders the value an Interactions function_result step carries.
 func gaipFunctionResultValue(response any) jsontext.Value {
 	value := response
 	for gaipIsResultWrapper(value) {
@@ -297,9 +267,6 @@ func gaipFunctionResultValue(response any) jsontext.Value {
 	return jsontext.Value(raw)
 }
 
-// gaipContentsToSteps converts Gemini contents[] into Interactions input
-// steps. Signed thoughts lead the turn (thought → output → call), exactly as
-// the Interactions stream emitted them.
 func gaipContentsToSteps(contents []translator.GeminiContent) []any {
 	var steps []any
 	callSeq := 0
@@ -443,8 +410,6 @@ func gaipContentsToSteps(contents []translator.GeminiContent) []any {
 	return steps
 }
 
-// gaipThoughtStepsAsAny widens the typed thought steps into the mixed input
-// slice.
 func gaipThoughtStepsAsAny(thoughts []gaipThoughtStep) []any {
 	out := make([]any, 0, len(thoughts))
 	for _, t := range thoughts {
@@ -453,8 +418,6 @@ func gaipThoughtStepsAsAny(thoughts []gaipThoughtStep) []any {
 	return out
 }
 
-// gaipToolsToInteractions converts Gemini function declarations into
-// Interactions tools.
 func gaipToolsToInteractions(tools []translator.GeminiTool) []gaipToolDecl {
 	var out []gaipToolDecl
 	for _, tool := range tools {
@@ -471,7 +434,6 @@ func gaipToolsToInteractions(tools []translator.GeminiTool) []gaipToolDecl {
 	return out
 }
 
-// gaipToolChoice maps Gemini's toolConfig onto Interactions' tool_choice.
 func gaipToolChoice(toolConfig map[string]any) any {
 	cfg, _ := toolConfig["functionCallingConfig"].(map[string]any)
 	mode, _ := cfg["mode"].(string)
@@ -498,7 +460,6 @@ func gaipToolChoice(toolConfig map[string]any) any {
 	return nil
 }
 
-// gaipGenerationConfig maps Gemini's generationConfig onto Interactions'.
 func gaipGenerationConfig(raw jsontext.Value) map[string]any {
 	out := map[string]any{}
 	var gc gaipGeminiGenConfig
@@ -528,8 +489,6 @@ func gaipGenerationConfig(raw jsontext.Value) map[string]any {
 	return out
 }
 
-// gaipGeminiToInteractions converts a Gemini generateContent body into the
-// Interactions request body.
 func gaipGeminiToInteractions(model string, body []byte) (*gaipInteractionsBody, error) {
 	var req gaipGeminiRequest
 	if err := json.Unmarshal(body, &req); err != nil {

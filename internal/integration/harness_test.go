@@ -21,9 +21,6 @@ import (
 	"9router/proxy/internal/modelbreaker"
 )
 
-// testAPIKey is the client key seeded into every Env. The engine routes are
-// gated by middleware.RequireApiKey, which looks the key up in the apiKeys
-// table, so a runnable integration test must own one.
 const testAPIKey = "sk-integration-test-key"
 
 // Env is a fully wired 9router-go instance: the production chi router from
@@ -54,9 +51,6 @@ type Env struct {
 	client *http.Client
 }
 
-// RefreshLiveCatalogs seeds the live-catalog caches for every connection with
-// a resolver — the cache-only /v1/models divergence's discovery entry point —
-// so integration tests that assert on live-feed models see them listed.
 func (e *Env) RefreshLiveCatalogs(t *testing.T) {
 	t.Helper()
 	if _, _, _, err := e.Chat.RefreshLiveCatalogs(context.Background(), ""); err != nil {
@@ -64,17 +58,11 @@ func (e *Env) RefreshLiveCatalogs(t *testing.T) {
 	}
 }
 
-// newEnv starts an isolated gateway. Cleanup stops the HTTP server and closes
 func newEnv(t *testing.T) *Env {
 	t.Helper()
 	return newEnvWithTokenSaver(t, nil)
 }
 
-// newEnvWithTokenSaver starts an isolated gateway whose token savers are
-// configured by build, or left at the harness default (every saver pinned off)
-// when build is nil. A test that needs to prove what a saver does to the
-// outbound body has to boot the real router with it on; a request that is
-// rewritten is otherwise indistinguishable from one that is relayed.
 func newEnvWithTokenSaver(t *testing.T, build func(*db.Repo) *handlers.TokenSaverConfig) *Env {
 	t.Helper()
 	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
@@ -167,9 +155,6 @@ type Result struct {
 	Body   []byte
 }
 
-// Decode unmarshals the response body into dst and fails the test on a
-// malformed payload — a non-JSON body where JSON was expected is a finding, not
-// something for each caller to re-check.
 func (r *Result) Decode(t *testing.T, dst any) {
 	t.Helper()
 	if err := json.Unmarshal(r.Body, dst); err != nil {
@@ -177,11 +162,6 @@ func (r *Result) Decode(t *testing.T, dst any) {
 	}
 }
 
-// ErrorMessage pulls error.message out of the gateway's OpenAI-style error
-// envelope, failing the test when the body is not that envelope. Streaming
-// requests receive the envelope as SSE frames ("data: {error}" + "data:
-// [DONE]", the #2977 contract), so the payload is lifted out of the first
-// data frame before decoding.
 func (r *Result) ErrorMessage(t *testing.T) string {
 	t.Helper()
 	body := r.Body
@@ -227,9 +207,6 @@ func WithHeader(name, value string) RequestOpt {
 	return func(r *http.Request) { r.Header.Set(name, value) }
 }
 
-// Do sends a request to the gateway and drains the response. body is
-// JSON-encoded unless it is already a string or []byte, in which case it is
-// sent verbatim; a nil body sends no payload.
 func (e *Env) Do(t *testing.T, method, path string, body any, opts ...RequestOpt) *Result {
 	t.Helper()
 
@@ -273,22 +250,18 @@ func (e *Env) Do(t *testing.T, method, path string, body any, opts ...RequestOpt
 	return &Result{Status: resp.StatusCode, Header: resp.Header, Body: raw}
 }
 
-// Get performs an authenticated GET.
 func (e *Env) Get(t *testing.T, path string, opts ...RequestOpt) *Result {
 	return e.Do(t, http.MethodGet, path, nil, opts...)
 }
 
-// Post performs an authenticated POST with a JSON body.
 func (e *Env) Post(t *testing.T, path string, body any, opts ...RequestOpt) *Result {
 	return e.Do(t, http.MethodPost, path, body, opts...)
 }
 
-// Put performs an authenticated PUT with a JSON body.
 func (e *Env) Put(t *testing.T, path string, body any, opts ...RequestOpt) *Result {
 	return e.Do(t, http.MethodPut, path, body, opts...)
 }
 
-// Delete performs an authenticated DELETE.
 func (e *Env) Delete(t *testing.T, path string, opts ...RequestOpt) *Result {
 	return e.Do(t, http.MethodDelete, path, nil, opts...)
 }
@@ -307,8 +280,6 @@ func ChatBody(model string, stream bool) map[string]any {
 	}
 }
 
-// truncate shortens a body for a failure message without dumping a whole SSE
-// stream into CI output.
 func truncate(b []byte) string {
 	const limit = 512
 	if len(b) <= limit {

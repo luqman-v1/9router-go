@@ -11,29 +11,12 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// Qoder post-login catalog fill — local compatibility fix.
-//
-// A successful device login leaves the executor's per-credential catalog
-// empty, so the operator's first chat request pays for the model-list fetch
-// (and a friendly name cannot resolve from display names until it lands).
-// The login flow therefore fills the catalog immediately after the
-// connection is saved, the same way the reference gateway refreshes its
-// snapshot before answering the poll. The fill is best-effort: a catalog
-// failure never fails the login, and chat's own fetch path still covers a
-// cold cache.
-
-// qoderPostLoginCatalogTimeout bounds the fill. The login response must not
-// wait out the chat transport's longer timeout when the catalog host is slow.
 const qoderPostLoginCatalogTimeout = 10 * time.Second
 
-// refreshQoderCatalogAfterDeviceLogin fills the live catalog for a freshly
-// authorized Qoder connection. Non-Qoder providers are a no-op.
 func refreshQoderCatalogAfterDeviceLogin(ctx context.Context, provider string, t deviceTokens) {
 	refreshQoderCatalogWithDoer(ctx, provider, t, qoderDeviceCatalogDoer)
 }
 
-// refreshQoderCatalogWithDoer is the testable core: the transport is a seam
-// so tests never reach the network.
 func refreshQoderCatalogWithDoer(ctx context.Context, provider string, t deviceTokens, do executor.QoderDoer) {
 	if provider != "qoder" && provider != "qoder-cn" && provider != "qoder-team" {
 		return
@@ -63,9 +46,6 @@ func refreshQoderCatalogWithDoer(ctx context.Context, provider string, t deviceT
 	}
 }
 
-// qoderDeviceCatalogDoer rides the device flow's own client (fallback
-// transport included), so the fill works from the same networks the login
-// just succeeded on.
 var qoderDeviceCatalogDoer executor.QoderDoer = func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 	var reader io.Reader
 	if len(body) > 0 {

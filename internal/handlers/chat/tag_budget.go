@@ -19,12 +19,6 @@ import (
 // upstream, and one with no tags, no configured budget, or no key is admitted
 // exactly as before.
 
-// effectiveTagBudgetTags is the tag set one request is measured under: the
-// parsed metadata tags and the key's default tag merged into one normalized
-// set through the one parser (normalizeRoutingTags — trimmed, lowercased,
-// deduped first-seen), so a key tag cannot double-charge because the request
-// also spelled it, and no second normalization can drift from the routing
-// tags'.
 func effectiveTagBudgetTags(ctx context.Context) []string {
 	rt := routingTagsFromContext(ctx)
 	key := middleware.AuthenticatedApiKeyFromContext(ctx)
@@ -40,15 +34,6 @@ func effectiveTagBudgetTags(ctx context.Context) []string {
 	return normalizeRoutingTags(raw)
 }
 
-// enforceTagBudget refuses a request whose measured tag spend has reached its
-// configured ceiling. It returns true when a 402 was written.
-//
-// Every inert shape short-circuits before the settings read or the ledger
-// read: no tags, no configured budgets, no authenticated key, no repo. The
-// ledger read fails open (budget.CheckTag), the same rule the key budget
-// runs — a storage blip must not lock a cost center out of its service.
-// Reaching a ceiling refuses regardless of any soft/alerting notion: a tag
-// budget is a hard cap on a cost center, which is the whole point of the tag.
 func (h *ChatHandler) enforceTagBudget(w http.ResponseWriter, r *http.Request, ctx context.Context) bool {
 	tags := effectiveTagBudgetTags(ctx)
 	if len(tags) == 0 {
@@ -80,9 +65,6 @@ func (h *ChatHandler) enforceTagBudget(w http.ResponseWriter, r *http.Request, c
 	return false
 }
 
-// tagLedgerAttribution renders the tag set a served request is booked under,
-// the same set the gate evaluated, so the spend a tag budget measures is the
-// spend its own requests wrote. Empty for a request with no tags.
 func tagLedgerAttribution(ctx context.Context) string {
 	return strings.Join(effectiveTagBudgetTags(ctx), ",")
 }

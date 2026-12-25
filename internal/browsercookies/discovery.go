@@ -7,12 +7,6 @@ import (
 	"strings"
 )
 
-// browserUserDataDirs are the directories a browser's profiles live in.
-//
-// The order is the platform's own first and the others after, because a
-// machine can have a browser installed for another platform's sake — a
-// Windows Chrome in a home directory on Linux, say — and the platform it
-// actually runs on is the one that is being used.
 func browserUserDataDirs(browser string) []string {
 	b := strings.ToLower(strings.TrimSpace(browser))
 	home, _ := os.UserHomeDir()
@@ -119,7 +113,6 @@ func FindCookieDB(hint string) (string, error) {
 	return "", fmt.Errorf("%w for %q", ErrNoDatabase, hint)
 }
 
-// findInBrowser looks for a cookie database inside one browser's profiles.
 func findInBrowser(browser, profile string) (string, error) {
 	dirs := browserUserDataDirs(browser)
 	if len(dirs) == 0 {
@@ -144,10 +137,6 @@ func findInBrowser(browser, profile string) (string, error) {
 	return "", fmt.Errorf("%w for %q", ErrNoDatabase, browser)
 }
 
-// cookiePathCandidates are the places a profile's cookie database may sit.
-//
-// A Chromium profile keeps its cookies in "Network/Cookies", and older
-// versions kept them in the profile directory itself.
 func cookiePathCandidates(userDataDir, profile string) []string {
 	return []string{
 		filepath.Join(userDataDir, profile, "Network", "Cookies"),
@@ -155,7 +144,6 @@ func cookiePathCandidates(userDataDir, profile string) []string {
 	}
 }
 
-// isKnownBrowser reports whether the name is a browser this package reads.
 func isKnownBrowser(name string) bool {
 	for _, b := range knownBrowsers {
 		if b == name {
@@ -165,7 +153,6 @@ func isKnownBrowser(name string) bool {
 	return false
 }
 
-// resolveCookiePath turns a path into a cookie database, if it is one.
 func resolveCookiePath(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
