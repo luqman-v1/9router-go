@@ -2048,7 +2048,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:              "bolt",
 		ServiceKinds:      []string{"llm"},
 		Website:           "https://martllm.com",
-		Notice:            &Notice{Text: "OpenAI-compatible API: one key for chat models from DeepSeek, GLM, Qwen, Kimi, Claude, Gemini and more. Model ids carry the maker prefix (deepseek/deepseek-v4.1-flash). Live model list is fetched from /v1/models (public, no key needed).", APIKeyURL: "https://martllm.com/signup?ref=agent:9router-go&next=/dashboard/keys"},
+		Notice:            &Notice{Text: "OpenAI-compatible API: one key for chat models from DeepSeek, GLM, Qwen, Kimi, Claude, Gemini and more. Model ids carry the maker prefix (deepseek/deepseek-v4.1-flash). Live model list is fetched from /v1/models (public, no key needed).", APIKeyURL: "https://martllm.com/dashboard/keys"},
 		PassthroughModels: true,
 		ModelsFetcher:     &Fetcher{URL: "https://api.martllm.com/v1/models", Type: "openai"},
 	},
