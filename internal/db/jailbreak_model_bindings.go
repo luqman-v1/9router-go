@@ -109,33 +109,36 @@ func (r *Repo) ListJailbreakModels() (map[string]bool, error) {
 func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, error) {
 	ctx := context.Background()
 	validPresets := map[string]bool{}
-	pRows, err := r.db.QueryContext(
-		ctx,
-		`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
-		jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
-	)
-	if err != nil {
-		// Without the preset list the orphan filter has no trustworthy valid
-		// set; failing is safer than treating every binding as orphaned.
-		return nil, fmt.Errorf("list jailbreak presets: %w", err)
-	}
-	for pRows.Next() {
-		var pk string
-		if pRows.Scan(&pk) == nil {
-			if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
-				validPresets["default"] = true
-			} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
-				validPresets[pk[len(jailbreakDocPrefix):]] = true
+	if err := func() error {
+		pRows, err := r.db.QueryContext(
+			ctx,
+			`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
+			jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
+		)
+		if err != nil {
+			// Without the preset list the orphan filter has no trustworthy
+			// valid set; failing is safer than treating every binding as
+			// orphaned.
+			return fmt.Errorf("list jailbreak presets: %w", err)
+		}
+		defer func() { _ = pRows.Close() }()
+		for pRows.Next() {
+			var pk string
+			if pRows.Scan(&pk) == nil {
+				if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
+					validPresets["default"] = true
+				} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
+					validPresets[pk[len(jailbreakDocPrefix):]] = true
+				}
 			}
 		}
-	}
-	// A partial read here would silently drop presets from the valid set,
-	// which unbinds every model armed to them. Fail instead.
-	if err := pRows.Err(); err != nil {
-		_ = pRows.Close()
-		return nil, fmt.Errorf("list jailbreak presets: %w", err)
-	}
-	if err := pRows.Close(); err != nil {
+		// A partial read here would silently drop presets from the valid set,
+		// which unbinds every model armed to them. Fail instead.
+		if err := pRows.Err(); err != nil {
+			return fmt.Errorf("list jailbreak presets: %w", err)
+		}
+		return nil
+	}(); err != nil {
 		return nil, err
 	}
 	// The default document is an implicit preset target: bindings in the

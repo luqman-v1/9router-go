@@ -320,34 +320,33 @@ func (r *Repo) DeleteJailbreakPreset(id string) error {
 	}
 
 	// Automatically unbind every model armed to this preset.
-	rows, err := tx.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
-		jailbreakScope, jailbreakModelPrefix+"%")
-	if err != nil {
-		return err
-	}
 	var toDelete []string
-	for rows.Next() {
-		var k, raw string
-		if err := rows.Scan(&k, &raw); err != nil {
-			continue
+	if err := func() error {
+		rows, err := tx.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
+			jailbreakScope, jailbreakModelPrefix+"%")
+		if err != nil {
+			return err
 		}
-		var cfg JailbreakModelConfig
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-			continue
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var k, raw string
+			if err := rows.Scan(&k, &raw); err != nil {
+				continue
+			}
+			var cfg JailbreakModelConfig
+			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+				continue
+			}
+			targetPreset := cfg.PresetID
+			if targetPreset == "" {
+				targetPreset = "default"
+			}
+			if targetPreset == id {
+				toDelete = append(toDelete, k)
+			}
 		}
-		targetPreset := cfg.PresetID
-		if targetPreset == "" {
-			targetPreset = "default"
-		}
-		if targetPreset == id {
-			toDelete = append(toDelete, k)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+		return rows.Err()
+	}(); err != nil {
 		return err
 	}
 	if err := deleteJailbreakKVKeys(ctx, tx, toDelete); err != nil {
@@ -549,11 +548,11 @@ func (r *Repo) JailbreakUsage() (map[string]int64, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
 	out := make(map[string]int64)
 	for rows.Next() {
 		var key, raw string
 		if err := rows.Scan(&key, &raw); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
 		id := strings.TrimPrefix(key, jailbreakUsagePrefix)
@@ -561,10 +560,6 @@ func (r *Repo) JailbreakUsage() (map[string]int64, error) {
 		out[id] = n
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	for id, d := range r.jbUsage {
