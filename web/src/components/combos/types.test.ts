@@ -484,6 +484,12 @@ describe('displayModelInCombo (issue #1258)', () => {
     const nodes = [node('anthropic-compatible-claude-node', 'cl')]
     expect(displayModelInCombo('anthropic-compatible-claude-node/claude-sonnet', nodes)).toBe('cl/claude-sonnet')
   })
+
+  it('shows a connection-pinned member by its account label, not the connection id (#3063)', () => {
+    const labels = [{ id: 'conn-uuid-1', label: 'Claude Work' }]
+    expect(displayModelInCombo('conn-uuid-1/claude-sonnet-4-6', [], labels)).toBe('Claude Work/claude-sonnet-4-6')
+    expect(displayModelInCombo('conn-uuid-2/claude-sonnet-4-6', [], labels)).toBe('conn-uuid-2/claude-sonnet-4-6')
+  })
 })
 
 describe('optimisticPatch', () => {

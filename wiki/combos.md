@@ -177,7 +177,7 @@ accounts with separate weekly reset windows), write the member as two segments
 split on the **first** slash:
 
 - **By connection ID (recommended)**: `<connection-uuid>/<model>` (for example
-  `c8fe1f1e-ea9d-4423-ab04-afea3601a092/claude-sonnet-4-6`). Stable across
+  `3f2b8c14-5d6e-4a7f-9b01-2c3d4e5f6a7b/claude-sonnet-4-6`). Stable across
   connection renames and always unique.
 - **By connection name**: `<connection-name>/<model>` (matched
   case-insensitively with spaces normalized to `-`). Pinning by name assumes the
