@@ -31,7 +31,7 @@
     "lucide-svelte": "^1.0.1",
     "material-symbols": "^0.47.5",
     "oxlint": "^1.98.0",
-    "playwright": "^1.64.0",
+    "playwright": "^1.66.1",
     "postcss": "^8.5.28",
     "subset-font": "^2.10.0",
     "svelte": "^5.57.0",
