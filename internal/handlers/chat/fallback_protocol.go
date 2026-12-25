@@ -224,11 +224,16 @@ func isModelScopedError(statusCode int, errorText string, model string, bodies .
 		return false
 	}
 
-	// 402 Insufficient account funds on providers serving tiered models (e.g. Zen paid models)
+	// 402 Insufficient account funds or tier/subscription gating on one model
+	// must not park unrelated free/eligible models on the same connection.
 	if statusCode == http.StatusPaymentRequired {
-		if (strings.Contains(lower, "insufficient account funds") || strings.Contains(lower, "insufficient funds")) &&
-			!strings.Contains(lower, "credits are exhausted") && !strings.Contains(lower, "spending limit") {
-			return true
+		if !strings.Contains(lower, "credits are exhausted") && !strings.Contains(lower, "spending limit") {
+			if strings.Contains(lower, "insufficient account funds") ||
+				strings.Contains(lower, "insufficient funds") ||
+				strings.Contains(lower, "insufficient balance") ||
+				(strings.Contains(lower, "this model") && (strings.Contains(lower, "subscription") || strings.Contains(lower, "plan") || strings.Contains(lower, "tier"))) {
+				return true
+			}
 		}
 	}
 

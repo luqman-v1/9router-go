@@ -266,12 +266,21 @@ func (h *ChatHandler) skipClassifiedEmptyContent(ctx context.Context, excludeIDs
 }
 
 func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) {
+	h.comboLockRetryableScoped(ctx, excludeIDs, excludeIDs, connID, provider, model, ue)
+}
+
+func (h *ChatHandler) comboLockRetryableScoped(ctx context.Context, passExcludeIDs, entryExcludeIDs *[]string, connID, provider, model string, ue *upstreamError) {
+	appendExclude := func(dst *[]string) {
+		if dst != nil {
+			*dst = append(*dst, connID)
+		}
+	}
 	if h.quarantineAntigravityTOS(ctx, provider, connID, ue) {
-		*excludeIDs = append(*excludeIDs, connID)
+		appendExclude(passExcludeIDs)
 		return
 	}
 	if handlerutil.IsProbeContext(ctx) {
-		*excludeIDs = append(*excludeIDs, connID)
+		appendExclude(passExcludeIDs)
 		return
 	}
 	if connID == "" {
@@ -283,7 +292,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	// hide it behind a quota it does not own), so the connection is only
 	// excluded for the rest of this pass and the next combo entry is tried.
 	if isOpencodeFreeTierRefusal(provider, ue) {
-		*excludeIDs = append(*excludeIDs, connID)
+		appendExclude(passExcludeIDs)
 		log.Warn("combo", "opencode free-tier refusal, not locking the account",
 			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
 		return
@@ -293,7 +302,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	// The refusal arrives as a 403, so the generic rule below parked a healthy
 	// account for two minutes, once per refused turn.
 	if isConversationOwnedRefusal(ue) {
-		*excludeIDs = append(*excludeIDs, connID)
+		appendExclude(passExcludeIDs)
 		log.Warn("combo", "conversation owned by another account, not locking the account",
 			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
 		return
@@ -309,7 +318,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	// Our own queue was full: exclude the connection for this pass and try the
 	// next entry, but leave its cooldown and backoff alone.
 	if isLocalQueueRefusal(ue) {
-		*excludeIDs = append(*excludeIDs, connID)
+		appendExclude(passExcludeIDs)
 		log.Warn("combo", "local queue full, not locking the account",
 			"provider", provider, "model", model, "conn", connID)
 		return
@@ -317,7 +326,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	// A classified pre-output 502 (empty completion, early EOF, readiness
 	// timeout) is not a verdict on the credential: exclude the connection for
 	// this pass and leave its cooldown and backoff alone.
-	if h.comboSkipClassifiedEmptyContent(ctx, excludeIDs, connID, provider, model, ue) {
+	if h.comboSkipClassifiedEmptyContent(ctx, passExcludeIDs, connID, provider, model, ue) {
 		return
 	}
 	// A request-scoped Claude failure (transport reset, model-level 429,
@@ -329,7 +338,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	if provider == "claude" {
 		if claudeErr := classifyClaudeError(ue.StatusCode, extractErrorText(ue.Body), ue.Header); claudeErr != nil {
 			if claudeErr.RequestScoped {
-				*excludeIDs = append(*excludeIDs, connID)
+				appendExclude(passExcludeIDs)
 				log.Warn("combo", "request-scoped claude failure, not locking the account",
 					"provider", provider, "model", model, "conn", connID,
 					"status", ue.StatusCode, "scope", claudeErr.ErrorScope)
@@ -377,11 +386,18 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	// connection to keep serving while rate limited, so a 429 here only
 	// excludes it for the rest of this pass and the next request tries it
 	// again.
-	if cls.ModelScoped || isModelScopedError(ue.StatusCode, extractErrorText(ue.Body), model, ue.Body) {
+	modelScoped := cls.ModelScoped || isModelScopedError(ue.StatusCode, extractErrorText(ue.Body), model, ue.Body)
+	if modelScoped {
 		if recErr := h.Repo.RecordConnectionScopedError(ctx, connID, model, "chat", ue.StatusCode, extractErrorText(ue.Body), cls.NewBackoffLevel); recErr != nil {
 			log.Warn("combo", "record connection error failed", "conn", connID, "error", recErr)
 		}
-	} else if skipParks {
+		if entryExcludeIDs != nil {
+			*entryExcludeIDs = append(*entryExcludeIDs, connID)
+		}
+		log.Warn("combo", "locked on retryable error", "provider", provider, "model", model, "lockKey", lockKey, "conn", connID, "status", ue.StatusCode, "cooldown_s", cooldownSec)
+		return
+	}
+	if skipParks {
 		if recErr := h.Repo.RecordConnectionScopedError(ctx, connID, model, "chat", ue.StatusCode, extractErrorText(ue.Body), cls.NewBackoffLevel); recErr != nil {
 			log.Warn("combo", "record connection error failed", "conn", connID, "error", recErr)
 		}
@@ -393,6 +409,8 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 			log.Warn("combo", "rate limit lock failed", "conn", connID, "error", err)
 		}
 	}
-	*excludeIDs = append(*excludeIDs, connID)
+	if passExcludeIDs != nil {
+		*passExcludeIDs = append(*passExcludeIDs, connID)
+	}
 	log.Warn("combo", "locked on retryable error", "provider", provider, "model", model, "lockKey", lockKey, "conn", connID, "status", ue.StatusCode, "cooldown_s", cooldownSec)
 }

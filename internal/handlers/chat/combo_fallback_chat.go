@@ -352,7 +352,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 					if lastErr == nil {
 						lastErr = cooldownUE
 					}
-					excludeIDs = append(excludeIDs, picked.ID)
+					tried = append(tried, picked.ID)
 					continue
 				}
 
@@ -477,7 +477,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 							Body:       preOutputQuotaBody(code, fwdErr.Error()),
 						}
 						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
-						h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						h.comboLockRetryableScoped(ctx, &excludeIDs, &tried, connID, modelInfo.Provider, modelInfo.Model, ue)
 						retry.note(ue)
 						lastErr = ue
 						break
@@ -498,7 +498,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						}
 						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
 						if triggers[ue.StatusCode] {
-							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+							h.comboLockRetryableScoped(ctx, &excludeIDs, &tried, connID, modelInfo.Provider, modelInfo.Model, ue)
 						}
 						retry.note(ue)
 						lastErr = ue
@@ -647,7 +647,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 								log.Info("combo", "gateway fault, next member keeps the account",
 									"status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
 							} else {
-								h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+								h.comboLockRetryableScoped(ctx, &excludeIDs, &tried, connID, modelInfo.Provider, modelInfo.Model, ue)
 							}
 						}
 						retry.note(ue)
