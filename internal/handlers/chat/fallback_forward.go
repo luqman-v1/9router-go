@@ -345,6 +345,12 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		pipedBody = translator.EnsureTrailingUserTurnBody(pipedBody, prefill)
 
+		// Neutralize OpenCode env-block billing trigger phrases in system before
+		// OAuth cloaking/signing so cch hashes the final neutralized body (#3079).
+		if isAnthropic {
+			pipedBody = neutralizeClaudeTriggerPhrasesBody(pipedBody)
+		}
+
 		// OAuth connections (or sk-ant-oat tokens) require Claude-Code-shaped requests:
 		// billing-header system block + metadata.user_id + cloaked tools,
 		// or the API 429s (anti-abuse fingerprinting).

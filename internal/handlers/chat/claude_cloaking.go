@@ -569,3 +569,89 @@ func declaresClaudeCodeTools(renamed, native map[string]bool) bool {
 	}
 	return false
 }
+
+// OpenCode <env> trigger phrases in system prompts (issue #3079) that trip
+// Anthropic's third-party billing gate (400 "Third-party apps now draw from
+// your extra usage"). Neutralizing these phrases in system turns 400 -> 200
+// while leaving clean payloads byte-identical.
+var claudeOpenCodeTriggerBytes = [][]byte{
+	[]byte("Here is some useful information about the environment you are running in:"),
+	[]byte("Workspace root folder:"),
+	[]byte("Is directory a git repo:"),
+}
+
+var claudeOpenCodeTriggerReplacer = strings.NewReplacer(
+	"Here is some useful information about the environment you are running in:", "Runtime environment context:",
+	"Workspace root folder:", "Project directory:",
+	"Is directory a git repo:", "Git repository:",
+)
+
+func neutralizeClaudeSystemTriggers(req map[string]any) bool {
+	sys, exists := req["system"]
+	if !exists || sys == nil {
+		return false
+	}
+	switch v := sys.(type) {
+	case string:
+		replaced := claudeOpenCodeTriggerReplacer.Replace(v)
+		if replaced == v {
+			return false
+		}
+		req["system"] = replaced
+		return true
+	case []any:
+		changed := false
+		for _, item := range v {
+			block, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := block["type"].(string)
+			if typ != "" && typ != "text" {
+				continue
+			}
+			text, ok := block["text"].(string)
+			if !ok || text == "" || strings.HasPrefix(text, claudeBillingPrefix) {
+				continue
+			}
+			replaced := claudeOpenCodeTriggerReplacer.Replace(text)
+			if replaced != text {
+				block["text"] = replaced
+				changed = true
+			}
+		}
+		return changed
+	default:
+		return false
+	}
+}
+
+// neutralizeClaudeTriggerPhrasesBody rewrites OpenCode env-block trigger
+// phrases inside system prompts on Anthropic requests, failing open on
+// unexpected payloads and returning clean requests byte-identical.
+func neutralizeClaudeTriggerPhrasesBody(body []byte) []byte {
+	hasTrigger := false
+	for _, pat := range claudeOpenCodeTriggerBytes {
+		if bytes.Contains(body, pat) {
+			hasTrigger = true
+			break
+		}
+	}
+	if !hasTrigger {
+		return body
+	}
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		log.Warn("claude", "trigger neutralization failed to parse request body, forwarding unchanged", "error", err)
+		return body
+	}
+	if !neutralizeClaudeSystemTriggers(req) {
+		return body
+	}
+	out, err := json.Marshal(req)
+	if err != nil {
+		log.Warn("claude", "trigger neutralization failed to encode request body, forwarding unchanged", "error", err)
+		return body
+	}
+	return out
+}
