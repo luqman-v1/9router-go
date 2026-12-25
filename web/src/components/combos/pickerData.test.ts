@@ -9,6 +9,7 @@ import {
   fetchLiveProviderModels,
   liveEntryId,
   liveModelCaps,
+  pinModelValueToConnection,
   resolveFilteredCombos,
   resolveFilteredGroups,
   resolveModelPickerGroups,
@@ -635,5 +636,50 @@ describe('pickerData', () => {
     // Both disjoint models appear, the shared model appears once, and the
     // inactive connection's model is absent.
     assert.deepStrictEqual(ids, ['alpha/model-a', 'shared/model-x', 'beta/model-b'])
+  })
+
+  it('pinModelValueToConnection builds two-segment <connection>/<model> values', () => {
+    assert.strictEqual(pinModelValueToConnection('cc/claude-sonnet-4-6', ''), 'cc/claude-sonnet-4-6')
+    assert.strictEqual(
+      pinModelValueToConnection('cc/claude-sonnet-4-6', 'uuid-account-1'),
+      'uuid-account-1/claude-sonnet-4-6',
+    )
+    assert.strictEqual(
+      pinModelValueToConnection('apx/free/deepseek-v4.1-flash-1214', 'uuid-apx-1'),
+      'uuid-apx-1/free/deepseek-v4.1-flash-1214',
+    )
+  })
+
+  it('exposes active connections per group for account pinning while omitting inactive ones', () => {
+    const connections: ProviderConnection[] = [
+      { ...conn('cc-1', 'claude', 1), name: 'Claude Work', email: 'work@example.com' },
+      { ...conn('cc-2', 'claude', 1), name: null, email: 'second@example.com' },
+      { ...conn('cc-disabled', 'claude', 0), name: 'Disabled' },
+      { ...conn('apx-1', 'openai-compatible-chat-apx', 1), name: 'Apinex' },
+    ]
+    const nodes = [
+      {
+        id: 'openai-compatible-chat-apx',
+        name: 'Apinex',
+        type: 'openai-compatible',
+        prefix: 'apx',
+      } as unknown as ProviderNode,
+    ]
+    const groups = resolveModelPickerGroups(connections, nodes, {
+      customModels: [
+        { providerAlias: 'openai-compatible-chat-apx', id: 'free/deepseek-v4.1-flash-1214', type: 'llm' },
+      ],
+    })
+
+    const claudeGroup = groups.find((g) => g.id === 'claude')
+    assert.ok(claudeGroup)
+    assert.deepStrictEqual(claudeGroup.connections, [
+      { id: 'cc-1', label: 'Claude Work' },
+      { id: 'cc-2', label: 'second@example.com' },
+    ])
+
+    const nodeGroup = groups.find((g) => g.id === 'openai-compatible-chat-apx')
+    assert.ok(nodeGroup)
+    assert.deepStrictEqual(nodeGroup.connections, [{ id: 'apx-1', label: 'Apinex' }])
   })
 })
