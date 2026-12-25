@@ -205,8 +205,16 @@ func zenHeaders(cfg *providers.ProviderConfig, session string, stream bool, free
 	}
 	for k, v := range cfg.StaticHeaders {
 		switch strings.ToLower(k) {
-		case "x-relay-target", "x-relay-path", "x-opencode-project":
+		case "x-relay-target", "x-relay-path":
 			headers[k] = v
+		case "x-opencode-project":
+			// On a rotation replay cfg.StaticHeaders still holds the
+			// previous build, spent project included; the fresh session's
+			// rotated project must win over that stale copy. Without a
+			// rotation registered, the configured project passes through.
+			if !free || proxy.OpenCodeProjectForSession(session) == "" {
+				headers[k] = v
+			}
 		case "x-opencode-client":
 			// Paid lane only: a connection may override the desktop default.
 			// Free-tier models always travel as the cli identity the gate

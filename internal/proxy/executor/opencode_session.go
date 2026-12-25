@@ -98,6 +98,11 @@ func rotateOpencodeStableSession(stableKey, failed string, install func(session 
 	return func() {
 		proxy.ExpireStableOpenCodeSession(stableKey, failed)
 		if fresh := proxy.StableOpenCodeSessionID(stableKey); fresh != failed {
+			// The gate also accounts quota per x-opencode-project, and a
+			// fresh session on the spent installation project is refused
+			// again; register a fresh project for the fresh session before
+			// the install rebuilds headers.
+			proxy.RotateOpenCodeProjectForSession(failed, fresh)
 			install(fresh)
 		}
 	}
