@@ -200,6 +200,7 @@ var ProviderModels = map[string][]string{
 	"totu-ai":             {"openai/gpt-5", "anthropic/claude-opus-4.8", "google/gemini-3.6-flash"},
 	"nodecode":            {"nodecode-cyber-v1"},
 	"atlara":              {"DeepSeek-V4.1-Flash", "GLM-5.3"},
+	"hopscotch":           {"z-ai/glm-5.3", "google-aistudio/gemini-4-neon"},
 	"sidehop":             {"deepseek-v4.1-flash-1214", "kimi-k3.1-pro", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v3.2", "deepseek-v4.1-flash-1017", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flash", "minimax-m3.1-flash", "muse-ember-1.1", "mistral-5-flash", "muse-glimmer-1.5", "gpt-oss-120b", "gpt-oss-20b", "qwen3.5-9b", "qwen3-235b-a22b-2507", "qwen4-35b-a3b", "gemma-4-31b", "gemma-4-26b-a4b", "deepseek-v4.1-flash-uncensored", "glm-5.3-flash-uncensored", "abliterated-large-flash-v2", "abliterated-large-v2", "abliterated-large-flash", "deepseek-v4.1-flash-1017-uncensored", "qwen3.6-plus-uncensored", "gemma-4-26b-a4b-uncensored", "glm-4.7-flash-heretic", "venice-uncensored-1.2", "venice-uncensored-role-play", "kimi-k3.1-pro-abliterated"},
 	"martllm":             {"deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3"},
 	"scrokroad":           {"deepseek-v4.1-flash", "glm-5.3-flash-uncensored", "kimi-k3.1-pro"},

@@ -34,6 +34,8 @@ var modelsListURL = map[string]string{
 	"nodecode": "https://api.nodecode.ai/v1/models",
 	// Atlara serves its model list at /v1/models; the list requires the key.
 	"atlara": "https://api.atlara.ai/v1/models",
+	// Hopscotch serves provider/model ids at /v1/models; the list requires the key.
+	"hopscotch": "https://api.hopscotchlabs.ai/v1/models",
 	// Sidehop publishes model ids, context windows and prices at /v1/models.
 	"sidehop": "https://api.sidehop.com/v1/models",
 	// MartLLM serves its model list (with context_length) at /v1/models with no key.
