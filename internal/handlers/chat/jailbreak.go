@@ -12,6 +12,27 @@ import (
 
 type requestJailbreakKey struct{}
 
+type jailbreakAppliedKey struct{}
+
+// withJailbreakApplied marks a request body whose jailbreak prompt has already
+// been injected. A downstream helper that would otherwise inject again (the
+// fusion judge hands its body to handleSingleModel) checks this marker, so one
+// forwarded request carries the prompt and counts one usage at most once.
+func withJailbreakApplied(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, jailbreakAppliedKey{}, true)
+}
+
+func jailbreakApplied(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	applied, _ := ctx.Value(jailbreakAppliedKey{}).(bool)
+	return applied
+}
+
 type requestJailbreakHolder struct {
 	mu  sync.Mutex
 	doc map[string]*db.JailbreakDoc
@@ -96,6 +117,16 @@ const (
 	jailbreakModeChat       = "chat"
 )
 
+// InjectJailbreakPrompt applies a preset to a request body in place using the
+// same placement and mode rules as the forwarding path. It is exported so the
+// dashboard preview renders exactly the body a live request would carry.
+func InjectJailbreakPrompt(body map[string]any, doc *db.JailbreakDoc) {
+	if body == nil || doc == nil || doc.Prompt == "" {
+		return
+	}
+	injectJailbreakPrompt(body, doc)
+}
+
 func injectJailbreakPrompt(body map[string]any, doc *db.JailbreakDoc) {
 	if doc.Mode == jailbreakModeChat {
 		appendJailbreakUserTurn(body, doc.Prompt)
@@ -108,12 +139,74 @@ func injectJailbreakPrompt(body map[string]any, doc *db.JailbreakDoc) {
 	prependSystemPrompt(body, doc.Prompt)
 }
 
+// isNativeResponsesBody reports whether body is still in the OpenAI Responses
+// wire shape (instructions/input) rather than Chat Completions or Anthropic
+// Messages (messages/system). A /v1/responses request bridged to a Chat
+// upstream is converted before injection, so it uses the messages path.
+func isNativeResponsesBody(body map[string]any) bool {
+	if _, ok := body["messages"]; ok {
+		return false
+	}
+	if _, ok := body["system"]; ok {
+		return false
+	}
+	_, hasInput := body["input"]
+	_, hasInstructions := body["instructions"]
+	return hasInput || hasInstructions
+}
+
+func responsesMessageItem(role, prompt string) map[string]any {
+	return map[string]any{
+		"type": "message",
+		"role": role,
+		"content": []any{
+			map[string]any{"type": "input_text", "text": prompt},
+		},
+	}
+}
+
+func appendResponsesInputItem(body map[string]any, item map[string]any) {
+	switch input := body["input"].(type) {
+	case []any:
+		body["input"] = append(input, item)
+	case string:
+		items := make([]any, 0, 2)
+		if input != "" {
+			items = append(items, responsesMessageItem("user", input))
+		}
+		items = append(items, item)
+		body["input"] = items
+	case map[string]any:
+		body["input"] = []any{input, item}
+	default:
+		body["input"] = []any{item}
+	}
+}
+
 func appendJailbreakUserTurn(body map[string]any, prompt string) {
+	if isNativeResponsesBody(body) {
+		appendResponsesInputItem(body, responsesMessageItem("user", prompt))
+		return
+	}
 	msgs, _ := body["messages"].([]any)
 	body["messages"] = append(msgs, map[string]any{"role": "user", "content": prompt})
 }
 
 func appendSystemPrompt(body map[string]any, prompt string) {
+	if isNativeResponsesBody(body) {
+		if raw, ok := body["instructions"]; ok {
+			if v, isString := raw.(string); isString {
+				if v == "" {
+					body["instructions"] = prompt
+				} else {
+					body["instructions"] = v + "\n\n" + prompt
+				}
+				return
+			}
+		}
+		appendResponsesInputItem(body, responsesMessageItem("system", prompt))
+		return
+	}
 	if raw, ok := body["system"]; ok {
 		switch v := raw.(type) {
 		case string:
@@ -129,6 +222,16 @@ func appendSystemPrompt(body map[string]any, prompt string) {
 }
 
 func prependSystemPrompt(body map[string]any, prompt string) {
+	if isNativeResponsesBody(body) {
+		if raw, ok := body["instructions"]; ok {
+			if v, isString := raw.(string); isString && v != "" {
+				body["instructions"] = prompt + "\n\n" + v
+				return
+			}
+		}
+		body["instructions"] = prompt
+		return
+	}
 	if raw, ok := body["system"]; ok {
 		switch v := raw.(type) {
 		case string:

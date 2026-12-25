@@ -107,49 +107,55 @@ func (r *Repo) ListJailbreakModels() (map[string]bool, error) {
 }
 
 func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, error) {
+	ctx := context.Background()
 	validPresets := map[string]bool{}
-	pRows, pErr := r.db.QueryContext(
-		context.Background(),
+	pRows, err := r.db.QueryContext(
+		ctx,
 		`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
 		jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
 	)
-	if pErr == nil {
-		defer func() { _ = pRows.Close() }()
-		for pRows.Next() {
-			var pk string
-			if pRows.Scan(&pk) == nil {
-				if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
-					validPresets["default"] = true
-				} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
-					validPresets[pk[len(jailbreakDocPrefix):]] = true
-				}
+	if err != nil {
+		// Without the preset list the orphan filter has no trustworthy valid
+		// set; failing is safer than treating every binding as orphaned.
+		return nil, fmt.Errorf("list jailbreak presets: %w", err)
+	}
+	for pRows.Next() {
+		var pk string
+		if pRows.Scan(&pk) == nil {
+			if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
+				validPresets["default"] = true
+			} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
+				validPresets[pk[len(jailbreakDocPrefix):]] = true
 			}
 		}
-		// The default document is an implicit preset target: bindings in the
-		// "Default document" pool resolve through it even when no row was saved
-		// yet. Omitting it from the valid set made the orphan cleanup delete
-		// every such binding as soon as any other preset existed. Add it past
-		// the empty check so a library with no presets at all keeps its
-		// pre-existing no-cleanup behaviour.
-		if len(validPresets) > 0 {
-			validPresets["default"] = true
-		}
-		// A partial read here would silently drop presets from the valid set,
-		// which unbinds every model armed to them. Fail instead.
-		if err := pRows.Err(); err != nil {
-			return nil, fmt.Errorf("list jailbreak presets: %w", err)
-		}
+	}
+	// A partial read here would silently drop presets from the valid set,
+	// which unbinds every model armed to them. Fail instead.
+	if err := pRows.Err(); err != nil {
+		_ = pRows.Close()
+		return nil, fmt.Errorf("list jailbreak presets: %w", err)
+	}
+	if err := pRows.Close(); err != nil {
+		return nil, err
+	}
+	// The default document is an implicit preset target: bindings in the
+	// "Default document" pool resolve through it even when no row was saved
+	// yet. Omitting it from the valid set made the orphan cleanup delete every
+	// such binding as soon as any other preset existed. Add it past the empty
+	// check so a library with no presets at all keeps its pre-existing
+	// no-cleanup behaviour.
+	if len(validPresets) > 0 {
+		validPresets["default"] = true
 	}
 
 	rows, err := r.db.QueryContext(
-		context.Background(),
+		ctx,
 		`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
 		jailbreakScope, jailbreakModelPrefix+"%",
 	)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	out := map[string]JailbreakModelConfig{}
 	var orphaned []string
 	for rows.Next() {
@@ -175,11 +181,21 @@ func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, err
 		// Only the delete button removes a row.
 		out[k[len(jailbreakModelPrefix):]] = cfg
 	}
-	for _, k := range orphaned {
-		_, _ = r.db.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, k)
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	if len(orphaned) > 0 {
+		err := deleteJailbreakKVKeys(ctx, r.db, orphaned)
+		// Even a partial cleanup changed stored rows, so retire the snapshot
+		// before surfacing the error.
 		r.invalidateJailbreakRuleset()
+		if err != nil {
+			return nil, err
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
