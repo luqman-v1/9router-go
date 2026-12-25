@@ -12,7 +12,7 @@ import (
 // ContextLimitError says a request does not fit the key's ceiling, even after
 // the history was trimmed as far as it can go.
 type ContextLimitError struct {
-	// Window is the ceiling in tokens.
+	// Window is the effective input budget after reserving output tokens.
 	Window int
 	// Used is the request's own size in tokens.
 	Used int
@@ -24,7 +24,9 @@ func (e *ContextLimitError) Error() string {
 	if e.Reason != "" {
 		return e.Reason
 	}
-	return fmt.Sprintf("request context is %d tokens, above this API key's %d-token context limit", e.Used, e.Window)
+	// Use the conventional prompt-too-long wording while reporting the actual
+	// input budget, not the larger window that includes reserved output tokens.
+	return fmt.Sprintf("prompt is too long: %d tokens > %d maximum (effective input budget)", e.Used, e.Window)
 }
 
 func keyContextLimit(ctx context.Context) int {
@@ -107,7 +109,7 @@ func applyKeyContextLimitMap(req map[string]any, limit, modelWindow, modelMaxOut
 		}
 		used = middleware.EstimatePromptTokensFromMap(cutReq)
 		if used > maxInput {
-			return nil, &ContextLimitError{Window: window, Used: used}
+			return nil, &ContextLimitError{Window: maxInput, Used: used}
 		}
 		req = cutReq
 		trimmed = true
