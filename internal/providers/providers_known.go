@@ -1308,6 +1308,15 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// MartLLM - OpenAI-compatible API, one key for many model makers (https://martllm.com).
+	// Like openrouter and venice it takes OpenAI-style reasoning_effort for
+	// every model, so thinking never switches to a vendor's native field.
+	"martllm": {
+		BaseURL:        "https://api.martllm.com/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "openai",
+	},
 	// Scrokroad - OpenAI-compatible API for open-weight models (https://scrokroad.com/docs).
 	"scrokroad": {
 		BaseURL:    "https://api.scrokroad.com/v1/chat/completions",

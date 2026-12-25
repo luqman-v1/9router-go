@@ -34,6 +34,8 @@ var modelsListURL = map[string]string{
 	"nodecode": "https://api.nodecode.ai/v1/models",
 	// Atlara serves its model list at /v1/models; the list requires the key.
 	"atlara": "https://api.atlara.ai/v1/models",
+	// MartLLM serves its model list (with context_length) at /v1/models with no key.
+	"martllm": "https://api.martllm.com/v1/models",
 	// Scrokroad serves its model list at /v1/models; the list requires the key.
 	"scrokroad": "https://api.scrokroad.com/v1/models",
 	// OrcaRouter serves the whole upstream catalog under provider-prefixed
