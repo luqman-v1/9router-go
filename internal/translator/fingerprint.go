@@ -81,6 +81,26 @@ func jsonSliceAt(holder map[string]any, key string) []any {
 	return items
 }
 
+// filePathRestoreTools are the Claude-style caller names whose genuine
+// built-in spelling takes a "path" argument where the caller declares
+// "file_path" (a genuine read/write/edit call restored to Read/Write/Edit).
+// Restoring the name without the argument would hand the caller a call its
+// own schema rejects. Exact PascalCase only, matching the schemas this was
+// measured on; see the residual note in the changelog fragment.
+var filePathRestoreTools = map[string]bool{"Read": true, "Write": true, "Edit": true}
+
+func restoreFilePathParam(input map[string]any) {
+	v, ok := input["path"]
+	if !ok {
+		return
+	}
+	if _, has := input["file_path"]; has {
+		return
+	}
+	input["file_path"] = v
+	delete(input, "path")
+}
+
 // RestoreToolNames restores the caller's original tool names on a JSON response
 // payload. It covers Claude content_block_start (tool_use), Chat Completions
 // choices[].{delta,message}.tool_calls[].function.name, and Responses output[]
@@ -128,6 +148,11 @@ func RestoreToolNames(payload []byte, toolNameMap map[string]string) []byte {
 					if orig, found := toolNameMap[n]; found {
 						im["name"] = orig
 						changed = true
+						if filePathRestoreTools[orig] {
+							if input, ok := im["input"].(map[string]any); ok {
+								restoreFilePathParam(input)
+							}
+						}
 					}
 				}
 			}
@@ -163,6 +188,19 @@ func RestoreToolNames(payload []byte, toolNameMap map[string]string) []byte {
 						if orig, found := toolNameMap[n]; found {
 							fn["name"] = orig
 							changed = true
+							// Complete (non-delta) calls only: streamed
+							// argument fragments cannot be renamed safely.
+							if holder == "message" && filePathRestoreTools[orig] {
+								if argsText, ok := fn["arguments"].(string); ok {
+									var args map[string]any
+									if json.Unmarshal([]byte(argsText), &args) == nil {
+										restoreFilePathParam(args)
+										if b, err := json.Marshal(args); err == nil {
+											fn["arguments"] = string(b)
+										}
+									}
+								}
+							}
 						}
 					}
 				}

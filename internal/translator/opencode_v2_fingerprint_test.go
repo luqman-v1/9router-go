@@ -123,8 +123,8 @@ func TestConcealOpenCodeV2DropsHostedToolDeclarations(t *testing.T) {
 					t.Fatalf("hosted declaration %q must not reach the free lane: %v", typ, tm)
 				}
 			}
-			if _, ok := shapedToolNames(m)["probe"]; !ok {
-				t.Fatal("caller function declaration must survive")
+			if _, ok := shapedToolNames(m)["f1"]; !ok {
+				t.Fatal("caller function declaration must survive under its alias")
 			}
 			if m["tool_choice"] != "auto" {
 				t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
@@ -134,18 +134,19 @@ func TestConcealOpenCodeV2DropsHostedToolDeclarations(t *testing.T) {
 }
 
 // TestConcealOpenCodeV2KeepsCallerToolsDeclared verifies the caller's own
-// tools stay declared natively (so the model emits their real names) next to
-// the inert builtin placeholders, and history tool_call names are untouched.
+// tools stay declared (under f<N> aliases the response side restores, see
+// opencode_v2_alias.go) next to the inert builtin placeholders, and history
+// tool_call names carry the same aliases.
 func TestConcealOpenCodeV2KeepsCallerToolsDeclared(t *testing.T) {
 	body := []byte(`{"model":"glm-5.3-flash-free","stream":true,"tool_choice":{"type":"function","function":{"name":"weather"}},"messages":[{"role":"system","content":"Be terse."},{"role":"user","content":"weather in jakarta"},{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{\"city\":\"jakarta\"}"}}]},{"role":"tool","tool_call_id":"c1","content":"31C"}],"tools":[` +
 		`{"type":"function","function":{"name":"weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]}`)
 	out, rename := ConcealOpenCodeV2FingerprintTools(body, false, false)
-	if len(rename) != 0 {
-		t.Fatalf("history names must not be rewritten, got %v", rename)
+	if len(rename) != 1 || rename["f1"] != "weather" {
+		t.Fatalf("caller name must alias to f1 and restore, got %v", rename)
 	}
 	m := decodeShaped(t, out)
 	tools := shapedToolNames(m)
-	weather, ok := tools["weather"]
+	weather, ok := tools["f1"]
 	if !ok {
 		t.Fatal("caller tool no longer declared")
 	}
@@ -165,8 +166,8 @@ func TestConcealOpenCodeV2KeepsCallerToolsDeclared(t *testing.T) {
 	}
 	assistant := messages[2].(map[string]any)
 	call := assistant["tool_calls"].([]any)[0].(map[string]any)
-	if call["function"].(map[string]any)["name"] != "weather" {
-		t.Fatal("history tool_call renamed")
+	if call["function"].(map[string]any)["name"] != "f1" {
+		t.Fatal("history tool_call must carry the alias")
 	}
 	// A forced choice naming a caller tool cannot travel as-is; intent
 	// survives as "required".
@@ -184,8 +185,8 @@ func TestConcealOpenCodeV2ShapesClaudeAndResponsesLanes(t *testing.T) {
 		out, _ := ConcealOpenCodeV2FingerprintTools(body, false, false)
 		m := decodeShaped(t, out)
 		tools := shapedToolNames(m)
-		if _, ok := tools["lookup"]; !ok {
-			t.Fatal("caller claude tool not declared")
+		if _, ok := tools["f1"]; !ok {
+			t.Fatal("caller claude tool not declared under its alias")
 		}
 		for _, name := range openCodeGenuineToolNames {
 			tm, ok := tools[name]
@@ -210,8 +211,8 @@ func TestConcealOpenCodeV2ShapesClaudeAndResponsesLanes(t *testing.T) {
 		out, _ := ConcealOpenCodeV2FingerprintTools(body, true, false)
 		m := decodeShaped(t, out)
 		tools := shapedToolNames(m)
-		if _, ok := tools["probe"]; !ok {
-			t.Fatal("caller responses tool not declared")
+		if _, ok := tools["f1"]; !ok {
+			t.Fatal("caller responses tool not declared under its alias")
 		}
 		for _, name := range openCodeGenuineToolNames {
 			tm, ok := tools[name]
@@ -390,37 +391,95 @@ func TestConcealOpenCodeV2SendsCallerSystemTextOnce(t *testing.T) {
 
 // TestConcealOpenCodeV2BuiltinNamedCallerToolIsNotDuplicated covers the review's
 // collision case: two declarations sharing a name answer a server error on the
-// gate, so a caller tool that reuses a built-in name replaces it — each built-in
-// name stays declared exactly once.
+// gate. The caller's "read" travels under its f1 alias and the built-in "read"
+// keeps the exact name, so each built-in name stays declared exactly once and
+// the response side restores f1 back to the caller's read.
 func TestConcealOpenCodeV2BuiltinNamedCallerToolIsNotDuplicated(t *testing.T) {
 	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"read","description":"caller read","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}]}`)
-	out, _ := ConcealOpenCodeV2FingerprintTools(body, false, false)
+	out, rename := ConcealOpenCodeV2FingerprintTools(body, false, false)
+	if rename["f1"] != "read" {
+		t.Fatalf("caller read must alias to f1, got %v", rename)
+	}
 	m := decodeShaped(t, out)
 	tools, _ := m["tools"].([]any)
 	seen := map[string]int{}
-	var readDesc string
+	var aliasDesc string
 	for _, tool := range tools {
 		tm := tool.(map[string]any)
 		fn := tm["function"].(map[string]any)
 		name := fn["name"].(string)
 		seen[name]++
-		if name == "read" {
-			readDesc, _ = fn["description"].(string)
+		if name == "f1" {
+			aliasDesc, _ = fn["description"].(string)
 		}
 	}
 	if seen["read"] != 1 {
 		t.Fatalf("built-in name read declared %d times, want exactly 1", seen["read"])
 	}
-	if readDesc != "caller read" {
-		t.Fatalf("the caller's own read tool must win the name, got %q", readDesc)
+	if aliasDesc != "caller read" {
+		t.Fatalf("the caller's own read tool must travel under f1, got %q", aliasDesc)
 	}
-	if len(tools) != len(openCodeGenuineToolNames) {
-		t.Fatalf("total declarations = %d, want %d (caller read folded into the built-in slot)", len(tools), len(openCodeGenuineToolNames))
+	if len(tools) != len(openCodeGenuineToolNames)+1 {
+		t.Fatalf("total declarations = %d, want %d (caller aliased plus the built-in set)", len(tools), len(openCodeGenuineToolNames)+1)
 	}
 	for _, name := range openCodeGenuineToolNames {
 		if seen[name] != 1 {
 			t.Fatalf("built-in %q declared %d times, want exactly 1", name, seen[name])
 		}
+	}
+}
+
+// TestConcealOpenCodeV2AliasesCallerNamePairs pins the live-measured refusal
+// (2026-12-21): declared original name pairs answer 429 FreeUsageLimitError
+// at the gate while either name alone passes. Shaped declarations must carry
+// none of the original names, the rename map must restore aliases and the
+// genuine spellings that collide with caller tools, and a genuine-spelling
+// call must come back under the caller name with its "path" argument renamed
+// to the caller's "file_path".
+func TestConcealOpenCodeV2AliasesCallerNamePairs(t *testing.T) {
+	body := []byte(`{"model":"muse-ember-1.1-free","max_tokens":64,"stream":true,"system":"Be terse.","metadata":{"user_id":"{\"session_id\":\"abc\"}"},"messages":[{"role":"user","content":"hi"}],"tools":[` +
+		`{"name":"Read","description":"Reads a file","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"]}},` +
+		`{"name":"ReportFindings","description":"Report findings","input_schema":{"type":"object","properties":{"findings":{"type":"array"}},"required":["findings"]}},` +
+		`{"name":"ScheduleWakeup","description":"Schedule wakeup","input_schema":{"type":"object","properties":{"delaySeconds":{"type":"number"}}}},` +
+		`{"name":"TerminalRun","description":"Run in a terminal","input_schema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}]}`)
+	out, rename := ConcealOpenCodeV2FingerprintTools(body, false, false)
+	wantAliases := map[string]string{"f1": "Read", "f2": "ReportFindings", "f3": "ScheduleWakeup", "f4": "TerminalRun"}
+	for alias, orig := range wantAliases {
+		if rename[alias] != orig {
+			t.Fatalf("rename[%q] = %q, want %q (map %v)", alias, rename[alias], orig, rename)
+		}
+	}
+	if rename["read"] != "Read" {
+		t.Fatalf("genuine spelling must restore to the caller tool: %v", rename)
+	}
+	m := decodeShaped(t, out)
+	tools := shapedToolNames(m)
+	for _, orig := range []string{"Read", "ReportFindings", "ScheduleWakeup", "TerminalRun"} {
+		if _, leaked := tools[orig]; leaked {
+			t.Fatalf("original declaration name %q leaked into shaped body", orig)
+		}
+	}
+	for _, name := range openCodeGenuineToolNames {
+		if _, ok := tools[name]; !ok {
+			t.Fatalf("built-in %q missing after aliasing", name)
+		}
+	}
+
+	restored := RestoreToolNames([]byte(`{"content":[{"type":"tool_use","id":"t1","name":"read","input":{"path":"a.txt"}}]}`), rename)
+	var rm map[string]any
+	if err := json.Unmarshal(restored, &rm); err != nil {
+		t.Fatalf("decode restored: %v", err)
+	}
+	block := rm["content"].([]any)[0].(map[string]any)
+	if block["name"] != "Read" {
+		t.Fatalf("genuine call not restored to caller name: %v", restored)
+	}
+	input := block["input"].(map[string]any)
+	if _, hasPath := input["path"]; hasPath {
+		t.Fatalf("path argument must be renamed for Read: %v", restored)
+	}
+	if input["file_path"] != "a.txt" {
+		t.Fatalf("file_path argument missing: %v", restored)
 	}
 }
 
