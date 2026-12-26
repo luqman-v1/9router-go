@@ -310,15 +310,18 @@ func (h *MediaHandler) finishCodexImageConn(conn *models.ProviderConnection, cle
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Model:     cleanModel,
 		Provider:  "codex",
+		Endpoint:  "/v1/images/generations",
 		Status:    "ok",
 	}, h.Repo)
 }
 
-// recordCodexImageUsage writes the token row the upstream reported. An image
-// turn with no usage is recorded as nothing at all rather than as zeros: a zero
-// row is indistinguishable from a turn that was never billed.
+// recordCodexImageUsage writes the token row the upstream reported. A
+// completed image request is billable and countable even when the upstream
+// reported no token counts (upstream decolua/9router@d7e1bdabb): with no
+// usage object the zero row is written with status success instead of
+// dropping the request from usage entirely.
 func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) {
-	if usage == nil || h.Repo == nil {
+	if h.Repo == nil {
 		return
 	}
 	connID := ""
@@ -329,6 +332,15 @@ func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel 
 	if connData != nil {
 		connKey = chat.ExtractAPIKey(connData)
 	}
+	meta := fmt.Sprintf(`{"provider":"codex","model":"%s","connectionId":"%s"}`, cleanModel, connID)
+	if usage == nil {
+		tokens := `{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0,"cached_tokens":0,"reasoning_tokens":0}`
+		if err := h.Repo.InsertUsageHistory("codex", cleanModel, connID, maskMediaAPIKey(connKey), "/v1/images/generations",
+			0, 0, 0, "success", 0, meta, tokens); err != nil {
+			log.Error("media", "codex image usage insert failed", "error", err)
+		}
+		return
+	}
 	cached := 0
 	if usage.CachedTokens != nil {
 		cached = *usage.CachedTokens
@@ -337,7 +349,6 @@ func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel 
 	if usage.ReasoningTokens != nil {
 		reasoning = *usage.ReasoningTokens
 	}
-	meta := fmt.Sprintf(`{"provider":"codex","model":"%s","connectionId":"%s"}`, cleanModel, connID)
 	tokens := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"reasoning_tokens":%d}`,
 		usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens, cached, reasoning)
 	if err := h.Repo.InsertUsageHistory("codex", cleanModel, connID, maskMediaAPIKey(connKey), "/v1/images/generations",
