@@ -1683,6 +1683,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Color:         "#E87040",
 		Icon:          "terminal",
 		ServiceKinds:  []string{"llm", "image", "video", "embedding"},
+		Usage:         true,
 		Website:       "https://opencode.ai/auth",
 		AuthModes:     []string{"oauth", "apikey"},
 		Notice:        &Notice{Text: "OpenCode Go subscription: $5/mo (then 10/mo). Sign in with your OpenCode Console account or paste an API key.", APIKeyURL: "https://opencode.ai/auth"},
