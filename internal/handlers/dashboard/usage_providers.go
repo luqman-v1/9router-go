@@ -70,6 +70,10 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchDeepseekUsage(ctx, apiKey), true
 	case "deeprelay":
 		return fetchDeepRelayUsage(ctx, apiKey), true
+	case "openrouter":
+		// The key/credits endpoints are fixed; baseUrl only exists so tests
+		// (and air-gapped relays) can point at a stub.
+		return fetchOpenRouterUsage(ctx, apiKey, connectionBaseURL(data)), true
 	case "groq":
 		return fetchGroqUsage(ctx, apiKey), true
 	case "commandcode", "commandcode-go", "commandcode-goat", "cmc-go", "cmc-goat":
