@@ -69,6 +69,9 @@ func modelDisabled(disabled map[string]map[string]bool, provider, modelID string
 	if set == nil {
 		return false
 	}
+	if set["*"] {
+		return true
+	}
 	if set[modelID] || set[provider+"/"+modelID] {
 		return true
 	}
