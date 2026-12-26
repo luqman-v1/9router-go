@@ -255,6 +255,12 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string, api
 		}
 	}
 
+	// Imported tool history (upstream decolua/9router@3d81a6f66): the first
+	// unsigned functionCall of a model turn answered by the next turn gets
+	// Google's documented marker instead of the AG placeholder, on the models
+	// Google documents it for.
+	completeImportedToolHistory(req.Contents, geminiToolFallback(oreq.Model))
+
 	// Normalize Gemini contents: merge adjacent same-role messages, strip empty parts,
 	// and ensure first turn is "user" (parity with decolua/9router v0.5.75 #e7b5f09).
 	req.Contents = NormalizeGeminiContentsForModel(req.Contents, oreq.Model)
