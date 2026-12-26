@@ -1,6 +1,8 @@
 package guardrails
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -32,9 +34,21 @@ var (
 // thinking signatures stay valid — while the placeholder itself carries none
 // of the value.
 func valuePlaceholder(kind, value string) string {
-	sum := sha256.Sum256([]byte(value))
+	mac := hmac.New(sha256.New, placeholderKey)
+	mac.Write([]byte(value))
+	sum := mac.Sum(nil)
 	return PlaceholderPrefix + normaliseKind(kind) + "_" + hex.EncodeToString(sum[:4]) + PlaceholderSuffix
 }
+
+// placeholderKey is process-local so the suffix cannot be brute-forced back to
+// the value offline (short values like usernames would fall to a plain hash);
+// the restore table is per-process anyway, so within-process stability — the
+// property the prompt cache and thinking signatures need — is preserved.
+var placeholderKey = func() []byte {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	return key
+}()
 
 func isPlaceholder(s string) bool {
 	return len(s) > len(PlaceholderPrefix)+len(PlaceholderSuffix) &&
@@ -130,7 +144,7 @@ func allowUnion(allow map[string]struct{}, values []string) map[string]struct{} 
 	if len(values) == 0 {
 		return allow
 	}
-	out := make(map[string]struct{}, len(allow)+len(values))
+	out := make(map[string]struct{})
 	for k := range allow {
 		out[k] = struct{}{}
 	}

@@ -2,8 +2,6 @@ package guardrails
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	json "encoding/json/v2"
 	"io"
 	"net/http"
@@ -17,8 +15,7 @@ import (
 const restoreSession = "sess-reversible-1"
 
 func expectPlaceholder(kind, value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return PlaceholderPrefix + normaliseKind(kind) + "_" + hex.EncodeToString(sum[:4]) + PlaceholderSuffix
+	return valuePlaceholder(kind, value)
 }
 
 func runMaskingInbound(t *testing.T, body string) string {
