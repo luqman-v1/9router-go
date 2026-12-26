@@ -82,19 +82,31 @@ export default {
     }
 
     const targetUrl = target.replace(/\/$/, "") + relayPath;
+    // upstream decolua/9router@037ca8f97: rebuild the forwarded header set
+    // from a drop-list so client-supplied forwarding headers never reach the
+    // relay target.
+    const DROP_HEADERS = new Set([
+      "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+      "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+      "content-length", "x-relay-target", "x-relay-path", "x-real-ip",
+    ]);
+    const headers = new Headers();
+    for (const [name, value] of request.headers) {
+      const lower = name.toLowerCase();
+      if (DROP_HEADERS.has(lower) || lower.startsWith("cf-") || lower.startsWith("x-forwarded-")) {
+        continue;
+      }
+      headers.set(name, value);
+    }
     const newRequestInit = {
       method: request.method,
-      headers: new Headers(request.headers),
+      headers,
     };
 
     if (request.method !== "GET" && request.method !== "HEAD") {
       newRequestInit.body = request.body;
       newRequestInit.duplex = "half";
     }
-
-    newRequestInit.headers.delete("x-relay-target");
-    newRequestInit.headers.delete("x-relay-path");
-    newRequestInit.headers.delete("host");
 
     try {
       const response = await fetch(targetUrl, newRequestInit);
