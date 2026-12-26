@@ -73,6 +73,14 @@ func ParseSuffix(model string) (string, *Intent) {
 			intent.Level = "ultra"
 			hasLevelOrMode = true
 			hasAny = true
+		case "persistent":
+			if hasLevelOrMode {
+				return clean, nil
+			}
+			intent.Mode = ModeLevel
+			intent.Level = "persistent"
+			hasLevelOrMode = true
+			hasAny = true
 		default:
 			if allDigits(raw) {
 				if hasLevelOrMode {
