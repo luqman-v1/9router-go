@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/thinking"
 )
 
 // Signed Claude thinking blocks kept server-side for clients that cannot
@@ -143,7 +144,15 @@ func normalizeClaudeModel(model string) string {
 
 func claudeThinkingBindingKey(provider, model, connectionID string) string {
 	m := normalizeClaudeModel(model)
-	if provider == "" || m == "" || connectionID == "" {
+	if provider == "" || m == "" {
+		return ""
+	}
+	// Replay-scope seam (#3093): session shares stored signed turns across
+	// connections; connection (the default) keeps today's per-connection key.
+	if thinking.ReplayScopeForProvider(provider) == thinking.ReplayScopeSession {
+		return provider + "\x00" + m
+	}
+	if connectionID == "" {
 		return ""
 	}
 	return provider + "\x00" + m + "\x00" + connectionID

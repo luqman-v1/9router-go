@@ -91,7 +91,19 @@ func TestHandleAGYACPExchangeStoresOwnConnection(t *testing.T) {
 	defer func() { googleOAuthTokenURL = oldTokenURL }()
 
 	handler := NewOAuthHandler(repo)
-	body := `{"code":"acp_code_123","redirectUri":"` + redirectURI + `"}`
+	// Seed the pending state the way the dashboard flow does; the exchange
+	// only completes a sign-in this server issued.
+	authorize := func() {
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/oauth/agy-acp/authorize?state=acp-exchange-state&redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback", nil)
+		rec := httptest.NewRecorder()
+		handler.HandleAGYACPAuthorize(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("authorize status = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	authorize()
+	body := `{"code":"acp_code_123","redirectUri":"` + redirectURI + `","state":"acp-exchange-state"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/oauth/agy-acp/exchange", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	handler.HandleAGYACPExchange(rec, req)
@@ -151,6 +163,7 @@ func TestHandleAGYACPExchangeStoresOwnConnection(t *testing.T) {
 	}
 
 	// Re-login for the same account updates the same row, not a duplicate.
+	authorize()
 	req2 := httptest.NewRequest(http.MethodPost, "/api/oauth/agy-acp/exchange", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	handler.HandleAGYACPExchange(rec2, req2)
