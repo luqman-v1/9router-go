@@ -128,6 +128,12 @@ var patternThinking = []thinkingPattern{
 	// mimo-v2.5-pro on opencode-go rejects reasoning_effort "max" (probed live);
 	// v2.5 accepts it.
 	{Pattern: "*mimo*v2.5-pro*", Levels: []string{"none", "low", "medium", "high", "xhigh"}},
+	// upstream decolua/9router@a5d7cf858: muse-ember takes the max effort on
+	// every lane that serves it (opencode-go and openrouter qualify first, the
+	// unqualified row covers the remaining lanes).
+	{Provider: "opencode-go", Pattern: "*muse-ember*", Levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}},
+	{Provider: "openrouter", Pattern: "*muse-ember*", Levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}},
+	{Pattern: "*muse-ember*", Levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}},
 	// Command Code (Provider API): deepseek-v4.1-flash* supports none/low/high/max
 	// (omitting medium/xhigh), while deepseek-v4-pro / v4-flash take none/high/max.
 	{Provider: "commandcode-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
