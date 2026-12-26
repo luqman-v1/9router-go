@@ -196,6 +196,23 @@ export function providerAuthTypes(
   return widened
 }
 
+// compareProviderCards orders a providers-page section: connected (or usable
+// without credentials) cards first, then catalog priority, then name. Upstream
+// decolua/9router@bf14ea92d applies this order to every section; custom nodes
+// carry no priority and sort after prioritized catalog entries at equal
+// readiness. Pure comparator — never mutates the array it is handed.
+export function compareProviderCards(
+  a: { name: string; noAuth?: boolean; priority?: number; stats: ProviderStats },
+  b: { name: string; noAuth?: boolean; priority?: number; stats: ProviderStats }
+): number {
+  const ready = (p: { noAuth?: boolean; stats: ProviderStats }) => (p.stats.connected > 0 || p.noAuth ? 1 : 0)
+  if (ready(a) !== ready(b)) return ready(b) - ready(a)
+  const pa = a.priority ?? 999
+  const pb = b.priority ?? 999
+  if (pa !== pb) return pa - pb
+  return a.name.localeCompare(b.name)
+}
+
 
 export function matchesFilter(stats: ProviderStats, statusFilter: string, noAuth?: boolean): boolean {
   if (statusFilter === 'all') return true
