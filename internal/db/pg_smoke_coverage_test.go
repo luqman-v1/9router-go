@@ -8,15 +8,6 @@ import (
 	"testing"
 )
 
-// TestPgSmokeCoversEveryIntegrationTest enforces the exhaustiveness rule
-// documented in .github/workflows/pg-smoke.yml: an integration-tagged
-// differential test no job names is a test nothing runs. The gap bit three
-// times — #2096 found three, #2097 fixed those and wrote the rule into a
-// comment, and two more tests landed after that without joining the -run
-// alternation. This guard turns the comment into a check: every
-// //go:build integration test function in internal/db and internal/dbmigrate
-// must be named by the pg-smoke -run alternation (the only CI invocation that
-// selects these packages with TEST_PG_DSN set).
 func TestPgSmokeCoversEveryIntegrationTest(t *testing.T) {
 	names := integrationTestNames(t, ".")
 	names = append(names, integrationTestNames(t, "../dbmigrate")...)
@@ -44,9 +35,6 @@ func TestPgSmokeCoversEveryIntegrationTest(t *testing.T) {
 	}
 }
 
-// integrationTestNames lists the Test functions declared in the
-// //go:build integration files of dir (a package directory relative to this
-// package).
 func integrationTestNames(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -97,8 +85,6 @@ func integrationTagged(src string) bool {
 	return false
 }
 
-// pgSmokeRunAlternation extracts the test-name alternation from the workflow's
-// `-run 'A|B|C'` line.
 func pgSmokeRunAlternation(yml string) string {
 	re := regexp.MustCompile(`-run '([^']+)'`)
 	if m := re.FindStringSubmatch(yml); m != nil {
