@@ -213,9 +213,9 @@ func run(detectors []detector, text string) []Finding {
 	return out
 }
 
-func maskFindings(text string, findings []Finding) (string, []string) {
+func maskFindings(text string, findings []Finding) (string, []string, map[string]string) {
 	if len(findings) == 0 {
-		return text, nil
+		return text, nil, nil
 	}
 	sorted := append([]Finding(nil), findings...)
 	for i := 1; i < len(sorted); i++ {
@@ -225,6 +225,7 @@ func maskFindings(text string, findings []Finding) (string, []string) {
 	}
 
 	var applied []string
+	var pairs map[string]string
 	var b strings.Builder
 	b.Grow(len(text))
 	cursor := 0
@@ -235,10 +236,16 @@ func maskFindings(text string, findings []Finding) (string, []string) {
 		b.WriteString(text[cursor:f.Start])
 		b.WriteString(f.Redacted)
 		applied = append(applied, text[f.Start:f.End])
+		// A value-specific placeholder (#3038) is restorable: pair it with
+		// the value it replaced so the inbound tap can file the mapping
+		// under the session. A static replacement is not.
+		if isPlaceholder(f.Redacted) {
+			pairs = mergeRestorePairs(pairs, map[string]string{f.Redacted: text[f.Start:f.End]})
+		}
 		cursor = f.End
 	}
 	b.WriteString(text[cursor:])
-	return b.String(), applied
+	return b.String(), applied, pairs
 }
 
 func luhn(s string) bool {

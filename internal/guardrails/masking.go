@@ -1,8 +1,6 @@
 package guardrails
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -136,14 +134,11 @@ func (m *Masker) spans(text string) []maskSpan {
 }
 
 func (m *Masker) placeholderFor(kind, value string) string {
-	sum := sha256.Sum256([]byte(value))
-	suffix := hex.EncodeToString(sum[:4])
-	kind = normaliseKind(kind)
-	placeholder := PlaceholderPrefix + kind + "_" + suffix + PlaceholderSuffix
+	placeholder := valuePlaceholder(kind, value)
 	if _, seen := m.byPlaceholder[placeholder]; !seen {
 		m.byPlaceholder[placeholder] = value
 		m.records = append(m.records, MaskRecord{
-			Kind:      kind,
+			Kind:      normaliseKind(kind),
 			Length:    len(value),
 			FirstRune: firstRunes(value),
 		})

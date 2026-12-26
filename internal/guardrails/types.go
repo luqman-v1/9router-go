@@ -100,7 +100,12 @@ type Decision struct {
 	// winning action is mask. They are the restore set for the response tap:
 	// a reply that echoes one back is given to the agent unmasked (#2189).
 	Masked []string `json:"-"`
-	Reason string   `json:"reason,omitempty"`
+	// Restore lists the placeholder -> original pairs recorded when a mask
+	// used a value-specific placeholder (#3038). The inbound tap files them
+	// under the request's session; the outbound tap restores only the
+	// current session's pairs.
+	Restore map[string]string `json:"-"`
+	Reason  string            `json:"reason,omitempty"`
 }
 
 func (d *Decision) Blocked() bool { return d.Action == ActionBlock }

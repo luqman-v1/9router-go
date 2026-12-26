@@ -106,10 +106,36 @@ func (e *Engine) runs(name string) bool {
 }
 
 func (e *Engine) Scan(text string) *Decision {
-	return e.scanWith(text, nil)
+	return e.scanWithRestore(text, nil, nil)
 }
 
 func (e *Engine) scanWith(text string, allow map[string]struct{}) *Decision {
+	return e.scanWithRestore(text, allow, nil)
+}
+
+// scanWithRestore first substitutes the placeholders recorded for this
+// request's session with the values they stand for (#3038), then scans the
+// restored text with those values added to the allow set, so a value the
+// gateway just put back is not masked again on its way out.
+func (e *Engine) scanWithRestore(text string, allow map[string]struct{}, restore map[string]string) *Decision {
+	if !e.Enabled() || text == "" {
+		return &Decision{Action: ActionAllow}
+	}
+	if len(restore) > 0 {
+		if restored, values, changed := restoreText(text, restore); changed {
+			d := e.scanDetected(restored, allowUnion(allow, values))
+			if !d.Blocked() && !d.WasMutated() {
+				// Nothing the policy acts on changed; the restore itself is
+				// the only edit, and the caller must re-encode it.
+				d.Mutated = restored
+			}
+			return d
+		}
+	}
+	return e.scanDetected(text, allow)
+}
+
+func (e *Engine) scanDetected(text string, allow map[string]struct{}) *Decision {
 	if !e.Enabled() || text == "" {
 		return &Decision{Action: ActionAllow}
 	}
@@ -128,6 +154,13 @@ func (e *Engine) scanWith(text string, allow map[string]struct{}) *Decision {
 		for _, f := range run(e.customDetectors, text) {
 			if repl, ok := e.customReplacements[f.Detector]; ok && repl != "" {
 				f.Redacted = repl
+				if e.action == ActionMask {
+					// The configured string is lossy — every value maps to the
+					// same token, so the reply can never be restored (#3038).
+					// The hash suffix keeps the placeholder stable per value
+					// and carries none of the value.
+					f.Redacted = valuePlaceholder(f.Detector, text[f.Start:f.End])
+				}
 			}
 			findings = append(findings, f)
 		}
@@ -149,9 +182,10 @@ func (e *Engine) scanWith(text string, allow map[string]struct{}) *Decision {
 
 	d := &Decision{Action: e.action, Findings: findings}
 	if e.action == ActionMask {
-		if mutated, applied := maskFindings(text, findings); mutated != text {
+		if mutated, applied, pairs := maskFindings(text, findings); mutated != text {
 			d.Mutated = mutated
 			d.Masked = applied
+			d.Restore = pairs
 		}
 	}
 	return d
@@ -162,6 +196,10 @@ func (e *Engine) ScanJSON(payload any) (any, *Decision) {
 }
 
 func (e *Engine) ScanJSONAllow(payload any, allow map[string]struct{}) (any, *Decision) {
+	return e.scanJSONAllow(payload, allow, nil)
+}
+
+func (e *Engine) scanJSONAllow(payload any, allow map[string]struct{}, restore map[string]string) (any, *Decision) {
 	if !e.Enabled() {
 		return payload, &Decision{Action: ActionAllow}
 	}
@@ -169,16 +207,18 @@ func (e *Engine) ScanJSONAllow(payload any, allow map[string]struct{}) (any, *De
 	worst := ActionAllow
 	var all []Finding
 	var maskedValues []string
+	var restorePairs map[string]string
 	var mutated bool
 
 	var walk func(v any) any
 	walk = func(v any) any {
 		switch t := v.(type) {
 		case string:
-			d := e.scanWith(t, allow)
+			d := e.scanWithRestore(t, allow, restore)
 			worst = StrictestAction(worst, d.Action)
 			all = append(all, d.Findings...)
 			maskedValues = append(maskedValues, d.Masked...)
+			restorePairs = mergeRestorePairs(restorePairs, d.Restore)
 			if d.WasMutated() {
 				mutated = true
 				return d.Mutated
@@ -194,19 +234,38 @@ func (e *Engine) ScanJSONAllow(payload any, allow map[string]struct{}) (any, *De
 				// shortens the join, and slicing at the original key length
 				// then runs past the end of the shortened text.
 				if s, ok := val.(string); ok {
+					// The restore (#3038) happens before the labelled join, so
+					// a placeholder inside the value is put back regardless of
+					// what the scan then does with the value it revealed.
+					rs := s
+					var values []string
+					if len(restore) > 0 {
+						rs, values, _ = restoreText(s, restore)
+					}
+					rewritten := rs != s
+					maskedRewrote := false
 					prefix := len(k) + len(": ")
-					d := e.scanWith(k+": "+s, allow)
+					d := e.scanWith(k+": "+rs, allowUnion(allow, values))
 					worst = StrictestAction(worst, d.Action)
 					findings, spans := splitMapFindings(prefix, d.Findings)
 					all = append(all, findings...)
 					// d.Masked already covers these spans from the joined scan;
 					// only the value-only re-mask's applied list is kept here.
 					if d.Action == ActionMask {
-						if masked, applied := maskFindings(s, spans); masked != s {
+						if masked, applied, pairs := maskFindings(rs, spans); masked != rs {
 							mutated = true
+							maskedRewrote = true
 							t[k] = masked
 							maskedValues = append(maskedValues, applied...)
+							restorePairs = mergeRestorePairs(restorePairs, pairs)
 						}
+					}
+					if rewritten && !maskedRewrote {
+						// The restore was the only edit; write it or the
+						// placeholder survives. (A mask rewrite above already
+						// carries the restored value.)
+						mutated = true
+						t[k] = rs
 					}
 					continue
 				}
@@ -224,10 +283,10 @@ func (e *Engine) ScanJSONAllow(payload any, allow map[string]struct{}) (any, *De
 	}
 
 	out := walk(payload)
-	if len(all) == 0 {
+	if len(all) == 0 && !mutated {
 		return out, &Decision{Action: ActionAllow}
 	}
-	return out, &Decision{Action: worst, Findings: all, Masked: maskedValues, Mutated: boolMutated(mutated)}
+	return out, &Decision{Action: worst, Findings: all, Masked: maskedValues, Mutated: boolMutated(mutated), Restore: restorePairs}
 }
 
 func boolMutated(b bool) string {

@@ -54,11 +54,18 @@ func TestCustomPatternMaskCustomReplacement(t *testing.T) {
 	if d.Action != ActionMask {
 		t.Errorf("expected ActionMask, got %v", d.Action)
 	}
-	if !strings.Contains(d.Mutated, "[SECRET]") {
-		t.Errorf("expected custom replacement [SECRET] in %q", d.Mutated)
+	// #3038: under mask the configured string is a label, not the output — the
+	// placeholder is value-specific so the reply can be restored, and the
+	// placeholder -> original pair is recorded on the decision.
+	placeholder := valuePlaceholder("secret_token", "sec_a1b2c3d4")
+	if !strings.Contains(d.Mutated, placeholder) {
+		t.Errorf("expected value-specific placeholder %s in %q", placeholder, d.Mutated)
 	}
 	if strings.Contains(d.Mutated, "sec_a1b2c3d4") {
 		t.Errorf("expected secret to be redacted, got %q", d.Mutated)
+	}
+	if d.Restore[placeholder] != "sec_a1b2c3d4" {
+		t.Errorf("expected restore pair for %s, got %v", placeholder, d.Restore)
 	}
 }
 
