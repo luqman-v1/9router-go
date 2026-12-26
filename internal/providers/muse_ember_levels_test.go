@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// TestMuseEmberAdvertisesMaxEffort pins upstream a5d7cf858: muse-ember models
-// advertise the full effort set including "max" on every lane that serves
-// them, instead of falling to the built-in openai set that clamps max to
-// xhigh. ThinkingCanDisable is false for muse-ember, so "none" never appears.
 func TestMuseEmberAdvertisesMaxEffort(t *testing.T) {
 	want := []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 	for _, provider := range []string{"opencode", "opencode-go", "openrouter"} {
