@@ -2,10 +2,6 @@ package chat
 
 import "testing"
 
-// TestModelDisabledStar pins the upstream 7c6e4c5a1 sentinel: a "*" entry in a
-// provider's disabledModels list disables every model of that provider, so a
-// hand-edited or imported settings row carrying "*" keeps its operator intent
-// instead of being ignored as an unknown model id.
 func TestModelDisabledStar(t *testing.T) {
 	disabled := map[string]map[string]bool{
 		"cx":     {"*": true},

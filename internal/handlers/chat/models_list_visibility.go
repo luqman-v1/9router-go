@@ -69,7 +69,6 @@ func modelDisabled(disabled map[string]map[string]bool, provider, modelID string
 	if set == nil {
 		return false
 	}
-	// A "*" entry disables every model of the provider (upstream 7c6e4c5a1).
 	if set["*"] {
 		return true
 	}
