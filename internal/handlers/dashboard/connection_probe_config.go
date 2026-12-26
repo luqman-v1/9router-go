@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/oauth"
 )
@@ -128,7 +129,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 		req.Header.Set(k, v)
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Transport: outboundproxy.Wrap(nil)}
 	}
 	resp, err := client.Do(req)
 	if isProxyFailure(err, resp) {

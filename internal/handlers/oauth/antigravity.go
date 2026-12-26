@@ -15,6 +15,7 @@ import (
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/providers"
 )
 
@@ -285,7 +286,7 @@ func requestGoogleTokens(w http.ResponseWriter, r *http.Request, code, redirectU
 	// endpoints, and any router brand here is pure self-identification.
 	// Go's default UA ("Go-http-client/2.0") is unbranded and sufficient.
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := outboundproxy.HTTPClient(15 * time.Second)
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
 		log.Error("oauth", provider+" token exchange failed", "error", err)

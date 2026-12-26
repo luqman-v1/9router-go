@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/proxy"
 )
 
@@ -29,7 +30,7 @@ func (e *StatusError) Error() string {
 }
 
 var defaultClient = &http.Client{
-	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+	Transport: outboundproxy.Wrap(proxy.NewFallbackTransport(http.DefaultTransport)),
 	Timeout:   fetchTimeout,
 }
 
