@@ -377,10 +377,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// The keyed quota endpoint differs from the chat base path. Upstream decolua/9router@7ef6df5 supplies this registry URL.
 	"opencode-go": {
 		BaseURL:      "https://opencode.ai/inference/go/openai/v1/chat/completions",
 		AuthHeader:   "Authorization",
 		AuthScheme:   "bearer",
+		UsageURL:     "https://opencode.ai/inference/go/v1/usage",
 		SystemoneURL: "https://opencode.ai/inference/go/systemone/v1/systemone",
 	},
 	"venice": {

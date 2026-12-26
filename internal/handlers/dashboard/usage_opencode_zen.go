@@ -20,6 +20,7 @@ import (
 var (
 	openCodeZenUsageURL    = providers.KnownProviders["opencode-zen"].UsageURL
 	openCodeZenUsageURLFor = zenUsageURLFromBase
+	openCodeGoUsageURL     = providers.KnownProviders["opencode-go"].UsageURL
 )
 
 func zenUsageURLFromBase(baseURL string) string {
@@ -42,16 +43,23 @@ var openCodeZenQuotaNames = []struct {
 }
 
 func fetchOpenCodeZenUsage(ctx context.Context, apiKey, baseURL string) usageResult {
-	const plan = "OpenCode Zen"
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return usageResult{message: "OpenCode Zen API key not available. Add a key to view usage."}
-	}
-
 	usageURL := openCodeZenUsageURL
 	if derived := openCodeZenUsageURLFor(baseURL); derived != "" {
 		usageURL = derived
 	}
+	return fetchOpenCodeUsage(ctx, "OpenCode Zen", usageURL, apiKey, "billing required")
+}
+
+func fetchOpenCodeGoUsage(ctx context.Context, apiKey string) usageResult {
+	return fetchOpenCodeUsage(ctx, "OpenCode Go", openCodeGoUsageURL, apiKey, "subscription required")
+}
+
+func fetchOpenCodeUsage(ctx context.Context, plan, usageURL, apiKey, entitlementMessage string) usageResult {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return usageResult{message: plan + " API key not available. Add a key to view usage."}
+	}
+
 	headers := map[string]string{
 		"Authorization": "Bearer " + apiKey,
 		"Accept":        "application/json",
@@ -59,25 +67,25 @@ func fetchOpenCodeZenUsage(ctx context.Context, apiKey, baseURL string) usageRes
 	}
 	status, _, out, err := usageGet(ctx, usageURL, headers)
 	if err != nil {
-		return usageResult{message: fmt.Sprintf("OpenCode Zen error: %v", err)}
+		return usageResult{message: fmt.Sprintf("%s error: %v", plan, err)}
 	}
 
 	switch status {
 	case http.StatusUnauthorized:
-		return usageResult{plan: plan, message: "OpenCode Zen authentication failed. Check the API key."}
+		return usageResult{plan: plan, message: plan + " authentication failed. Check the API key."}
 	case http.StatusForbidden:
-		if openCodeZenIsEntitlementError(out) {
-			return usageResult{plan: plan, message: "OpenCode Zen billing required for this API key."}
+		if openCodeIsEntitlementError(out) {
+			return usageResult{plan: plan, message: plan + " " + entitlementMessage + " for this API key."}
 		}
-		return usageResult{plan: plan, message: "OpenCode Zen access forbidden for this API key."}
+		return usageResult{plan: plan, message: plan + " access forbidden for this API key."}
 	}
 	if status < 200 || status >= 300 {
-		return usageResult{plan: plan, message: fmt.Sprintf("OpenCode Zen usage API error (%d).", status)}
+		return usageResult{plan: plan, message: fmt.Sprintf("%s usage API error (%d).", plan, status)}
 	}
 
 	usage, ok := usageJSON(out)["usage"].(map[string]any)
 	if !ok {
-		return usageResult{plan: plan, message: "OpenCode Zen usage response did not contain quota data."}
+		return usageResult{plan: plan, message: plan + " usage response did not contain quota data."}
 	}
 
 	quotas := map[string]any{}
@@ -101,12 +109,12 @@ func fetchOpenCodeZenUsage(ctx context.Context, apiKey, baseURL string) usageRes
 		}
 	}
 	if len(quotas) == 0 {
-		return usageResult{plan: plan, message: "OpenCode Zen usage response did not contain valid quota data."}
+		return usageResult{plan: plan, message: plan + " usage response did not contain valid quota data."}
 	}
 	return usageResult{plan: plan, quotas: quotas}
 }
 
-func openCodeZenIsEntitlementError(body []byte) bool {
+func openCodeIsEntitlementError(body []byte) bool {
 	errObj, _ := usageJSON(body)["error"].(map[string]any)
 	return errObj["type"] == "EntitlementError"
 }
