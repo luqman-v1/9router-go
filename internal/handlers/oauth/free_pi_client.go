@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 )
@@ -20,7 +21,7 @@ import (
 // internal/providers/testdata/freepi.
 
 var freePiClient = &http.Client{
-	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+	Transport: outboundproxy.Wrap(proxy.NewFallbackTransport(http.DefaultTransport)),
 	Timeout:   20 * time.Second,
 }
 

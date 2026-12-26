@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/models"
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/proxy/oauth"
@@ -343,7 +344,7 @@ func (h *DashboardHandler) refreshConnectionToken(ctx context.Context, connectio
 		return nil
 	}
 	if client == nil {
-		client = &http.Client{Timeout: connectionProbeTimeout}
+		client = &http.Client{Timeout: connectionProbeTimeout, Transport: outboundproxy.Wrap(nil)}
 	}
 	var result *oauth.TokenResult
 	err := oauth.WithRefreshLock(connectionID, func() error {
