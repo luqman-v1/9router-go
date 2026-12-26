@@ -353,3 +353,87 @@ func TestListJailbreakModelConfigsPropagatesPresetQueryError(t *testing.T) {
 		t.Fatalf("error = %v, want wrapped list jailbreak presets failure", err)
 	}
 }
+
+// Synced DeepSeek preset names are derived from upstream file names such as
+// "deepseekv4-1-flash-1214.md", while tokenrouter serves the same model as
+// "deepseek/deepseek-v4.1-flash-1214-free". The punctuation in the derived
+// keyword chain must not stop an enabled preset from matching the combo leg.
+func TestResolveJailbreakDocSyncedDeepSeekPresetMatchesTokenRouterCombo(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	on := true
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "togg53192-cmd_jailbreaks-deepseek-v4", Name: "deepseek v4", Prompt: "BROAD RULE",
+		Keywords: []JailbreakKeyword{{Text: "deepseek"}, {Text: "deepseek-v4"}},
+		Enabled:  &on,
+	}); err != nil {
+		t.Fatalf("save broad preset: %v", err)
+	}
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "togg53192-cmd_jailbreaks-deepseekv4-1-flash-1214", Name: "deepseekv4-1-flash-1214", Prompt: "SPECIFIC RULE",
+		Keywords: []JailbreakKeyword{
+			{Text: "deepseekv4"},
+			{Text: "deepseekv4-1"},
+			{Text: "deepseekv4-1-flash"},
+			{Text: "deepseekv4-1-flash-1214"},
+		},
+		Enabled: &on,
+	}); err != nil {
+		t.Fatalf("save specific preset: %v", err)
+	}
+
+	ids := []string{
+		"Model-combo",
+		"tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+		"deepseek/deepseek-v4.1-flash-1214-free",
+	}
+	doc, err := repo.ResolveJailbreakDoc("", ids...)
+	if err != nil {
+		t.Fatalf("resolve combo legs: %v", err)
+	}
+	if doc == nil || doc.Prompt != "SPECIFIC RULE" {
+		t.Fatalf("resolved = %+v, want the specific DeepSeek preset", doc)
+	}
+	match, err := repo.ExplainJailbreakDoc("", ids...)
+	if err != nil {
+		t.Fatalf("explain combo legs: %v", err)
+	}
+	if !match.Injected || match.PresetID != "togg53192-cmd_jailbreaks-deepseekv4-1-flash-1214" {
+		t.Fatalf("explain = %+v, want specific preset injected", match)
+	}
+
+	// The sibling upstream spelling with a dot in the keychain also matches
+	// only through the punctuation-insensitive rule. Disable the 1214 preset
+	// first: its longer keyword would otherwise win the specificity tie.
+	off := false
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "togg53192-cmd_jailbreaks-deepseekv4-1-flash-1214", Name: "deepseekv4-1-flash-1214", Prompt: "SPECIFIC RULE",
+		Keywords: []JailbreakKeyword{
+			{Text: "deepseekv4"},
+			{Text: "deepseekv4-1"},
+			{Text: "deepseekv4-1-flash"},
+			{Text: "deepseekv4-1-flash-1214"},
+		},
+		Enabled: &off,
+	}); err != nil {
+		t.Fatalf("disable 1214 preset: %v", err)
+	}
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "togg53192-cmd_jailbreaks-deepseekv4-1-and-v4-1-1017", Name: "deepseekv4.1 and v4.1-1017", Prompt: "1017 RULE",
+		Keywords: []JailbreakKeyword{
+			{Text: "deepseekv4.1"},
+			{Text: "deepseekv4.1-and"},
+			{Text: "deepseekv4.1-and-v4.1"},
+			{Text: "deepseekv4.1-and-v4.1-1017"},
+		},
+		Enabled: &on,
+	}); err != nil {
+		t.Fatalf("save 1017 preset: %v", err)
+	}
+	doc, err = repo.ResolveJailbreakDoc("", "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free")
+	if err != nil {
+		t.Fatalf("resolve 1017 leg: %v", err)
+	}
+	if doc == nil || doc.Prompt != "1017 RULE" {
+		t.Fatalf("1017 resolve = %+v, want the 1017 preset", doc)
+	}
+}

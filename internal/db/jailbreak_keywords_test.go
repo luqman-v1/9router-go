@@ -27,6 +27,15 @@ func TestJailbreakWordMatch(t *testing.T) {
 		{"mid word", "deepseek", "seek", false},
 		{"unrelated", "openai/gpt-4o", "deepseek", false},
 		{"empty keyword", "deepseek", "", false},
+		{"dot version on hyphenated model id", "providerx/deepseek-v4.1-flash-1214-free", "deepseekv4.1", true},
+		{"slurped stem on hyphen dot model id", "providerx/deepseek-v4.1-flash-1214-free", "deepseekv4-1-flash-1214", true},
+		{"provider slash leg", "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free", "deepseekv4-1-flash-1214", true},
+		{"punctuation-only version spelling", "deepseek-v4.1-flash", "deepseekv4.1-flash", true},
+		{"punctuation-only version spelling on hyphen sep", "deepseek-v4-1-flash", "deepseekv4.1-flash", true},
+		{"version segment still has to match", "deepseek-v4.1-flash", "deepseekv4-flash", false},
+		{"version prefix does not swallow longer number", "deepseek-v40", "deepseekv4", false},
+		{"compact version does not match different version", "deepseek-v4.1-flash", "deepseekv4.2", false},
+		{"punctuation does not turn into substring match", "deepseekia", "deepseekv4", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

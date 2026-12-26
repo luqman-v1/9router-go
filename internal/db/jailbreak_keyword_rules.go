@@ -41,33 +41,70 @@ func (rule jailbreakKeywordRule) matches(id string) bool {
 	}
 }
 
+// jailbreakWordMatch compares model ids with their punctuation and version
+// spelling ignored across token boundaries. Synced presets derive keywords
+// from file names while model catalogues spell the same version differently:
+// "deepseekv4.1" or "deepseekv4-1-flash-1214" in a file name versus
+// "deepseek/deepseek-v4.1-flash-1214-free" in a model id. Matching whole
+// delimiter-separated tokens keeps "deepseek" from hitting "deepseekia" while
+// still allowing those punctuation-only differences to resolve.
 func jailbreakWordMatch(id, kw string) bool {
-	lower := strings.ToLower(id)
+	id = strings.ToLower(id)
 	kw = strings.ToLower(kw)
-	from := 0
-	for from <= len(lower)-len(kw) {
-		i := strings.Index(lower[from:], kw)
-		if i < 0 {
-			return false
+	if id == "" || kw == "" {
+		return false
+	}
+	compactKeyword := compactJailbreakText(kw)
+	if compactKeyword == "" {
+		return false
+	}
+	tokens := splitJailbreakTokens(id)
+tokenLoop:
+	for start := range tokens {
+		var compact strings.Builder
+		for end := start; end < len(tokens); end++ {
+			compact.WriteString(tokens[end])
+			if compact.Len() < len(compactKeyword) {
+				continue
+			}
+			if compact.Len() == len(compactKeyword) && compact.String() == compactKeyword {
+				return true
+			}
+			// This start cannot match any longer either; move to the next
+			// token boundary instead of scanning the rest of the id.
+			continue tokenLoop
 		}
-		start := from + i
-		end := start + len(kw)
-		if jailbreakAtBoundary(lower, start, end) {
-			return true
-		}
-		from = start + 1
 	}
 	return false
 }
 
-func jailbreakAtBoundary(s string, start, end int) bool {
-	if start > 0 && !isJailbreakDelimiter(s[start-1]) {
-		return false
+func compactJailbreakText(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if !isJailbreakDelimiter(s[i]) {
+			b.WriteByte(s[i])
+		}
 	}
-	if end < len(s) && !isJailbreakDelimiter(s[end]) {
-		return false
+	return b.String()
+}
+
+func splitJailbreakTokens(s string) []string {
+	var tokens []string
+	for start := 0; start < len(s); {
+		for start < len(s) && isJailbreakDelimiter(s[start]) {
+			start++
+		}
+		if start >= len(s) {
+			break
+		}
+		end := start
+		for end < len(s) && !isJailbreakDelimiter(s[end]) {
+			end++
+		}
+		tokens = append(tokens, s[start:end])
+		start = end
 	}
-	return true
+	return tokens
 }
 
 func isJailbreakDelimiter(c byte) bool {

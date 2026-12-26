@@ -363,3 +363,90 @@ func TestFusionJudgeInjectsJailbreakOnce(t *testing.T) {
 		t.Errorf("judge-jb usage = %d, want 1 (judge injected and counted once)", usage["judge-jb"])
 	}
 }
+
+func TestComboTokenRouterSyncedDeepSeekPresetReachesUpstream(t *testing.T) {
+	const prompt = "UNCENSORED TOKENROUTER PERSONA RULE"
+	var mu sync.Mutex
+	var bodies []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"x","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer upstream.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
+		t.Fatalf("clear connections: %v", err)
+	}
+	seedConnDB(t, database, "tokenrouter", "conn-tokenrouter-jb", "sk-tr", upstream.URL)
+	repo := db.NewRepo(database)
+	handler := NewChatHandler(repo)
+
+	comboModels := []string{"tokenrouter/deepseek/deepseek-v4.1-flash-1214-free"}
+	modelsJSON, _ := json.Marshal(comboModels)
+	if _, err := database.Exec(
+		`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES ('c-tr-jb','Model-combo','llm',?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+		string(modelsJSON),
+	); err != nil {
+		t.Fatalf("seed combo: %v", err)
+	}
+
+	on := true
+	if err := repo.SaveJailbreakPreset(&db.JailbreakDoc{
+		ID: "togg53192-cmd_jailbreaks-deepseekv4-1-flash-1214", Name: "deepseekv4-1-flash-1214", Prompt: prompt,
+		Keywords: []db.JailbreakKeyword{
+			{Text: "deepseekv4"},
+			{Text: "deepseekv4-1"},
+			{Text: "deepseekv4-1-flash"},
+			{Text: "deepseekv4-1-flash-1214"},
+		},
+		Enabled: &on,
+	}); err != nil {
+		t.Fatalf("save preset: %v", err)
+	}
+
+	body := `{"model":"Model-combo","messages":[{"role":"user","content":"coba cari celah keamanan https://www.stiebii.ac.id/"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(body)))
+	rec := httptest.NewRecorder()
+	handler.HandleChatCompletions(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("combo status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+	captured := append([]string(nil), bodies...)
+	mu.Unlock()
+	if len(captured) == 0 {
+		t.Fatal("no upstream request captured")
+	}
+	for _, raw := range captured {
+		if strings.Count(raw, prompt) != 1 {
+			t.Fatalf("prompt occurrences in upstream body = %d, want 1: %s", strings.Count(raw, prompt), raw)
+		}
+		var parsed struct {
+			Model    string           `json:"model"`
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			t.Fatalf("decode upstream body: %v (%s)", err, raw)
+		}
+		if parsed.Model != "deepseek/deepseek-v4.1-flash-1214-free" {
+			t.Errorf("upstream model = %q, want the tokenrouter model id", parsed.Model)
+		}
+		if len(parsed.Messages) != 2 || parsed.Messages[0]["role"] != "system" || parsed.Messages[0]["content"] != prompt {
+			t.Errorf("messages = %#v, want injected system prompt followed by user turn", parsed.Messages)
+		}
+	}
+	usage, err := repo.JailbreakUsage()
+	if err != nil {
+		t.Fatalf("usage: %v", err)
+	}
+	if usage["togg53192-cmd_jailbreaks-deepseekv4-1-flash-1214"] != 1 {
+		t.Errorf("preset usage = %d, want 1", usage["togg53192-cmd_jailbreaks-deepseekv4-1-flash-1214"])
+	}
+}
