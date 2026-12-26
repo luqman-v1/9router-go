@@ -111,6 +111,20 @@ func coreSchema() []tableDef {
 			},
 		},
 		{
+			name: "thinkingCache",
+			columns: [][2]string{
+				{"key", "TEXT PRIMARY KEY"},
+				{"kind", "TEXT NOT NULL"},
+				{"expiresAt", "TEXT NOT NULL"},
+				{"sizeBytes", "INTEGER NOT NULL"},
+				{"payload", "TEXT NOT NULL"},
+				{"updatedAt", "TEXT NOT NULL"},
+			},
+			indexes: []string{
+				"CREATE INDEX IF NOT EXISTS idx_tc_expires ON thinkingCache(expiresAt)",
+			},
+		},
+		{
 			name: "kv",
 			columns: [][2]string{
 				{"scope", "TEXT NOT NULL"},
