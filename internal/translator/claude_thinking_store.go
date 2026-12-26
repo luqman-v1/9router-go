@@ -1,13 +1,17 @@
 package translator
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"9router/proxy/internal/log"
 )
 
 // Signed Claude thinking blocks kept server-side for clients that cannot
@@ -15,7 +19,11 @@ import (
 // a memory of every signature Anthropic issued through this gateway so a
 // signature format change never drops a genuine block.
 // Port of upstream open-sse/services/claudeThinkingStore.js
-// (decolua/9router f62c8c04). Memory only, TTL + size bounded; never persisted.
+// (decolua/9router f62c8c04). The map is the hot cache (TTL + size bounded);
+// entries are written through to the AES-256-GCM encrypted SQLite
+// thinkingCache table (7-day disk TTL, vault DEK) and read back through it on
+// a hot-cache miss, so replay survives a restart (issue #3094, upstream
+// 2156c9898).
 
 const (
 	claudeThinkingTTLMS       = int64(60 * 60 * 1000) // 1h
@@ -44,6 +52,80 @@ var (
 	claudeThinkingTotalChr int
 	claudeSeenSigs         = map[string]int64{} // provider + model + sha256(sig) -> expiresAt
 )
+
+// Disk-tier kind namespaces (issue #3094; mirrored by db.ThinkingKind*).
+const (
+	thinkingKindClaude     = "claude"
+	thinkingKindCodexOwner = "responses-owner"
+)
+
+// thinkingPersister is the disk tier both replay stores share (issue #3094).
+// *db.Repo satisfies it. All calls are fail-open: a dead database must never
+// turn a translation into an error.
+type thinkingPersister interface {
+	SaveThinking(ctx context.Context, kind, id, value string) error
+	LoadThinking(ctx context.Context, kind, id string) (string, bool, error)
+	DeleteThinking(ctx context.Context, kind, id string) error
+	LoadThinkingByKind(ctx context.Context, kind string, limit int) ([]string, error)
+}
+
+// thinkingPersist holds the attached disk tier; the nil holder keeps the
+// historical process-local behaviour (atomic.Value cannot store a bare nil).
+var thinkingPersist atomic.Value // persistHolder
+
+type persistHolder struct{ p thinkingPersister }
+
+func currentThinkingPersister() thinkingPersister {
+	if h, ok := thinkingPersist.Load().(persistHolder); ok {
+		return h.p
+	}
+	return nil
+}
+
+// SetClaudeThinkingPersistence attaches the encrypted SQLite tier and hydrates
+// the hot map from it, so a restore after restart answers from memory. Passing
+// nil detaches persistence and clears memory (tests simulate a restart by
+// calling this again with the same repo). Safe to call repeatedly.
+func SetClaudeThinkingPersistence(p thinkingPersister) {
+	thinkingPersist.Store(persistHolder{p: p})
+	if p == nil {
+		return
+	}
+	values, err := p.LoadThinkingByKind(context.Background(), thinkingKindClaude, claudeThinkingMaxEntries)
+	if err != nil {
+		log.Warn("translator", "claude thinking hydration skipped", "error", err)
+		return
+	}
+	now := time.Now().UnixMilli()
+	claudeThinkingMu.Lock()
+	defer claudeThinkingMu.Unlock()
+	for _, raw := range values {
+		var dv claudeThinkingDiskValue
+		if err := json.Unmarshal([]byte(raw), &dv); err != nil || dv.Binding == "" {
+			continue
+		}
+		size := 0
+		for _, seg := range dv.Segments {
+			for _, b := range seg.Blocks {
+				size += claudeBlockSize(b)
+			}
+		}
+		for _, seg := range dv.Segments {
+			// The row keeps the 7-day disk expiry; the hot entry gets a fresh
+			// one-hour clock, same two-clock split as the signature store.
+			claudeThinkingEntries[seg.ToolUseID] = &claudeThinkingEntry{
+				binding: dv.Binding, segments: dv.Segments, size: size, expiresAt: now + claudeThinkingTTLMS,
+			}
+			claudeThinkingTotalChr += size
+		}
+	}
+}
+
+// claudeThinkingDiskValue is the persisted shape of one assistant turn.
+type claudeThinkingDiskValue struct {
+	Binding  string                  `json:"binding"`
+	Segments []claudeThinkingSegment `json:"segments"`
+}
 
 var claudeModelParenSuffix = regexp.MustCompile(`\s*(\([^()]*\)|\[[^\[\]]*\])\s*$`)
 var claudeModelDateSuffix = regexp.MustCompile(`-\d{8}$`)
@@ -191,11 +273,43 @@ func StoreClaudeThinking(content []any, provider, model, connectionID string) bo
 		claudeThinkingTotalChr += size
 	}
 	claudeThinkingPrune(now)
+	// Write-through: one row per tool_use id (all carrying the same segments),
+	// so a restart still replays the signed turn. Fail-open.
+	if p := currentThinkingPersister(); p != nil {
+		if raw, err := json.Marshal(claudeThinkingDiskValue{Binding: key, Segments: segments}); err == nil {
+			for _, seg := range segments {
+				if err := p.SaveThinking(context.Background(), thinkingKindClaude, seg.ToolUseID, string(raw)); err != nil {
+					log.Warn("translator", "claude thinking persist skipped", "error", err)
+					break
+				}
+			}
+		}
+	}
 	return true
+}
+
+// claudeCopySegments returns fresh deep copies, so a caller mutating a restored
+// block can never corrupt the stored entry.
+func claudeCopySegments(segments []claudeThinkingSegment) []claudeThinkingSegment {
+	out := make([]claudeThinkingSegment, len(segments))
+	for i, seg := range segments {
+		blocks := make([]map[string]any, len(seg.Blocks))
+		for j, b := range seg.Blocks {
+			cp := make(map[string]any, len(b))
+			for k, v := range b {
+				cp[k] = v
+			}
+			blocks[j] = cp
+		}
+		out[i] = claudeThinkingSegment{ToolUseID: seg.ToolUseID, Blocks: blocks}
+	}
+	return out
 }
 
 // RestoreClaudeThinking returns fresh copies of the segments stored for the
 // first known tool_use id, or nil when nothing is stored or the binding differs.
+// A hot-cache miss reads through the disk tier and repopulates the map (the row
+// may predate this process or have been evicted by the entry cap).
 func RestoreClaudeThinking(toolUseIDs []string, provider, model, connectionID string) []claudeThinkingSegment {
 	key := claudeThinkingBindingKey(provider, model, connectionID)
 	if key == "" || len(toolUseIDs) == 0 {
@@ -213,19 +327,43 @@ func RestoreClaudeThinking(toolUseIDs []string, provider, model, connectionID st
 		if entry.binding != key {
 			return nil
 		}
-		out := make([]claudeThinkingSegment, len(entry.segments))
-		for i, seg := range entry.segments {
-			blocks := make([]map[string]any, len(seg.Blocks))
-			for j, b := range seg.Blocks {
-				cp := make(map[string]any, len(b))
-				for k, v := range b {
-					cp[k] = v
-				}
-				blocks[j] = cp
-			}
-			out[i] = claudeThinkingSegment{ToolUseID: seg.ToolUseID, Blocks: blocks}
+		return claudeCopySegments(entry.segments)
+	}
+	return claudeLoadThroughThinking(toolUseIDs, key, now)
+}
+
+// claudeLoadThroughThinking is the disk half of RestoreClaudeThinking. Called
+// with the store lock held; the synchronous read is one indexed lookup on the
+// miss path only, not a hot loop.
+func claudeLoadThroughThinking(toolUseIDs []string, key string, now int64) []claudeThinkingSegment {
+	p, _ := thinkingPersist.Load().(thinkingPersister)
+	if p == nil {
+		return nil
+	}
+	for _, id := range toolUseIDs {
+		raw, ok, err := p.LoadThinking(context.Background(), thinkingKindClaude, id)
+		if err != nil || !ok {
+			continue
 		}
-		return out
+		var dv claudeThinkingDiskValue
+		if json.Unmarshal([]byte(raw), &dv) != nil || dv.Binding == "" {
+			continue
+		}
+		if dv.Binding != key {
+			return nil
+		}
+		size := 0
+		for _, seg := range dv.Segments {
+			for _, b := range seg.Blocks {
+				size += claudeBlockSize(b)
+			}
+		}
+		for _, seg := range dv.Segments {
+			claudeThinkingDeleteKey(seg.ToolUseID)
+			claudeThinkingEntries[seg.ToolUseID] = &claudeThinkingEntry{binding: key, segments: dv.Segments, size: size, expiresAt: now + claudeThinkingTTLMS}
+			claudeThinkingTotalChr += size
+		}
+		return claudeCopySegments(dv.Segments)
 	}
 	return nil
 }
@@ -244,6 +382,15 @@ func ForgetClaudeThinking(toolUseIDs []string) {
 	}
 	for id := range doomed {
 		claudeThinkingDeleteKey(id)
+	}
+	// Delete-through: a forgotten block (e.g. one Anthropic rejected) must not
+	// resurrect itself from the disk tier on the next restart.
+	if p := currentThinkingPersister(); p != nil {
+		for id := range doomed {
+			if err := p.DeleteThinking(context.Background(), thinkingKindClaude, id); err != nil {
+				log.Warn("translator", "claude thinking delete skipped", "error", err)
+			}
+		}
 	}
 }
 
