@@ -9,8 +9,6 @@ package translator
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -59,14 +57,13 @@ func CodexReasoningOwner(scope CodexReasoningScope) string {
 	} else {
 		parts = append(parts, scope.Workspace, scope.APIKey)
 	}
-	return thinkingDigest(strings.Join(parts, "\x00"))
+	// Opaque owner token: only ever compared for equality and stored inside
+	// the sealed payload, never used as a row key, so it needs no digest.
+	return strings.Join(parts, "\x00")
 }
 
-// thinkingDigest is the sha256 hex digest upstream uses for ids and owners.
-func thinkingDigest(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
+// Owner records key on the raw encrypted_content value; the repo HMACs it
+// into the row key (thinkingCacheKey), so no bare hash touches client data.
 
 // codexNativeEnvelope checks the OpenAI gAAAA transport shape (upstream
 // nativeEnvelope): base64url charset, padding only at the very end, and the
@@ -108,7 +105,7 @@ func canKeepCodex(p thinkingPersister, value, itemID string, scope CodexReasonin
 	if value == "" || len(value) > codexMaxNativeChars {
 		return false
 	}
-	if raw, ok, err := p.LoadThinking(context.Background(), thinkingKindCodexOwner, thinkingDigest(value)); err == nil && ok {
+	if raw, ok, err := p.LoadThinking(context.Background(), thinkingKindCodexOwner, value); err == nil && ok {
 		var rec codexOwnerRecord
 		if json.Unmarshal([]byte(raw), &rec) != nil {
 			return false
@@ -155,7 +152,7 @@ func CaptureCodexReasoning(output []any, scope CodexReasoningScope) bool {
 		if err != nil {
 			continue
 		}
-		if err := p.SaveThinking(context.Background(), thinkingKindCodexOwner, thinkingDigest(value), string(raw)); err != nil {
+		if err := p.SaveThinking(context.Background(), thinkingKindCodexOwner, value, string(raw)); err != nil {
 			continue
 		}
 		saved++

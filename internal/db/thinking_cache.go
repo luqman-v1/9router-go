@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -57,11 +58,17 @@ func EnsureThinkingCacheTables(dbh *sql.DB) error {
 	return nil
 }
 
-// thinkingCacheKey hashes (kind, id) the way upstream cacheKey does, so raw
+// thinkingIDKey keys the HMAC that derives record ids. A keyed MAC rather
+// than a bare hash: the inputs are client-supplied values (e.g. Codex
+// encrypted_content), and the digest is a lookup key, not a password hash.
+var thinkingIDKey = []byte("9router/thinkingCache/record-id/v1")
+
+// thinkingCacheKey maps (kind, id) to the row key with HMAC-SHA256, so raw
 // ids never sit in the table and one kind cannot collide with another.
 func thinkingCacheKey(kind, id string) string {
-	sum := sha256.Sum256([]byte(kind + "\x00" + id))
-	return hex.EncodeToString(sum[:])
+	mac := hmac.New(sha256.New, thinkingIDKey)
+	mac.Write([]byte(kind + "\x00" + id))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // sealThinking wraps value with the vault when one is attached. Without a

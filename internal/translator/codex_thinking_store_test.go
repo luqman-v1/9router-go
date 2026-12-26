@@ -3,6 +3,7 @@ package translator
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,13 +88,13 @@ func TestCodexThinkingStore(t *testing.T) {
 	if owner == "" {
 		t.Fatalf("owner digest is empty for a fully specified scope")
 	}
-	if _, ok, _ := repo.LoadThinking(ctx, "responses-owner", thinkingDigest(valid2)); !ok {
+	if _, ok, _ := repo.LoadThinking(ctx, "responses-owner", valid2); !ok {
 		t.Fatalf("envelope-valid reasoning was not stored as an owner record")
 	}
-	if _, ok, _ := repo.LoadThinking(ctx, "responses-owner", thinkingDigest(valid1)); ok {
+	if _, ok, _ := repo.LoadThinking(ctx, "responses-owner", valid1); ok {
 		t.Fatalf("grok-shaped reasoning item must be excluded")
 	}
-	if _, ok, _ := repo.LoadThinking(ctx, "responses-owner", thinkingDigest("not-an-envelope")); ok {
+	if _, ok, _ := repo.LoadThinking(ctx, "responses-owner", "not-an-envelope"); ok {
 		t.Fatalf("non-envelope value must be excluded")
 	}
 
@@ -104,11 +105,12 @@ func TestCodexThinkingStore(t *testing.T) {
 	if CaptureCodexReasoning(output, foreign) {
 		t.Fatalf("foreign owner captured reasoning it does not own")
 	}
-	raw, ok, err := repo.LoadThinking(ctx, "responses-owner", thinkingDigest(valid2))
+	raw, ok, err := repo.LoadThinking(ctx, "responses-owner", valid2)
 	if err != nil || !ok {
 		t.Fatalf("known record vanished: %v", err)
 	}
-	if !strings.Contains(raw, CodexReasoningOwner(scope)) {
+	var rec codexOwnerRecord
+	if json.Unmarshal([]byte(raw), &rec) != nil || rec.Owner != owner {
 		t.Fatalf("owner record was overwritten by the foreign scope: %s", raw)
 	}
 }
