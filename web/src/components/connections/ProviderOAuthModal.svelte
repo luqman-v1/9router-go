@@ -68,6 +68,7 @@
   let isClineOAuth = $derived(providerId === 'cline' || providerId === 'clinepass')
   let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'xai' || providerId === 'gitlab' || providerId === 'chatgpt')
   let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow' || providerId === 'autoclaw')
+  let isGoogleAiPlanOAuth = $derived(providerId === 'google-ai-plan')
   let isCustomOAuth = $derived(providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed')
   let isDeviceOAuth = $derived(
     providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'kilocode' || providerId === 'grok-cli' ||
@@ -175,7 +176,7 @@
     // Restore session values saved at authorize time.
     if (pending.verifier) {
       if (isClineOAuth) clineCodeVerifier = pending.verifier
-      else if (isPKCEOAuth) pkceCodeVerifier = pending.verifier
+      else if (isPKCEOAuth || isGoogleAiPlanOAuth) pkceCodeVerifier = pending.verifier
       else customVerifier = pending.verifier
     }
     // Command Code Go echoes the CSRF state back on exchange. The callback tab
@@ -364,6 +365,8 @@
       openClineOAuth()
     } else if (isPKCEOAuth) {
       openPKCEOAuth()
+    } else if (isGoogleAiPlanOAuth) {
+      openGoogleAiPlanOAuth()
     } else if (isAuthCodeOAuth) {
       openAuthCodeOAuth()
     } else if (isCustomOAuth) {
@@ -682,6 +685,35 @@
       autoclawDeviceId = typeof (res as unknown as { deviceId?: unknown }).deviceId === 'string' ? (res as unknown as { deviceId: string }).deviceId : ''
       pkceCodeVerifier = ''
       rememberPending({ state: pkceState, redirectUri: pkceRedirectUri, extra: { state: pkceState } })
+      isOpen = true
+      if (typeof window !== 'undefined' && oauthAuthUrl) {
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+      }
+    } catch (err) {
+      alert(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // google-ai-plan: the backend mints the PKCE pair per authorize call and the
+  // client holds the codeVerifier until the exchange — the dashboard-origin
+  // redirect lands on the /callback page (or the paste field), so no loopback
+  // listener is needed.
+  async function openGoogleAiPlanOAuth() {
+    oauthError = null
+    callbackInput = ''
+    try {
+      const cb = dashboardCallback()
+      const res = await api.googleAiPlanAuthorize(cb)
+      oauthAuthUrl = res.authUrl || res.url
+      pkceState = res.state || ''
+      pkceCodeVerifier = res.codeVerifier || ''
+      pkceRedirectUri = res.redirectUri || cb
+      rememberPending({
+        state: pkceState,
+        verifier: pkceCodeVerifier,
+        redirectUri: pkceRedirectUri,
+        extra: { state: pkceState },
+      })
       isOpen = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
@@ -1079,6 +1111,28 @@
             deviceId: autoclawDeviceId || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
+            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+          } else {
+            isOpen = false
+            onConnected()
+          }
+        } catch (err) {
+          oauthError = err instanceof Error ? err.message : String(err)
+        }
+        return
+      }
+      if (isGoogleAiPlanOAuth) {
+        if (!pkceCodeVerifier) {
+          oauthError = 'The authorization session has not been started yet. Close this modal and click Log in again.'
+          return
+        }
+        try {
+          const res = await api.googleAiPlanExchange({
+            code,
+            codeVerifier: pkceCodeVerifier,
+            redirectUri: redirectUri || pkceRedirectUri || undefined,
+          })
+          if (!res || (res as { error?: string })?.error) {
             oauthError = (res as { error?: string })?.error || 'Authorization failed'
           } else {
             isOpen = false

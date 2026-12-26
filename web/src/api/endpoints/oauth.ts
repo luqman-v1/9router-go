@@ -137,6 +137,23 @@ const oauthEndpoints = {
       `/api/oauth/authcode/authorize?${q.toString()}`
     )
   },
+  // google-ai-plan runs its own authorize/exchange routes (PKCE + DPoP): the
+  // client holds the codeVerifier from authorize and posts it back on
+  // exchange — the dashboard-origin redirect replaces a loopback listener.
+  googleAiPlanAuthorize: (redirectUri: string) => {
+    const q = new URLSearchParams({ redirect_uri: redirectUri })
+    return request<{ url: string; authUrl: string; state: string; codeVerifier: string; redirectUri: string }>(
+      `/api/oauth/google-ai-plan/authorize?${q.toString()}`
+    )
+  },
+  googleAiPlanExchange: (payload: { code: string; codeVerifier: string; redirectUri?: string }) =>
+    request<{ success: boolean; connection: { id: string; provider: string }; email?: string }>(
+      '/api/oauth/google-ai-plan/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   autoclawCaptchaConfig: () =>
     request<{ enabled: boolean; region?: string; prefix?: string; sceneId?: string }>(
       '/api/oauth/autoclaw/captcha-config'
