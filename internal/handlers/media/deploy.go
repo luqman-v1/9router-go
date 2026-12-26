@@ -82,9 +82,6 @@ export default {
     }
 
     const targetUrl = target.replace(/\/$/, "") + relayPath;
-    // upstream decolua/9router@037ca8f97: rebuild the forwarded header set
-    // from a drop-list so client-supplied forwarding headers never reach the
-    // relay target.
     const DROP_HEADERS = new Set([
       "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
       "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
