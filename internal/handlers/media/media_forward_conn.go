@@ -191,6 +191,16 @@ func (h *MediaHandler) tryMediaForwardConn(
 		targetURL = desearchURL
 		attemptBody = nil
 	}
+	// Jina's search lane is a GET with the query in the path
+	// (s.jina.ai/<query>); the POST body is unreadable upstream.
+	if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && modelInfo.Provider == "jina-reader" {
+		jinaURL, jerr := jinaSearchParams(targetURL, body)
+		if jerr != nil {
+			return &mediaForwardAttemptErr{status: http.StatusBadRequest, jsonMsg: jerr.Error(), retryable: false}
+		}
+		targetURL = jinaURL
+		attemptBody = nil
+	}
 	if endpoint == "/v1/search" && modelInfo.Provider == "keenable" {
 		// Keenable rejects unknown params (model, mode). Forward only query.
 		var sReq struct {
@@ -301,6 +311,9 @@ func (h *MediaHandler) tryMediaForwardConn(
 	req.Header.Del("Proxy-Authorization")
 	for k, v := range providerCfg.StaticHeaders {
 		req.Header.Set(k, v)
+	}
+	if modelInfo.Provider == "jina-reader" {
+		req.Header.Set("X-Respond-With", "no-content")
 	}
 	if fetchFmt != "" && (modelInfo.Provider == "jina-reader" || modelInfo.Provider == "jina") {
 		req.Header.Set("x-respond-with", fetchFmt)
