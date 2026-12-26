@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { compareProviderCards } from './types'
 
-// compareProviderCards pins the providers-page section order from upstream
-// decolua/9router@bf14ea92d: connected (or noAuth) cards first, catalog
-// priority next, name last. Custom nodes carry no priority and land after
-// prioritized entries at equal readiness.
 describe('compareProviderCards', () => {
   const stats = (connected: number) => ({ total: 1, connected, errorCount: 0, allDisabled: connected === 0, latestError: undefined, connections: [] })
 
