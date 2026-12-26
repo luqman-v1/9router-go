@@ -130,6 +130,12 @@ func applyCodexLiteReasoning(req map[string]any) {
 			reasoning["effort"] = codexResponsesLiteDefaultEffort
 		}
 	}
+	if e, _ := reasoning["effort"].(string); e == "persistent" {
+		// upstream 1424248de: the wire never sees "persistent" — Codex
+		// manages long-running turns locally, so the fixed effort is
+		// disabled upstream.
+		reasoning["effort"] = "disabled"
+	}
 	delete(reasoning, "summary")
 	reasoning["context"] = "all_turns"
 	req["reasoning"] = reasoning

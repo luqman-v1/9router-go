@@ -445,7 +445,7 @@ func TestCodexAstraCatalog(t *testing.T) {
 			if m.ContextLength != want {
 				t.Errorf("%s: context length %d, want %d", m.ID, m.ContextLength, want)
 			}
-			if !slices.Equal(m.ThinkingLevels, []string{"low", "medium", "high", "xhigh", "max"}) {
+			if !slices.Equal(m.ThinkingLevels, []string{"low", "medium", "high", "xhigh", "max", "persistent"}) {
 				t.Errorf("%s: unexpected thinking levels %v", m.ID, m.ThinkingLevels)
 			}
 		}
