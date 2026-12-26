@@ -11,6 +11,7 @@ import (
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/resilience"
+	"9router/proxy/internal/thinking"
 	"9router/proxy/internal/translator"
 )
 
@@ -121,9 +122,12 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 		}
 	}
 	if req.OnUpstreamError == nil {
+		replayPolicy := thinking.ResolveReplayPolicy(req.Provider)
 		req.OnUpstreamError = func(status int, detail []byte) ([]byte, bool) {
-			if rewritten, ok := claudeThinkingRecovery(body, status, detail); ok {
-				return rewritten, true
+			if replayPolicy.RecoveryActive() {
+				if rewritten, ok := claudeThinkingRecovery(body, status, detail); ok {
+					return rewritten, true
+				}
 			}
 			return DowngradeRejectedToolChoice(body, status, detail)
 		}
@@ -131,12 +135,15 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 		// Preserve an existing provider hook while still allowing the generic
 		// forced-pin repair. The composed hook remains one replay total.
 		providerHook := req.OnUpstreamError
+		replayPolicy := thinking.ResolveReplayPolicy(req.Provider)
 		req.OnUpstreamError = func(status int, detail []byte) ([]byte, bool) {
 			if rewritten, ok := providerHook(status, detail); ok {
 				return rewritten, true
 			}
-			if rewritten, ok := claudeThinkingRecovery(body, status, detail); ok {
-				return rewritten, true
+			if replayPolicy.RecoveryActive() {
+				if rewritten, ok := claudeThinkingRecovery(body, status, detail); ok {
+					return rewritten, true
+				}
 			}
 			return DowngradeRejectedToolChoice(body, status, detail)
 		}
