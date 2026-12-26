@@ -42,7 +42,7 @@ func TestScrokroadProvider_Registry(t *testing.T) {
 
 func TestScrokroadProvider_Models(t *testing.T) {
 	models := GetProviderModels("scrokroad")
-	for _, want := range []string{"deepseek-v4.1-flash", "glm-5.3-flash-uncensored", "kimi-k3.1-pro"} {
+	for _, want := range []string{"deepseek-v4.1-flash", "glm-5.3-flash-uncensored", "glm-5.4-uncensored", "kimi-k3.1-pro"} {
 		found := false
 		for _, m := range models {
 			if m == want {
