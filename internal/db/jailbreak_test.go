@@ -231,3 +231,38 @@ func TestJailbreakModelOffStaysListed(t *testing.T) {
 		t.Errorf("binding still listed after delete")
 	}
 }
+
+// Updating one preset without resending its CreatedAt must keep that preset's
+// own timestamp, not look up the default document's row and stamp it now.
+func TestSaveJailbreakPresetPreservesCreatedAtForNonDefault(t *testing.T) {
+	repo := newSettingsRepo(t)
+
+	const defaultCreated = "2019-01-01T00:00:00Z"
+	const presetCreated = "2020-01-02T03:04:05Z"
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "default", Name: "Default", Prompt: "DEFAULT RULE", CreatedAt: defaultCreated,
+	}); err != nil {
+		t.Fatalf("save default: %v", err)
+	}
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "synced", Name: "Synced", Prompt: "FIRST", SyncOrigin: "owner/repo@main", SyncPath: "p.md",
+		CreatedAt: presetCreated,
+	}); err != nil {
+		t.Fatalf("save synced: %v", err)
+	}
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{
+		ID: "synced", Name: "Synced", Prompt: "SECOND", SyncOrigin: "owner/repo@main", SyncPath: "p.md",
+	}); err != nil {
+		t.Fatalf("update synced: %v", err)
+	}
+	got, err := repo.GetJailbreakPreset("synced")
+	if err != nil {
+		t.Fatalf("read synced: %v", err)
+	}
+	if got.CreatedAt != presetCreated {
+		t.Errorf("createdAt = %q, want the preset's own %q (default row is %q)", got.CreatedAt, presetCreated, defaultCreated)
+	}
+	if got.Prompt != "SECOND" {
+		t.Errorf("prompt = %q, want updated body", got.Prompt)
+	}
+}

@@ -121,7 +121,17 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 		return
 	}
 	ub["model"] = judgeModel
-	ctx = h.applyJailbreak(ctx, ub, comboName, judgeModel)
+	modelInfo := h.resolveModelEntry(ctx, judgeModel)
+	if modelInfo == nil {
+		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("unresolved judge model: %s", judgeModel))
+		return
+	}
+	// Inject once for the judge leg, with the full id chain: the combo name
+	// (where the operator armed the persona), the judge id and the resolved
+	// forwarding legs. Marking the context keeps handleSingleModel from
+	// injecting a second copy and counting usage twice.
+	ctx = h.applyJailbreak(ctx, ub, comboName, append([]string{judgeModel}, jailbreakLegIDs(modelInfo.Provider, modelInfo.Model)...)...)
+	ctx = withJailbreakApplied(ctx)
 	if isStream {
 		ub["stream"] = true
 	} else {
@@ -131,12 +141,6 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 	if err != nil {
 		log.Error("combo", "marshal judge body failed", "error", err)
 		handlerutil.WriteJSONError(cw, http.StatusInternalServerError, "failed to marshal judge request")
-		return
-	}
-
-	modelInfo := h.resolveModelEntry(ctx, judgeModel)
-	if modelInfo == nil {
-		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("unresolved judge model: %s", judgeModel))
 		return
 	}
 	h.handleSingleModel(ctx, cw, judgeJSON, modelInfo, isStream, translateResponse)

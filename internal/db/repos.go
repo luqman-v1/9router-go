@@ -30,6 +30,11 @@ type Repo struct {
 	// Every jailbreak write stores nil to invalidate it. Like activePoolIDs
 	// it lives on the Repo because the answer belongs to one database.
 	jbRules atomic.Value // *jailbreakRuleset
+	// jbGen retires a ruleset snapshot that was built across a concurrent
+	// jailbreak write. Writers bump it before invalidating jbRules; a builder
+	// captures it before reading and refuses to store a snapshot whose
+	// generation moved while it was being assembled.
+	jbGen atomic.Uint64
 	// nodeSpend caches the incremental spend base of a custom provider node's
 	// lifetime token quota (ProviderTokenUsage). Like activePoolIDs it lives on
 	// the Repo: the base is only true for the database it was summed from, so
@@ -78,6 +83,12 @@ type Repo struct {
 	// dashboard bookkeeping, so a crash loses at most one interval of counts.
 	keyUsageMu sync.Mutex
 	keyUsage   map[string]*keyUsageDelta
+	// jbUsage batches per-preset injection counts for the same reason: a
+	// persona hit used to pay a SELECT + UPSERT on every forwarded request.
+	// JailbreakUsage merges the pending deltas, so the dashboard sees hits
+	// immediately without waiting for the flush interval.
+	jbUsageMu sync.Mutex
+	jbUsage   map[string]*jailbreakUsageDelta
 	// blockedIPs caches the blocked-IP set in-process. The gate that reads it
 	// runs on every request and the set changes only through BlockIP and
 	// UnblockIP, so reads are served from memory: a write in this process
@@ -94,7 +105,13 @@ type keyUsageDelta struct {
 	lastFlush  time.Time
 }
 
+type jailbreakUsageDelta struct {
+	count     int64
+	lastFlush time.Time
+}
+
 var apiKeyUsageFlushInterval = 5 * time.Second
+var jailbreakUsageFlushInterval = 5 * time.Second
 
 type cachedSettings struct {
 	raw   string

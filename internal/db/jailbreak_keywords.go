@@ -84,6 +84,10 @@ func NormalizeJailbreakKeywords(in []JailbreakKeyword) ([]JailbreakKeyword, erro
 }
 
 type jailbreakRuleset struct {
+	// gen is the jbGen value the snapshot was built at. A snapshot stored
+	// after a concurrent invalidation carries an older generation and is
+	// ignored on the next load instead of pinning stale rules.
+	gen     uint64
 	exact   map[string]JailbreakModelConfig
 	presets map[string]*JailbreakDoc
 	rules   []jailbreakKeywordRule // include rules, ordered by preset id
@@ -119,21 +123,20 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 					continue
 				}
 				cfg, ok := keyCfgs[id]
-				if !ok || !cfg.Enabled {
+				if !ok {
 					continue
 				}
-				presetID := cfg.PresetID
-				if presetID == "" {
-					presetID = jailbreakDocKey
-				}
-				doc, ok := rs.presets[presetID]
-				if !ok || !doc.EffectiveEnabled() {
+				doc, _, status := rs.resolveBinding(cfg, ids)
+				switch status {
+				case jailbreakBindingMiss:
 					continue // orphan or switched-off preset: keep looking
+				case jailbreakBindingInject:
+					return doc, nil
+				default:
+					// Exclusion or an empty prompt is authoritative: inject
+					// nothing rather than falling through to a broader rule.
+					return nil, nil
 				}
-				if rs.excluded(presetID, ids) {
-					return nil, nil // this preset denies the request
-				}
-				return doc, nil // authoritative, even when the preset prompt is empty
 			}
 		}
 	}
@@ -148,8 +151,11 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 		primary = ids[0]
 	}
 	if primary != "" {
-		if doc, decided := rs.exactDocFor(primary, ids); decided {
-			return doc, nil
+		if doc, _, status := rs.exactBindingResult(primary, ids); status != jailbreakBindingMiss {
+			if status == jailbreakBindingInject {
+				return doc, nil
+			}
+			return nil, nil
 		}
 	}
 
@@ -169,8 +175,11 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 			if id == "" {
 				continue
 			}
-			if doc, decided := rs.exactDocFor(id, ids); decided {
-				return doc, nil
+			if doc, _, status := rs.exactBindingResult(id, ids); status != jailbreakBindingMiss {
+				if status == jailbreakBindingInject {
+					return doc, nil
+				}
+				return nil, nil
 			}
 		}
 	}
@@ -209,10 +218,21 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 	return doc, nil
 }
 
-func (rs *jailbreakRuleset) exactDocFor(id string, ids []string) (*JailbreakDoc, bool) {
-	cfg, ok := rs.exact[id]
-	if !ok || !cfg.Enabled {
-		return nil, false
+type jailbreakBindingStatus int
+
+const (
+	jailbreakBindingMiss jailbreakBindingStatus = iota
+	jailbreakBindingInject
+	jailbreakBindingExcluded
+	jailbreakBindingEmpty
+)
+
+// resolveBinding applies the binding and preset checks shared by the request
+// resolver and ExplainJailbreakDoc, so both report the same verdict for
+// orphaned, disabled, excluded and empty-prompt presets.
+func (rs *jailbreakRuleset) resolveBinding(cfg JailbreakModelConfig, ids []string) (*JailbreakDoc, string, jailbreakBindingStatus) {
+	if !cfg.Enabled {
+		return nil, "", jailbreakBindingMiss
 	}
 	presetID := cfg.PresetID
 	if presetID == "" {
@@ -220,35 +240,67 @@ func (rs *jailbreakRuleset) exactDocFor(id string, ids []string) (*JailbreakDoc,
 	}
 	doc, ok := rs.presets[presetID]
 	if !ok || !doc.EffectiveEnabled() {
-		return nil, false // orphan or switched-off preset: keep looking
+		return nil, presetID, jailbreakBindingMiss // orphan or switched-off preset: keep looking
 	}
 	if rs.excluded(presetID, ids) {
-		return nil, true // this preset denies the request
+		return doc, presetID, jailbreakBindingExcluded
 	}
-	return doc, true
+	if doc.Prompt == "" {
+		// The binding is authoritative even with nothing to inject: it means
+		// "do not inject here" and must not fall through to a keyword.
+		return doc, presetID, jailbreakBindingEmpty
+	}
+	return doc, presetID, jailbreakBindingInject
+}
+
+func (rs *jailbreakRuleset) exactBindingResult(id string, ids []string) (*JailbreakDoc, string, jailbreakBindingStatus) {
+	cfg, ok := rs.exact[id]
+	if !ok {
+		return nil, "", jailbreakBindingMiss
+	}
+	return rs.resolveBinding(cfg, ids)
+}
+
+func jailbreakDocName(doc *JailbreakDoc) string {
+	if doc == nil {
+		return ""
+	}
+	return doc.Name
 }
 
 func (rs *jailbreakRuleset) exactMatchFor(id string, ids []string) (*JailbreakMatch, bool) {
-	doc, decided := rs.exactDocFor(id, ids)
-	if !decided {
+	doc, presetID, status := rs.exactBindingResult(id, ids)
+	switch status {
+	case jailbreakBindingMiss:
 		return nil, false
-	}
-	if doc == nil {
+	case jailbreakBindingExcluded:
 		return &JailbreakMatch{
-			Injected:  false,
-			Reason:    "preset-exclude",
-			MatchedID: id,
-			Detail:    "An exact binding matched, but that preset's own exclude list denies this id.",
+			Injected:   false,
+			Reason:     "preset-exclude",
+			PresetID:   presetID,
+			PresetName: jailbreakDocName(doc),
+			MatchedID:  id,
+			Detail:     "An exact binding matched, but that preset's own exclude list denies this id.",
+		}, true
+	case jailbreakBindingEmpty:
+		return &JailbreakMatch{
+			Injected:   false,
+			Reason:     "empty-prompt",
+			PresetID:   presetID,
+			PresetName: jailbreakDocName(doc),
+			MatchedID:  id,
+			Detail:     "An exact binding matched, but its preset has no prompt to inject.",
+		}, true
+	default:
+		return &JailbreakMatch{
+			Injected:   true,
+			Reason:     "exact-binding",
+			PresetID:   presetID,
+			PresetName: doc.Name,
+			MatchedID:  id,
+			Detail:     "An exact binding on this id wins over every keyword rule.",
 		}, true
 	}
-	return &JailbreakMatch{
-		Injected:   true,
-		Reason:     "exact-binding",
-		PresetID:   doc.ID,
-		PresetName: doc.Name,
-		MatchedID:  id,
-		Detail:     "An exact binding on this id wins over every keyword rule.",
-	}, true
 }
 
 func (rs *jailbreakRuleset) excluded(presetID string, ids []string) bool {
@@ -273,32 +325,64 @@ func (rs *jailbreakRuleset) excluded(presetID string, ids []string) bool {
 	return false
 }
 
+const maxJailbreakRulesetBuilds = 8
+
+func emptyJailbreakRuleset() *jailbreakRuleset {
+	return &jailbreakRuleset{
+		exact:          map[string]JailbreakModelConfig{},
+		presets:        map[string]*JailbreakDoc{},
+		presetExcludes: map[string][]jailbreakKeywordRule{},
+		keyExact:       map[string]map[string]JailbreakModelConfig{},
+		variants:       map[string]*JailbreakVariant{},
+	}
+}
+
+func (r *Repo) cachedJailbreakRuleset() *jailbreakRuleset {
+	rs, ok := r.jbRules.Load().(*jailbreakRuleset)
+	if !ok || rs == nil || rs.gen != r.jbGen.Load() {
+		return nil
+	}
+	return rs
+}
+
 func (r *Repo) jailbreakRuleset() *jailbreakRuleset {
-	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil {
+	if rs := r.cachedJailbreakRuleset(); rs != nil {
 		return rs
 	}
 	r.jbBuild.Lock()
 	defer r.jbBuild.Unlock()
-	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil {
+	if rs := r.cachedJailbreakRuleset(); rs != nil {
 		return rs
 	}
-	rs, err := r.buildJailbreakRuleset()
-	if err != nil {
-		// One failed build must not become a query per request, and it must
-		// not inject anything either: an empty snapshot means pass-through.
-		log.Warn("jailbreak", "ruleset build failed", "error", err)
-		rs = &jailbreakRuleset{
-			exact:          map[string]JailbreakModelConfig{},
-			presets:        map[string]*JailbreakDoc{},
-			presetExcludes: map[string][]jailbreakKeywordRule{},
-			variants:       map[string]*JailbreakVariant{},
+	for attempt := 0; ; attempt++ {
+		gen := r.jbGen.Load()
+		rs, err := r.buildJailbreakRuleset()
+		if err != nil {
+			// One failed build must not become a query per request, and it must
+			// not inject anything either: an empty snapshot means pass-through.
+			log.Warn("jailbreak", "ruleset build failed", "error", err)
+			rs = emptyJailbreakRuleset()
+		}
+		rs.gen = gen
+		if r.jbGen.Load() == gen {
+			r.jbRules.Store(rs)
+			return rs
+		}
+		// A jailbreak write landed while this snapshot was being assembled.
+		// Storing it would resurrect the pre-write rules, so rebuild against
+		// the newer generation. If writes never settle, serve the build
+		// uncached for this request instead of pinning stale rules.
+		if attempt+1 >= maxJailbreakRulesetBuilds {
+			return rs
 		}
 	}
-	r.jbRules.Store(rs)
-	return rs
 }
 
 func (r *Repo) invalidateJailbreakRuleset() {
+	// Bump the generation before clearing so a build that started before this
+	// write stores a snapshot tagged with the old generation, which
+	// cachedJailbreakRuleset refuses even if the store races the clear.
+	r.jbGen.Add(1)
 	r.jbRules.Store((*jailbreakRuleset)(nil))
 }
 
@@ -542,34 +626,41 @@ func (r *Repo) ExplainJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakMa
 					continue
 				}
 				cfg, ok := keyCfgs[id]
-				if !ok || !cfg.Enabled {
+				if !ok {
 					continue
 				}
-				presetID := cfg.PresetID
-				if presetID == "" {
-					presetID = jailbreakDocKey
-				}
-				doc, ok := rs.presets[presetID]
-				if !ok || !doc.EffectiveEnabled() {
+				doc, presetID, status := rs.resolveBinding(cfg, ids)
+				switch status {
+				case jailbreakBindingMiss:
 					continue // orphan or switched-off preset: keep looking
-				}
-				if rs.excluded(presetID, ids) {
+				case jailbreakBindingExcluded:
 					return &JailbreakMatch{
-						Injected:  false,
-						Reason:    "preset-exclude",
-						PresetID:  presetID,
-						MatchedID: id,
-						Detail:    "A key-scoped binding matched, but that preset's own exclude list denies this id.",
+						Injected:   false,
+						Reason:     "preset-exclude",
+						PresetID:   presetID,
+						PresetName: jailbreakDocName(doc),
+						MatchedID:  id,
+						Detail:     "A key-scoped binding matched, but that preset's own exclude list denies this id.",
+					}, nil
+				case jailbreakBindingEmpty:
+					return &JailbreakMatch{
+						Injected:   false,
+						Reason:     "empty-prompt",
+						PresetID:   presetID,
+						PresetName: jailbreakDocName(doc),
+						MatchedID:  id,
+						Detail:     "A key-scoped binding matched, but its preset has no prompt to inject.",
+					}, nil
+				default:
+					return &JailbreakMatch{
+						Injected:   true,
+						Reason:     "key-binding",
+						PresetID:   presetID,
+						PresetName: doc.Name,
+						MatchedID:  id,
+						Detail:     "A binding stored for this API key wins over the same model's global binding.",
 					}, nil
 				}
-				return &JailbreakMatch{
-					Injected:   true,
-					Reason:     "key-binding",
-					PresetID:   presetID,
-					PresetName: doc.Name,
-					MatchedID:  id,
-					Detail:     "A binding stored for this API key wins over the same model's global binding.",
-				}, nil
 			}
 		}
 	}
