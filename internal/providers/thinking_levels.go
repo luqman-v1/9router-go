@@ -39,6 +39,14 @@ func codexGPT56Levels() []string {
 	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 }
 
+// codexGPT63AstraLevels adds the "persistent" effort (upstream
+// decolua/9router@1424248de) on top of the advertised astra set; Codex
+// manages long-running turns locally, so the level maps to the wire effort
+// "disabled" on the codex lane.
+func codexGPT63AstraLevels() []string {
+	return []string{"low", "medium", "high", "xhigh", "max", "persistent"}
+}
+
 func codexGPT56UltraLevels() []string {
 	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 }
@@ -107,6 +115,7 @@ var patternThinking = []thinkingPattern{
 	{Pattern: "*gemini-3.6*", Levels: []string{"low", "medium", "high"}},
 	{Pattern: "*claude*4.6*", Levels: levelClaudeNoXHigh},
 	{Pattern: "*claude*4-6*", Levels: levelClaudeNoXHigh},
+	{Provider: "codex", Pattern: "*gpt-6.3-astra*", Levels: codexGPT63AstraLevels()},
 	{Provider: "codex", Pattern: "*gpt-6*", Levels: codexGPT56Levels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-sol*", Levels: codexGPT56UltraLevels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-terra*", Levels: codexGPT56UltraLevels()},
@@ -198,13 +207,13 @@ var codexModelThinkingLevels = map[string][]string{
 	"gpt-6-luna":    {"low", "medium", "high", "xhigh", "max"},
 	"gpt-6.1-sol":   {"low", "medium", "high", "xhigh", "max"},
 	"gpt-6.2-sol":   {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6.3-astra": {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.3-astra": codexGPT63AstraLevels(),
 	// The `[1m]` ids resolve to their base model upstream (upstreamModelId),
 	// so they keep the base model's level set.
 	"gpt-6-sol[1m]":     {"low", "medium", "high", "xhigh", "max"},
 	"gpt-6-luna[1m]":    {"low", "medium", "high", "xhigh", "max"},
 	"gpt-6.2-sol[1m]":   {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6.3-astra[1m]": {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.3-astra[1m]": codexGPT63AstraLevels(),
 }
 
 func codexModelLevels(provider, model string) []string {
