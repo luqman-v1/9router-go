@@ -54,9 +54,6 @@ func TestCustomPatternMaskCustomReplacement(t *testing.T) {
 	if d.Action != ActionMask {
 		t.Errorf("expected ActionMask, got %v", d.Action)
 	}
-	// #3038: under mask the configured string is a label, not the output — the
-	// placeholder is value-specific so the reply can be restored, and the
-	// placeholder -> original pair is recorded on the decision.
 	placeholder := valuePlaceholder("secret_token", "sec_a1b2c3d4")
 	if !strings.Contains(d.Mutated, placeholder) {
 		t.Errorf("expected value-specific placeholder %s in %q", placeholder, d.Mutated)

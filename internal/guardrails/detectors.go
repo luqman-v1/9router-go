@@ -236,9 +236,6 @@ func maskFindings(text string, findings []Finding) (string, []string, map[string
 		b.WriteString(text[cursor:f.Start])
 		b.WriteString(f.Redacted)
 		applied = append(applied, text[f.Start:f.End])
-		// A value-specific placeholder (#3038) is restorable: pair it with
-		// the value it replaced so the inbound tap can file the mapping
-		// under the session. A static replacement is not.
 		if isPlaceholder(f.Redacted) {
 			pairs = mergeRestorePairs(pairs, map[string]string{f.Redacted: text[f.Start:f.End]})
 		}

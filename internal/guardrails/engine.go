@@ -113,10 +113,6 @@ func (e *Engine) scanWith(text string, allow map[string]struct{}) *Decision {
 	return e.scanWithRestore(text, allow, nil)
 }
 
-// scanWithRestore first substitutes the placeholders recorded for this
-// request's session with the values they stand for (#3038), then scans the
-// restored text with those values added to the allow set, so a value the
-// gateway just put back is not masked again on its way out.
 func (e *Engine) scanWithRestore(text string, allow map[string]struct{}, restore map[string]string) *Decision {
 	if !e.Enabled() || text == "" {
 		return &Decision{Action: ActionAllow}
@@ -125,8 +121,6 @@ func (e *Engine) scanWithRestore(text string, allow map[string]struct{}, restore
 		if restored, values, changed := restoreText(text, restore); changed {
 			d := e.scanDetected(restored, allowUnion(allow, values))
 			if !d.Blocked() && !d.WasMutated() {
-				// Nothing the policy acts on changed; the restore itself is
-				// the only edit, and the caller must re-encode it.
 				d.Mutated = restored
 			}
 			return d
@@ -155,10 +149,6 @@ func (e *Engine) scanDetected(text string, allow map[string]struct{}) *Decision 
 			if repl, ok := e.customReplacements[f.Detector]; ok && repl != "" {
 				f.Redacted = repl
 				if e.action == ActionMask {
-					// The configured string is lossy — every value maps to the
-					// same token, so the reply can never be restored (#3038).
-					// The hash suffix keeps the placeholder stable per value
-					// and carries none of the value.
 					f.Redacted = valuePlaceholder(f.Detector, text[f.Start:f.End])
 				}
 			}
@@ -234,9 +224,6 @@ func (e *Engine) scanJSONAllow(payload any, allow map[string]struct{}, restore m
 				// shortens the join, and slicing at the original key length
 				// then runs past the end of the shortened text.
 				if s, ok := val.(string); ok {
-					// The restore (#3038) happens before the labelled join, so
-					// a placeholder inside the value is put back regardless of
-					// what the scan then does with the value it revealed.
 					rs := s
 					var values []string
 					if len(restore) > 0 {
@@ -261,9 +248,6 @@ func (e *Engine) scanJSONAllow(payload any, allow map[string]struct{}, restore m
 						}
 					}
 					if rewritten && !maskedRewrote {
-						// The restore was the only edit; write it or the
-						// placeholder survives. (A mask rewrite above already
-						// carries the restored value.)
 						mutated = true
 						t[k] = rs
 					}

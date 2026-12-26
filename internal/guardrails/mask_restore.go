@@ -8,23 +8,14 @@ import (
 	"time"
 )
 
-// Reversible masking (#3038). The inbound tap replaces a masked value with a
-// placeholder derived from the value itself and files placeholder -> original
-// under the session the mask happened in. The outbound tap restores a
-// placeholder only for the session it was recorded in: a different session's
-// request never sees the value, and a request with no session never restores.
-
 type restoreKey struct{ session, placeholder string }
 
 type restoreEntry struct {
-	value string
-	seen  int64 // unix seconds of the write, for TTL and eviction
+	value    string
+	seenUnix int64
 }
 
 const (
-	// The table is bounded: one agent loop accumulates a handful of values,
-	// so a few thousand live entries cover every concurrent session an
-	// install can plausibly run.
 	restoreMaxEntries = 4096
 	restoreTTL        = time.Hour
 )
@@ -63,7 +54,7 @@ func RecordMaskRestore(sessionID string, pairs map[string]string) {
 	restoreMu.Lock()
 	defer restoreMu.Unlock()
 	for k, e := range restoreTable {
-		if now-e.seen > ttl {
+		if now-e.seenUnix > ttl {
 			delete(restoreTable, k)
 		}
 	}
@@ -72,11 +63,9 @@ func RecordMaskRestore(sessionID string, pairs map[string]string) {
 			continue
 		}
 		if len(restoreTable) >= restoreMaxEntries && !evictOldestRestore() {
-			// Full of live entries: dropping the new pair only costs a
-			// restore on a later turn, never a leak.
 			return
 		}
-		restoreTable[restoreKey{sessionID, placeholder}] = restoreEntry{value: value, seen: now}
+		restoreTable[restoreKey{sessionID, placeholder}] = restoreEntry{value: value, seenUnix: now}
 	}
 }
 
@@ -84,8 +73,8 @@ func evictOldestRestore() bool {
 	oldest, found := int64(1<<62), false
 	var oldestKey restoreKey
 	for k, e := range restoreTable {
-		if e.seen < oldest {
-			oldest, oldestKey, found = e.seen, k, true
+		if e.seenUnix < oldest {
+			oldest, oldestKey, found = e.seenUnix, k, true
 		}
 	}
 	if found {
@@ -109,7 +98,7 @@ func MaskRestoreFor(sessionID string) map[string]string {
 		if k.session != sessionID {
 			continue
 		}
-		if e.seen < cutoff {
+		if e.seenUnix < cutoff {
 			delete(restoreTable, k)
 			continue
 		}
@@ -121,9 +110,6 @@ func MaskRestoreFor(sessionID string) map[string]string {
 	return out
 }
 
-// restoreText substitutes every recorded placeholder in text with the value it
-// stands for and returns the restored text with the values that were put back,
-// so the caller can keep the scan from masking them straight again.
 func restoreText(text string, restore map[string]string) (string, []string, bool) {
 	if text == "" || len(restore) == 0 {
 		return text, nil, false
@@ -140,9 +126,6 @@ func restoreText(text string, restore map[string]string) (string, []string, bool
 	return restored, values, restored != text
 }
 
-// allowUnion returns allow with values added, so a value the gateway just
-// restored passes the mask pass unchanged (#3038: inbound mask and outbound
-// restore compose as one policy, never mask twice).
 func allowUnion(allow map[string]struct{}, values []string) map[string]struct{} {
 	if len(values) == 0 {
 		return allow

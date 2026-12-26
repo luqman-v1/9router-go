@@ -16,18 +16,11 @@ import (
 
 const restoreSession = "sess-reversible-1"
 
-// expectPlaceholder rebuilds the value-specific placeholder the mask writes:
-// kind names what was found, the suffix is the first 8 hex chars of the
-// value's sha256, so the same value always gets the same placeholder and the
-// placeholder carries none of the value.
 func expectPlaceholder(kind, value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return PlaceholderPrefix + normaliseKind(kind) + "_" + hex.EncodeToString(sum[:4]) + PlaceholderSuffix
 }
 
-// runMaskingInbound pushes a chat request through the real inbound tap with a
-// custom-regex mask policy and a session header, and returns what the
-// downstream (the fake upstream) received.
 func runMaskingInbound(t *testing.T, body string) string {
 	t.Helper()
 	store := jsonStore(`{"action":"mask","customPatterns":[{"name":"user","regex":"(root|admin)","replacement":"_[REDACT_USER]_"}]}`)
@@ -51,9 +44,6 @@ func restoreEngine() *Engine {
 	})
 }
 
-// TestReversibleCustomRegexMaskRoundTrip masks a custom-regex value inbound,
-// feeds ONLY the placeholder to the fake upstream, and requires the reply to
-// come back carrying the restored original.
 func TestReversibleCustomRegexMaskRoundTrip(t *testing.T) {
 	placeholder := expectPlaceholder("user", "root")
 
@@ -65,8 +55,6 @@ func TestReversibleCustomRegexMaskRoundTrip(t *testing.T) {
 		t.Fatalf("inbound mask wrote the raw value or the static replacement: %s", seen)
 	}
 
-	// The upstream only ever saw the placeholder, so that is all its reply
-	// can carry. The outbound tap must hand the agent the original back.
 	reply := []byte(`{"choices":[{"message":{"content":"hello ` + placeholder + ` and bye"}}]}`)
 	ctx := handlerutil.WithSessionID(context.Background(), restoreSession)
 	ctx = WithPolicy(ctx, &Policy{Engine: restoreEngine()})
@@ -79,8 +67,6 @@ func TestReversibleCustomRegexMaskRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReversibleMaskRestoreStreamed covers the SSE path with the placeholder
-// split mid-token across two deltas.
 func TestReversibleMaskRestoreStreamed(t *testing.T) {
 	placeholder := expectPlaceholder("user", "root")
 	runMaskingInbound(t, `{"model":"claude-sonnet","messages":[{"role":"user","content":"login as root now"}]}`)
@@ -92,14 +78,11 @@ func TestReversibleMaskRestoreStreamed(t *testing.T) {
 	if out == nil {
 		t.Fatal("no outbound tap for an enabled policy")
 	}
-	cut := 5 // "{{USE" | "R_<hash>}}"
+	cut := 5
 	out.Write([]byte(`data: {"choices":[{"delta":{"content":"hello ` + placeholder[:cut] + `"}}]}` + "\n\n"))
 	out.Write([]byte(`data: {"choices":[{"delta":{"content":"` + placeholder[cut:] + ` and bye"}}]}` + "\n\n"))
 	out.Close()
 
-	// The stream is judged on the text its deltas join into: the restored
-	// value lands whole in one delta, the surrounding text may shift to the
-	// next one — the same contract the redaction path has.
 	var joined strings.Builder
 	for _, line := range strings.Split(rec.Body.String(), "\n") {
 		line = strings.TrimSpace(line)
@@ -129,9 +112,6 @@ func TestReversibleMaskRestoreStreamed(t *testing.T) {
 	}
 }
 
-// TestReversibleMaskRestoreStaysInTheSession pins the security invariant: a
-// placeholder is only restored for the session it was masked in, and a request
-// with no session never restores.
 func TestReversibleMaskRestoreStaysInTheSession(t *testing.T) {
 	placeholder := expectPlaceholder("user", "root")
 	runMaskingInbound(t, `{"model":"claude-sonnet","messages":[{"role":"user","content":"login as root now"}]}`)

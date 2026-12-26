@@ -112,10 +112,6 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				}
 				r = r.WithContext(WithMaskAllow(r.Context(), allow))
 			}
-			// Value-specific placeholders (#3038) are restorable: the pairs are
-			// filed under the request's session, so the outbound tap can put
-			// them back on this session's later turns. A request without a
-			// session header records nothing and the placeholder stays opaque.
 			if len(decision.Restore) > 0 {
 				if sess := handlerutil.ExtractSessionID(r); sess != "" {
 					RecordMaskRestore(sess, decision.Restore)

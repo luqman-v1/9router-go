@@ -87,9 +87,6 @@ func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
 	p := PolicyFrom(ctx)
 	out := body
 	if p != nil && p.Engine.Enabled() && len(body) != 0 {
-		// Placeholders recorded under this request's session (#3038) are put
-		// back before the scan, and the scan is told not to mask them again.
-		// A request with no session restores nothing.
 		filtered, decision := ScanResponseBodyRestore(p.Engine, body, p.MaskAllow, MaskRestoreFor(handlerutil.GetSessionID(ctx)))
 		// A decision that found anything is reported, not only one that
 		// rewrote or refused: log_only and warn exist to record what they saw, so
@@ -143,9 +140,6 @@ func ApplyOutbound(ctx context.Context, w http.ResponseWriter, format StreamForm
 		// the stream ends: the text is accumulated as the frames arrive and
 		// validated once nothing can extend it.
 		out.schema = ResponseSchemaFrom(ctx)
-		// Placeholders recorded under this request's session (#3038) are put
-		// back in the window text, and the restored values join the allow set
-		// so the scan does not mask them straight back.
 		if restore := MaskRestoreFor(handlerutil.GetSessionID(ctx)); len(restore) > 0 {
 			out.restore = restore
 			out.maskAllow = allowUnion(out.maskAllow, restoreValues(restore))

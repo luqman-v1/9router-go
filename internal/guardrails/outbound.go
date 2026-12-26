@@ -75,10 +75,7 @@ type Outbound struct {
 	// maskAllow is the restore set (#2189): values the inbound tap masked
 	// for this request pass through the response tap unmasked.
 	maskAllow map[string]struct{}
-	// restore is the session-scoped placeholder -> original table (#3038):
-	// recorded at inbound mask time, consulted on the way out only when the
-	// request's session matches the session the mask was filed under.
-	restore map[string]string
+	restore   map[string]string
 
 	// heldFrames are the events withheld from the client because their text
 	// might still turn out to be the start of a match. They are masked and
