@@ -2,10 +2,6 @@ package executor
 
 import "testing"
 
-// TestApplyCodexLiteReasoningPersistent pins upstream decolua/9router@1424248de:
-// the codex wire never sees the "persistent" effort — the declared level maps
-// to reasoning.effort "disabled" because Codex manages long-running turns
-// locally.
 func TestApplyCodexLiteReasoningPersistent(t *testing.T) {
 	req := map[string]any{"reasoning": map[string]any{"effort": "persistent"}}
 	applyCodexLiteReasoning(req)
