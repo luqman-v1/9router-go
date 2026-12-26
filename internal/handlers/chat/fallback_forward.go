@@ -363,6 +363,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 
 	if isAnthropic || upstreamClaude {
 		pipedBody = executor.SanitizeClaudeThinkingBody(pipedBody)
+		if isAnthropic {
+			pipedBody = translator.NeutralizeClaudeOpenCodeEnvBlock(pipedBody)
+		}
 	}
 
 	// Drop the parameter combinations Anthropic answers with HTTP 400 (a
