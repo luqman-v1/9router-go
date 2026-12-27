@@ -314,7 +314,7 @@ func (h *MediaHandler) sendCloudflareImageAttempt(ctx context.Context, modelInfo
 	}
 	targetURL := buildCloudflareTargetURL(providerCfg.BaseURL, connBaseURL, modelInfo.Model)
 
-	upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	upstreamReq, err := handlerutil.NewOutboundRequest(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("create cloudflare image request: %w", err)
 	}
@@ -543,7 +543,7 @@ func openAIImageFromBinary(data []byte) ([]byte, error) {
 }
 
 func (h *MediaHandler) resolveImageInput(ctx context.Context, imageURL string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("create image request: %w", err)
 	}

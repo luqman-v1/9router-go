@@ -130,7 +130,7 @@ func (h *MediaHandler) tryFishTTSConn(w http.ResponseWriter, r *http.Request, mo
 	providerCfg, _ := h.ChatH.GetProviderConfig("fish-audio", connData)
 	targetURL := fishTTSURL(providerCfg, connData)
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, strings.NewReader(string(payloadBytes)))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, strings.NewReader(string(payloadBytes)))
 	if err != nil {
 		return http.StatusInternalServerError, "failed to create fish-audio tts request", false, false
 	}

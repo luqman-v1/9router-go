@@ -296,7 +296,7 @@ func (h *MediaHandler) postXaiTranscribe(ctx context.Context, connData *chat.Con
 
 	ctx, cancel := context.WithTimeout(ctx, xaiSTTTimeout)
 	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, xaiSTTURL(h.ChatH, connData), bytes.NewReader(payload.Bytes()))
+	httpReq, err := handlerutil.NewOutboundRequest(ctx, http.MethodPost, xaiSTTURL(h.ChatH, connData), bytes.NewReader(payload.Bytes()))
 	if err != nil {
 		return nil, xaiSTTFailure(http.StatusBadGateway, xaiSTTFailedMsg)
 	}

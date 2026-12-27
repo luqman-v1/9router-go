@@ -259,7 +259,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
 	targetURL := fmt.Sprintf("%s/v1internal:generateContent", baseURL)
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
 	if err != nil {
 		return searchError(http.StatusInternalServerError, fmt.Sprintf("create antigravity search request: %v", err))
 	}
@@ -279,7 +279,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		// before giving up on this account. Never retry on a real upstream
 		// status — the direct client hits the same mock/sandbox and would
 		// mask the true error (e.g. 403 VALIDATION_REQUIRED became 200).
-		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
+		directReq, err2 := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
 		if err2 == nil {
 			directReq.Header = httpReq.Header.Clone()
 			if resp2, err3 := directHTTPClient.Do(directReq); err3 == nil {

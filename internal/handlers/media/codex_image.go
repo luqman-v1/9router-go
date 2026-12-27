@@ -200,7 +200,7 @@ func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request,
 			return err
 		}
 
-		httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+		httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
 		if err != nil {
 			return fmt.Errorf("create codex image request: %w", err)
 		}
@@ -253,7 +253,7 @@ func (h *MediaHandler) tryCodexNativeEditConn(w http.ResponseWriter, r *http.Req
 		return err
 	}
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("create codex image request: %w", err)
 	}

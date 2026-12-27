@@ -156,7 +156,7 @@ func (h *MediaHandler) tryElevenLabsSoundConn(
 	}
 
 	targetURL := elevenLabsSoundGenerationURL(connData)
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(upstreamBody))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(upstreamBody))
 	if err != nil {
 		return &elevenLabsSoundAttemptErr{status: http.StatusInternalServerError, jsonMsg: "failed to create request", retryable: false}
 	}

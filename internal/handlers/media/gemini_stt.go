@@ -127,7 +127,7 @@ func (h *MediaHandler) tryGeminiSTTConn(w http.ResponseWriter, r *http.Request, 
 	baseURL := geminiNativeBaseFrom(connData.BaseURL, providerCfg.BaseURL)
 	targetURL := fmt.Sprintf("%s/models/%s:generateContent", baseURL, url.PathEscape(model))
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
