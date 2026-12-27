@@ -25,6 +25,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "totu-ai": "totu-ai",
   "nodecode": "nodecode",
   "atlara": "atlara",
+  "kado": "kado",
   "hopscotch": "hopscotch",
   "sidehop": "sidehop",
   "martllm": "martllm",
@@ -1798,6 +1799,13 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "nodecode-cyber-v1",
       "name": "Cyber v1"
+    }
+  ],
+  "kado": [
+    {
+      "id": "kado",
+      "name": "Kado",
+      "contextLength": 128000
     }
   ],
   "atlara": [
