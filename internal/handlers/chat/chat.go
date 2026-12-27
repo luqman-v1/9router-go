@@ -39,6 +39,9 @@ func (c *cacheCaptureWriter) Write(b []byte) (int, error) {
 	if c.statusCode == http.StatusOK {
 		c.body.Write(b)
 	}
+	if c.ResponseWriter.Header().Get("Content-Type") == "" {
+		c.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	return c.ResponseWriter.Write(b)
 }
 

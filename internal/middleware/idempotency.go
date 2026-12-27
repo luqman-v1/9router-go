@@ -97,6 +97,9 @@ func (r *idempotencyRecorder) WriteHeader(code int) {
 }
 
 func (r *idempotencyRecorder) Write(b []byte) (int, error) {
+	if r.ResponseWriter.Header().Get("Content-Type") == "" {
+		r.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	if r.status == 0 {
 		r.WriteHeader(http.StatusOK)
 	}

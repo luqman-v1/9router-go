@@ -69,6 +69,9 @@ func (t *comboResponseTimeout) Write(b []byte) (int, error) {
 	if !t.commitLocked() {
 		return 0, context.DeadlineExceeded
 	}
+	if t.ResponseWriter.Header().Get("Content-Type") == "" {
+		t.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	return t.ResponseWriter.Write(b)
 }
 

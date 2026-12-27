@@ -29,6 +29,9 @@ func (cw *committedResponseWriter) WriteHeader(code int) {
 
 func (cw *committedResponseWriter) Write(b []byte) (int, error) {
 	atomic.StoreInt32(&cw.committed, 1)
+	if cw.ResponseWriter.Header().Get("Content-Type") == "" {
+		cw.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	return cw.ResponseWriter.Write(b)
 }
 
