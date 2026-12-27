@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.9.21-exp.3] - 2026-12-28
+
+### Fixed
+
+- **free-pi 426 `upgrade_required` ("unofficial Freepi client") after a few requests** — the executor derived one permanent `x-session-id` per account. Live differential probes against `api.freepi.ai` (2026-12-27, real connection) proved upstream counts unofficial-client strikes PER session id: the permanent derived SID was served 3 times, then hard-426'd, while a fresh SID was served immediately; `x-client-version` alone did not clear it, and a missing version 426s outright. The official CLI mints one session id per logical conversation (pi `SessionManager`, `uuidv7`), so the executor now derives the session id from (account, conversation key) — the chat handler's session/first-message fingerprint — stable within a conversation, distinct across conversations, never cross-account. A flagged session is also recovered in-place: an unofficial-client 426 now rotates to a fresh session and retries once (previously it refreshed `x-client-version` on the same flagged session, replaying the verdict).
+
+- **free-pi official-client fingerprint** — completions now send the pi-ai transport identity (`User-Agent: pi (<platform> <release>; <arch>)`, per-OS release helpers), `x-ad-context: none` (this gateway never sends conversation text for ads), and a per-request `x-turn-id` UUID, matching `free-pi-cli@0.6.45` + `pi-ai@1.2.0` (REA of the npm tarball). Operator header overrides still win. The compiled-in `x-client-version` fallback moves `0.6.28 → 0.6.45` (live `/client-version` `latest`; `min` stays `0.6.28`).
+
+- Verified after the change: `go test ./internal/proxy/executor/ -run TestFreePi` and `go test ./internal/providers/ -run TestFreePi|TestResolveFreePi|TestRefreshFreePi|TestCompareFreePi` pass (new pins: conversation-scoped SID, unofficial-426 rotate, fingerprint headers, split without-feed contracts); `make dep-check` green on all targets; `make build` succeeds. Live against the real gateway+connection: 4 sequential streaming turns plus a fresh conversation (3 turns) all returned HTTP 200 with no 426 and no "another tool" notice in the body — the exact sequence that previously failed on turn 3.
+
+### Added
+
+- **Kado (`kado`) provider** — free, OpenAI-compatible inference funded by contextual sponsored offers (https://kado.so). One managed model, `kado`, pinned at 128K context / 16384 default output (vendor-published, probed live 2026-12-27: vision, reasoning_effort, tool calling and SSE streaming all answer on the plain OpenAI lane). Registration carries the upstream `/v1/models` feed for live-catalog import and a `kado.png` dashboard mark drawn from the vendor's own apple-icon.
+- **Kado `safety_identifier` stamping** — commercial Kado keys answer 400 unless every request carries a stable, non-PII `safety_identifier`. The chat forwarder now stamps one per downstream API key (SHA-256 of `kado:<keyID>`, falling back to the connection id) at the last body-shaping point before dispatch; a client-supplied value always wins. Kado publishes no quota API (limits are per `safety_identifier`: 60 RPM, 1000 req/day, 429 + Retry-After), so the usage surface answers with the dashboard pointer instead of a dead quota table.
+
 ## [v1.9.21-exp.2] - 2026-12-27
 
 ### Fixed
