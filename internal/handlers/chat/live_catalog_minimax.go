@@ -24,8 +24,6 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"net/http"
 	"strings"
@@ -36,6 +34,7 @@ import (
 
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -75,8 +74,7 @@ func (h *ChatHandler) fetchMiniMaxLiveCatalog(ctx context.Context, conn *models.
 	if key == "" {
 		return nil
 	}
-	fingerprint := sha256.Sum256([]byte(key))
-	cacheKey := hex.EncodeToString(fingerprint[:])
+	cacheKey := keyedhash.Hex([]byte(key))
 
 	minimaxModelsCache.mu.Lock()
 	if entry, ok := minimaxModelsCache.entries[cacheKey]; ok && time.Now().Before(entry.expiresAt) {
