@@ -1028,5 +1028,40 @@ e2e gate (§6.H) and the weight/first-paint numbers (§6.F–G).
   contract; that is a recording, not verification.
 - A PR cut from `dev` drags unrelated commits; a file absent from `main` blocks
   the PR instead of widening the base.
-- A registry entry added without its wiki mention fails `tools/sitegen`; the
-  baseline may only shrink.
+- A registry entry added without its wiki mention fails `tools/sitegen`; the baseline may only shrink.
+
+---
+
+## 10. Sanitation Law (`/pstack:poteto-mode` + `/pstack:no-comments`)
+
+Every pull request in this repository must be **sanitary**: a minimal, clear diff with no needless comments, no speculative code, and no unrequested abstractions. The law combines `/pstack:poteto-mode` (laziness protocol: smallest change, subtract before add, no unrequested abstractions) and `/pstack:no-comments` (Comment Sicko: kill needless comments, keep only what the code cannot express).
+
+### 10.1 The law
+
+1. **Does it need to exist?** Skip speculative features, options, and flexibility nobody asked for. Name the skipped thing in one line if you skip it.
+2. **Reuse what is already here.** A helper, type, or pattern already in the codebase wins over new code. Use it the way the surrounding code does.
+3. **Stdlib first.** Standard library or a platform feature before a dependency; one line when a reader gets it at a glance; otherwise the minimum code that works.
+4. **No unrequested abstractions.** No interface with one implementation, no factory for one product, no config for a value that never changes.
+5. **Subtract before you add.** Delete dead weight first; deletion beats addition.
+6. **Comments state only `why` the code cannot show.** One line. Kill needless comments, commented-out corpses, narration banners, and workaround sermons. A deliberate simplification keeps a ponytail comment naming the ceiling and upgrade path: `// ponytail: <ceiling>, <upgrade path>`.
+7. **Every non-trivial logic leaves ONE runnable check** — an assert-based self-check or one small test file. Trivial changes need none.
+8. **Root cause, not symptom.** Fix where the bug lives; no input special-casing, no swallowed error, no retry for a deterministic failure.
+
+### 10.2 Machine-checkable half
+
+The enforceable subset of the law runs on every PR. Run it locally before opening, and CI runs it on the PR branch:
+
+```sh
+scripts/sanitation-check.sh              # diffs against origin/main
+scripts/sanitation-check.sh <base>       # diffs against an explicit base
+```
+
+It checks:
+
+- **No `CHANGELOG.md` hunk in a PR diff** (§7.6). Per-PR entries live in `.changes/<pr-number>-<slug>.md`, never in `CHANGELOG.md`.
+- **Diff size stays small** — one responsibility per PR, additions + deletions under ~300 lines.
+- **No commented-out code corpses added** in the diff (§10.1.6).
+
+Comments survive only as `why` the code cannot show, a doc comment on a public API, or a `// ponytail:` ceiling note. Run Comment Sicko (`/pstack:no-comments`) on the diff before review; anything it flags that is not a proven keep-list exception is removed.
+
+A PR body states the user-visible effect, the failing case before and the passing case after, and pastes the verification output.
