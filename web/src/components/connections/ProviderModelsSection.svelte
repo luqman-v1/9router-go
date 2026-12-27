@@ -9,7 +9,7 @@
     type ProviderNode,
     type ModelCaps,
   } from '../../api/client'
-  import { PROVIDER_CATALOG_MAP } from '../../lib/providers'
+  import { PROVIDER_CATALOG_MAP, getCanListModels } from '../../lib/providers'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import { copyToClipboard } from '../../lib/clipboard'
   import { parseModelIds } from '../../lib/bulk-models'
@@ -1159,44 +1159,17 @@
     selectedModelIds = new Set()
   })
 
-  // Providers whose /models the backend can enumerate
-  // (internal/providers.modelsListURL + compatible nodes + live-catalog
-  // providers). Kept in sync so the button only renders where it can work.
-  const ModelsListURLs = new Set([
-    'tokenharbor',
-    'sumopod',
-    'helbi',
-    'dahl',
-    'atria',
-    'agnes',
-    'bai',
-    'muse',
-    // Command Code's Provider API publishes its whole catalogue — free tiers
-    // included — on the standard OpenAI /v1/models shape. Its registry
-    // catalog is a 22-model snapshot, so this is the only path that surfaces
-    // models added after it (reflection/beam:free, minimax/minimax-m3.1-flash).
-    'commandcode',
-    // Five more keyless catalogues, each probed live at 200 with no
-    // Authorization header. vercel-ai-gateway and chutes ship no static
-    // catalog at all, so this is the only surface that can list a model for
-    // either; nvidia and ollama carry 11 and 8 static rows against 84 and 23
-    // live ones; openrouter already had a free-tier fetcher but no backend
-    // entry, so its button never rendered.
-    'vercel-ai-gateway',
-    'chutes',
-    'nvidia',
-    'ollama',
-    'openrouter',
-  ])
-
-  // canListLiveModels mirrors the backend's list of providers with a live
-  // catalogue (HandleGetConnectionModels): a button that cannot work should
-  // not render.
+  // canListLiveModels asks the backend which providers it can enumerate
+  // (GET /api/providers/catalog → canListModels, built from the same branch
+  // chain HandleGetConnectionModels dispatches on). The hand-copied lists
+  // this replaces drifted: github, codebuddy-cn/intl, free-pi, nous, hcnsec,
+  // workbuddy, minimax and commandcode-goat lost their fetch buttons while
+  // the backend served them, and roughly fifteen more were missing
+  // "Import from /models".
   let canListLiveModels = $derived(
     providerId.startsWith('openai-compatible-') ||
       isCompatibleNode ||
-      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'qoder-team', 'zed', 'claude', 'anthropic'].includes(providerId) ||
-      ModelsListURLs.has(providerId)
+      getCanListModels().has(providerId)
   )
 
   async function handleCheckLatestModels() {
@@ -1915,7 +1888,7 @@
           Add Model
         </Button>
         <Menu label="Model actions" triggerIcon="more_vert" hideLabel iconOnly compact>
-          {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
+          {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
             <MenuItem
               label={(providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team') ? 'Fetch Qoder Models' : 'Import from /models'}
               icon="download"

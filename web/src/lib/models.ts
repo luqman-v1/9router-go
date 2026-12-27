@@ -25,6 +25,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "totu-ai": "totu-ai",
   "nodecode": "nodecode",
   "atlara": "atlara",
+  "kado": "kado",
   "hopscotch": "hopscotch",
   "sidehop": "sidehop",
   "martllm": "martllm",
@@ -1799,6 +1800,13 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "nodecode-cyber-v1",
       "name": "Cyber v1"
+    }
+  ],
+  "kado": [
+    {
+      "id": "kado",
+      "name": "Kado",
+      "contextLength": 128000
     }
   ],
   "atlara": [
@@ -9217,6 +9225,49 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "search",
       "name": "SearXNG Web Search"
     }
+  ],
+  // kimi-coding and deeprelay publish no live /models feed the dashboard can
+  // fetch, so their rows are the only way the operator sees models the gateway
+  // routes: without these blocks the provider page rendered an empty grid and
+  // hid Check All Models entirely, while /v1/models still served the ids.
+  // The ids mirror internal/providers/registry_models.go exactly — the parity
+  // test (TestDashboardCatalogListsEveryRoutedModel) fails on any drift.
+  "kimi-coding": [
+    { "id": "kimi-k3", "name": "kimi-k3" },
+    { "id": "k3", "name": "k3" },
+    { "id": "k3.1-pro", "name": "k3.1-pro" },
+    { "id": "k3.1-pro-highspeed", "name": "k3.1-pro-highspeed" },
+    { "id": "kimi-k3.1-pro", "name": "kimi-k3.1-pro" },
+    { "id": "kimi-for-coding", "name": "kimi-for-coding" },
+    { "id": "kimi-for-coding-highspeed", "name": "kimi-for-coding-highspeed" },
+    { "id": "kimi-k2.7-code", "name": "kimi-k2.7-code" },
+    { "id": "kimi-k2.7-code-highspeed", "name": "kimi-k2.7-code-highspeed" },
+    { "id": "kimi-k2.6", "name": "kimi-k2.6" },
+    { "id": "kimi-k2.5", "name": "kimi-k2.5" },
+    { "id": "kimi-k2.5-thinking", "name": "kimi-k2.5-thinking" },
+    { "id": "kimi-latest", "name": "kimi-latest" }
+  ],
+  "deeprelay": [
+    { "id": "deeprelay/deepseek-v4-pro", "name": "deeprelay/deepseek-v4-pro" },
+    { "id": "deeprelay/deepseek-v4.1-flash", "name": "deeprelay/deepseek-v4.1-flash" },
+    { "id": "deeprelay/kimi-k3.1-pro", "name": "deeprelay/kimi-k3.1-pro" },
+    { "id": "deeprelay/kimi-k3", "name": "deeprelay/kimi-k3" },
+    { "id": "deeprelay/glm-5.3", "name": "deeprelay/glm-5.3" },
+    { "id": "deeprelay/glm-5.3-flash", "name": "deeprelay/glm-5.3-flash" },
+    { "id": "deeprelay/glm-5.2", "name": "deeprelay/glm-5.2" },
+    { "id": "deeprelay/qwen3.8-max", "name": "deeprelay/qwen3.8-max" },
+    { "id": "deeprelay/qwen3.8-flash", "name": "deeprelay/qwen3.8-flash" },
+    { "id": "deeprelay/qwen3.7-max", "name": "deeprelay/qwen3.7-max" },
+    { "id": "deeprelay/qwen3.7-plus", "name": "deeprelay/qwen3.7-plus" },
+    { "id": "deeprelay/qwen3.6-plus", "name": "deeprelay/qwen3.6-plus" },
+    { "id": "deeprelay/qwen3.5-9b", "name": "deeprelay/qwen3.5-9b" },
+    { "id": "deeprelay/minimax-m3.1-flash", "name": "deeprelay/minimax-m3.1-flash" },
+    { "id": "deeprelay/muse-spark-open-816b-a42b", "name": "deeprelay/muse-spark-open-816b-a42b" },
+    { "id": "deeprelay/muse-glimmer-30b", "name": "deeprelay/muse-glimmer-30b" },
+    { "id": "deeprelay/gpt-oss-120b", "name": "deeprelay/gpt-oss-120b" },
+    { "id": "deeprelay/qwen3-embedding-8b", "name": "deeprelay/qwen3-embedding-8b", "kind": "embedding" },
+    { "id": "deeprelay/seedream-4.0", "name": "deeprelay/seedream-4.0", "kind": "image" },
+    { "id": "deeprelay/wan2.7-t2v", "name": "deeprelay/wan2.7-t2v", "kind": "video" }
   ],
 };
 export const PROVIDER_MODELS = BUILTIN_MODELS_BY_PROVIDER;

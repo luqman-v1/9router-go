@@ -632,6 +632,16 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"qwen3.7-plus":         {Vision: true, Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
 		"deepseek-v4-pro-0813": {Reasoning: true, ThinkingFormat: "deepseek", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 393216},
 	},
+	// Kado (https://kado.so): one managed model, `kado`. The window is the
+	// vendor's published 128K (kado.so docs), probed live 2026-12-27: vision
+	// (image_url in, image_tokens accounted), reasoning_effort (reasoning_content
+	// streamed back), tool calling and SSE streaming all answer on the plain
+	// OpenAI lane. The feed at /v1/models carries no context_length, so this
+	// row is the static fallback the gateway publishes; the 16384 default stays
+	// an output budget, not a window claim.
+	"kado": {
+		"kado": {Vision: true, Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 128000, MaxOutput: 16384},
+	},
 	"autoclaw": {
 		// Verified against the installed AutoClaw 2.6.1 model catalog
 		// snapshot: every model has contextWindow 1,048,576; maxTokens

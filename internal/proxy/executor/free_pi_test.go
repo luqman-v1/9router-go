@@ -112,7 +112,7 @@ func TestFreePiForward_SendsSessionHeadersAndLeavesBodyAlone(t *testing.T) {
 	// the resolver dials the real /client-version and the assertion tracks
 	// whatever npm published that morning — a unit test would fail offline and
 	// silently change meaning online (AGENTS.md §5.C).
-	versionStub(t, `{"min":"0.6.28","latest":"0.6.28"}`)
+	versionStub(t, `{"min":"0.6.28","latest":"0.6.45"}`)
 
 	var gotHeaders http.Header
 	var gotBody []byte

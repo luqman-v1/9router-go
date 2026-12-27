@@ -1316,6 +1316,17 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Kado - free OpenAI-compatible inference funded by contextual sponsored
+	// offers (https://kado.so). Commercial keys require a stable per-user
+	// safety_identifier in the body; the chat handler stamps it per request
+	// (see EnsureKadoSafetyIdentifier) because a client body never carries
+	// one and Kado answers 400 without it.
+	"kado": {
+		BaseURL:        "https://api.kado.so/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "openai",
+	},
 	// Hopscotch - OpenAI-compatible LLM router (https://hopscotchlabs.ai).
 	"hopscotch": {
 		BaseURL:    "https://api.hopscotchlabs.ai/v1/chat/completions",
