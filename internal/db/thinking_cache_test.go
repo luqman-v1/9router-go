@@ -144,3 +144,42 @@ func TestThinkingCache(t *testing.T) {
 		t.Fatalf("deleted row still readable")
 	}
 }
+
+// TestThinkingCachePlaintextWithPipe pins the fail-open contract for values
+// that contain the sealed-payload separator: plaintext rows must round-trip
+// verbatim instead of being mistaken for wrapped ciphertext.
+func TestThinkingCachePlaintextWithPipe(t *testing.T) {
+	ctx := context.Background()
+	conn, err := OpenDatabase(filepath.Join(t.TempDir(), "think-pipe.sqlite"))
+	if err != nil {
+		t.Fatalf("OpenDatabase: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := EnsureCoreSchema(conn); err != nil {
+		t.Fatalf("EnsureCoreSchema: %v", err)
+	}
+	repo := NewRepo(conn)
+
+	const value = `{"binding":"anthropic\x00claude-sonnet-4","segments":[{"blocks":[{"type":"thinking","thinking":"a | b"}]}]}`
+	if err := repo.SaveThinking(ctx, "claude", "pipe-plain", value); err != nil {
+		t.Fatalf("SaveThinking: %v", err)
+	}
+	if got, ok, err := repo.LoadThinking(ctx, "claude", "pipe-plain"); err != nil || !ok || got != value {
+		t.Fatalf("LoadThinking plaintext with pipe = %q, %v, %v; want the original value", got, ok, err)
+	}
+
+	// A plaintext row written before the vault was configured must stay
+	// readable after the vault is attached.
+	key := make([]byte, vault.KeySize)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	v, err := vault.New(key)
+	if err != nil {
+		t.Fatalf("vault.New: %v", err)
+	}
+	repo.SetVault(v)
+	if got, ok, err := repo.LoadThinking(ctx, "claude", "pipe-plain"); err != nil || !ok || got != value {
+		t.Fatalf("LoadThinking plaintext with pipe after vault attach = %q, %v, %v", got, ok, err)
+	}
+}
