@@ -2,11 +2,14 @@ package chat
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"9router/proxy/internal/errclass"
@@ -102,8 +105,9 @@ func resilienceAccountKey(cfg *providers.ProviderConfig, apiKey string) string {
 		// least separate compatible nodes do not share a gate.
 		return "host:" + resilienceHost(cfg)
 	}
-	sum := sha256.Sum256([]byte(apiKey))
-	return "key:" + hex.EncodeToString(sum[:8])
+	mac := hmac.New(sha256.New, resilienceHashKey())
+	_, _ = mac.Write([]byte(apiKey))
+	return "key:" + hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
 // resilienceProxyKey returns the proxy component of the semaphore key.
@@ -132,6 +136,14 @@ func resilienceProxyKey(cfg *providers.ProviderConfig) string {
 	}
 	return "direct"
 }
+
+// resilienceHashKey is a process-local HMAC key for the resilience account
+// key: the gate state lives only in this process, so the key resets with it.
+var resilienceHashKey = sync.OnceValue(func() []byte {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	return key
+})
 
 func resilienceHost(cfg *providers.ProviderConfig) string {
 	if cfg == nil || cfg.BaseURL == "" {
