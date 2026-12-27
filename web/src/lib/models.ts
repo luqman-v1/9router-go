@@ -1974,6 +1974,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "GLM-5.3 Flash Uncensored"
     },
     {
+      "id": "glm-5.4-uncensored",
+      "name": "GLM-5.4 Uncensored"
+    },
+    {
       "id": "kimi-k3.1-pro",
       "name": "Kimi K3.1 Pro"
     }
