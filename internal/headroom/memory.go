@@ -1,13 +1,13 @@
 package headroom
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"sort"
 	"sync"
 	"time"
 
 	json "encoding/json/v2"
+
+	"9router/proxy/internal/keyedhash"
 )
 
 const (
@@ -80,8 +80,7 @@ func NewMemoryStore(maxSessions, maxPerSession int, ttl time.Duration) *MemorySt
 // Map keys are emitted in sorted order, because the underlying JSON encoder
 // does not guarantee a stable map iteration order.
 func PrefixHash(messages []any) string {
-	sum := sha256.Sum256(canonicalJSON(messages))
-	return hex.EncodeToString(sum[:])
+	return keyedhash.StableHex(canonicalJSON(messages))
 }
 
 func prefixHashes(prefix []any, lengths []int) map[int]string {
@@ -106,8 +105,7 @@ func prefixHashes(prefix []any, lengths []int) map[int]string {
 
 	hashes := make(map[int]string, len(wanted))
 	if _, ok := wanted[0]; ok {
-		empty := sha256.Sum256([]byte("[]"))
-		hashes[0] = hex.EncodeToString(empty[:])
+		hashes[0] = keyedhash.StableHex([]byte("[]"))
 	}
 	if maxLen == 0 {
 		return hashes
@@ -121,8 +119,7 @@ func prefixHashes(prefix []any, lengths []int) map[int]string {
 		}
 		buf = append(buf, canonicalJSON(prefix[i])...)
 		if _, ok := wanted[i+1]; ok {
-			sum := sha256.Sum256(append(buf, ']'))
-			hashes[i+1] = hex.EncodeToString(sum[:])
+			hashes[i+1] = keyedhash.StableHex(append(buf, ']'))
 		}
 	}
 	return hashes

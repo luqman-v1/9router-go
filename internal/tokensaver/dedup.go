@@ -1,14 +1,14 @@
 package tokensaver
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
 
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+
+	"9router/proxy/internal/keyedhash"
 )
 
 const (
@@ -156,8 +156,7 @@ func dedupString(container map[string]any, field, s string, idx int, first map[s
 	if len(s) < DedupMinSize || len(s) > DedupMaxPayloadBytes {
 		return false
 	}
-	sum := sha256.Sum256([]byte(s))
-	h := hex.EncodeToString(sum[:])
+	h := keyedhash.StableHex([]byte(s))
 	origin, seen := first[h]
 	if !seen {
 		first[h] = dedupOrigin{index: idx, preview: dedupPreview(s)}
