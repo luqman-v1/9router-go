@@ -292,3 +292,22 @@ func TestSetCookieUsesConfiguredLifetime(t *testing.T) {
 		})
 	}
 }
+
+func TestClearCookieMatchesTheSecureFlagOfTheSession(t *testing.T) {
+	t.Setenv("AUTH_COOKIE_SECURE", "true")
+	rec := httptest.NewRecorder()
+	ClearCookie(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("ClearCookie wrote %d cookies, want 1", len(cookies))
+	}
+	if !cookies[0].Secure {
+		t.Error("ClearCookie over a forced-secure session left Secure unset")
+	}
+	t.Setenv("AUTH_COOKIE_SECURE", "false")
+	plain := httptest.NewRecorder()
+	ClearCookie(plain, httptest.NewRequest(http.MethodGet, "/", nil))
+	if c := plain.Result().Cookies(); len(c) != 1 || c[0].Secure {
+		t.Errorf("ClearCookie on a plain-http origin set Secure: %+v", c)
+	}
+}
