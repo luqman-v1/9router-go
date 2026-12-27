@@ -405,7 +405,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				targetURL = jinaURL
 				finalBody = nil
 			}
-			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
+			req, err := handlerutil.NewOutboundRequest(r.Context(), method, targetURL, bytes.NewReader(finalBody))
 			if err != nil {
 				lastErr = err.Error()
 				continue

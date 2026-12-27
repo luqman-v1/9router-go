@@ -163,7 +163,7 @@ func (h *MediaHandler) tryXAITTSConn(w http.ResponseWriter, r *http.Request, mod
 		return http.StatusInternalServerError, "failed to build grok tts payload", false, false
 	}
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, grokTTSURL(h.ChatH, connData), bytes.NewReader(payloadBytes))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, grokTTSURL(h.ChatH, connData), bytes.NewReader(payloadBytes))
 	if err != nil {
 		return http.StatusInternalServerError, "failed to create grok tts request", false, false
 	}

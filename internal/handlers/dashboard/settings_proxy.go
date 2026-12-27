@@ -62,7 +62,7 @@ func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Reques
 		Timeout:   timeout,
 	}
 	started := time.Now()
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodHead, testURL, nil)
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodHead, testURL, nil)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return

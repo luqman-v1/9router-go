@@ -394,7 +394,7 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
 		return
 	}
-	ureq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	ureq, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, base+"/api/v4/user", nil)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
 		return

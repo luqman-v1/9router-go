@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 )
 
@@ -165,7 +166,7 @@ func probePath(ctx context.Context, baseURL, path string) bool {
 	ctx, cancel := context.WithTimeout(ctx, healthFetch)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
 		return false
 	}
