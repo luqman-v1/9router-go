@@ -675,6 +675,19 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		pipedBody = sanitizeOutboundToolSchemas(pipedBody, provider)
 	}
 
+	// Kado (commercial keys) requires a stable per-user safety_identifier in
+	// the body or answers 400 before inference. A client body never carries
+	// one, so stamp it here — the last body-shaping point before dispatch,
+	// after every converter that could drop it — derived from the downstream
+	// API key (falling back to the connection) so one client key keeps one
+	// identity across turns and Kado's per-user limits account correctly.
+	if provider == "kado" {
+		kadoKeyID := ""
+		if k := requestKeyFromContext(ctx); k != nil {
+			kadoKeyID = k.ID
+		}
+		pipedBody = executor.EnsureKadoSafetyIdentifier(pipedBody, kadoKeyID, connectionID)
+	}
 	start := time.Now()
 	metrics := &streamMetrics{}
 	var fwdErr error

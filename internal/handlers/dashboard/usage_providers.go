@@ -69,6 +69,14 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchCloudflareAiUsage(ctx, apiKey, psd), true
 	case "deepseek":
 		return fetchDeepseekUsage(ctx, apiKey), true
+	case "kado":
+		// Kado publishes no usage/quota API for third-party clients: limits
+		// are enforced per safety_identifier with 429 + Retry-After, and the
+		// remaining allowance is only visible on kado.so/dashboard/usage.
+		return usageResult{
+			message: "Kado publishes no quota API. Limits are per user (60 req/min, 1000 req/day); check usage at https://kado.so/dashboard/usage.",
+			bare:    true,
+		}, true
 	case "deeprelay":
 		return fetchDeepRelayUsage(ctx, apiKey), true
 	case "openrouter":
