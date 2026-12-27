@@ -1,14 +1,167 @@
 package executor
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/providers"
 )
+
+// The upstream fingerprint gate (426 `upgrade_required`, "unofficial Freepi
+// client"): the official CLI's pi-ai transport sends
+// `User-Agent: pi (<platform> <release>; <arch>)` and the provider config
+// carries `x-ad-context: none` when ad context is off. Without them Go sends
+// `Go-http-client/1.1` and upstream refuses a published x-client-version.
+// Pin both headers, and that an operator override still wins.
+func TestFreePiForward_SendsOfficialClientFingerprint(t *testing.T) {
+	versionStub(t, `{"min":"0.6.28","latest":"0.6.45"}`)
+
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(freePiJSONCompletion))
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, freePiTestToken("user_fingerprint"), nil, false)
+	if err := ForwardFreePi(httptest.NewRecorder(), req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if want := freePiUserAgent(); got.Get("User-Agent") != want {
+		t.Errorf("User-Agent = %q, want official pi identity %q", got.Get("User-Agent"), want)
+	}
+	if !strings.HasPrefix(got.Get("User-Agent"), "pi (") {
+		t.Errorf("User-Agent = %q, want pi-ai shape `pi (<platform> <release>; <arch>)`", got.Get("User-Agent"))
+	}
+	if strings.Contains(got.Get("User-Agent"), "Go-http-client") {
+		t.Errorf("User-Agent = %q, must not leak the Go default", got.Get("User-Agent"))
+	}
+	if got.Get("x-ad-context") != "none" {
+		t.Errorf("x-ad-context = %q, want none (ad context off)", got.Get("x-ad-context"))
+	}
+	if turn := got.Get("x-turn-id"); turn == "" {
+		t.Error("x-turn-id missing: official CLI stamps a per-turn UUID on every completion")
+	}
+
+	// An operator header still wins over the fingerprint defaults.
+	got = nil
+	req2 := freePiTestRequest(t, srv, freePiTestToken("user_fingerprint"), nil, false)
+	req2.Config.StaticHeaders = map[string]string{"User-Agent": "operator-ua/9", "x-ad-context": "custom"}
+	if err := ForwardFreePi(httptest.NewRecorder(), req2); err != nil {
+		t.Fatalf("ForwardFreePi (override): %v", err)
+	}
+	if got.Get("User-Agent") != "operator-ua/9" {
+		t.Errorf("User-Agent override = %q, want operator-ua/9", got.Get("User-Agent"))
+	}
+	if got.Get("x-ad-context") != "custom" {
+		t.Errorf("x-ad-context override = %q, want custom", got.Get("x-ad-context"))
+	}
+}
+
+// Conversation-scoped session (live differential probe, 2026-12-27): upstream
+// counts unofficial-client strikes PER x-session-id — a permanent per-account
+// session hard-426s after a few requests while a fresh session id is served
+// immediately. The official CLI mints one session id per logical conversation
+// (pi SessionManager uuidv7). Pin: same conversation → same SID across turns;
+// different conversation → different SID; no conversation → account SID.
+func TestFreePiForward_ConversationScopedSessionID(t *testing.T) {
+	versionStub(t, `{"min":"0.6.28","latest":"0.6.45"}`)
+
+	var mu sync.Mutex
+	var sessions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sessions = append(sessions, r.Header.Get("x-session-id"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(freePiJSONCompletion))
+	}))
+	defer srv.Close()
+
+	token := freePiTestToken("user_conversation")
+	send := func(conv string) {
+		t.Helper()
+		req := freePiTestRequest(t, srv, token, nil, false)
+		if conv != "" {
+			req.Ctx = handlerutil.WithSessionID(context.Background(), conv)
+		}
+		if err := ForwardFreePi(httptest.NewRecorder(), req); err != nil {
+			t.Fatalf("ForwardFreePi(conv=%q): %v", conv, err)
+		}
+	}
+	send("conv-alpha")
+	send("conv-alpha") // second turn of the same conversation
+	send("conv-beta")  // a different conversation on the same account
+	send("")           // stateless caller: account session fallback
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sessions) != 4 {
+		t.Fatalf("upstream saw %d attempts, want 4", len(sessions))
+	}
+	if sessions[0] == "" || sessions[0] != sessions[1] {
+		t.Errorf("same conversation must reuse one session id, got %q then %q", sessions[0], sessions[1])
+	}
+	if sessions[2] == sessions[0] {
+		t.Errorf("different conversation must not reuse the session id %q", sessions[0])
+	}
+	if want := freePiAccountSessionID(token); sessions[3] != want {
+		t.Errorf("stateless caller session = %q, want account session %q", sessions[3], want)
+	}
+	if sessions[0] == freePiAccountSessionID(token) {
+		t.Error("conversation session must differ from the permanent account session (the flagged one)")
+	}
+}
+
+// The unofficial-client 426 flags the session, not the version: refreshing
+// x-client-version on the same session replays the verdict. The retry must
+// rotate to a fresh session id (live probe: fresh SID 200s immediately).
+func TestFreePiForward_Unofficial426RotatesSessionAndRetries(t *testing.T) {
+	versionStub(t, `{"min":"0.6.28","latest":"0.6.45"}`)
+
+	var mu sync.Mutex
+	var sessions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sessions = append(sessions, r.Header.Get("x-session-id"))
+		attempt := len(sessions)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if attempt == 1 {
+			w.WriteHeader(http.StatusUpgradeRequired)
+			_, _ = w.Write([]byte(`{"code":"upgrade_required","message":"You are using an unofficial Freepi client, which is not supported. Switch to the real Freepi CLI (npx free-pi-cli@latest)"}`))
+			return
+		}
+		_, _ = w.Write([]byte(freePiJSONCompletion))
+	}))
+	defer srv.Close()
+
+	token := freePiTestToken("user_unofficial")
+	req := freePiTestRequest(t, srv, token, nil, false)
+	req.Ctx = handlerutil.WithSessionID(context.Background(), "conv-flagged")
+	rec := httptest.NewRecorder()
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v (an unofficial-client 426 must self-heal by rotating the session)", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sessions) != 2 {
+		t.Fatalf("upstream saw %d attempts (%v), want exactly 2: refusal plus rotated retry", len(sessions), sessions)
+	}
+	if sessions[0] == sessions[1] {
+		t.Errorf("retry reused the flagged session %q; it must rotate", sessions[0])
+	}
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200 after the healed retry", rec.Code)
+	}
+}
 
 func versionStub(t *testing.T, payloads ...string) *httptest.Server {
 	t.Helper()
@@ -144,9 +297,11 @@ func TestFreePiForward_UpgradeRequired426SendsPublishedReleaseAndRetries(t *test
 	}
 }
 
-// When the refresh fails there is no published release to fall back to, so a
-// retry would only replay a header the server already refused. The original
-// 426 is reported and no second attempt is spent.
+// Version gate without feed: when the client-version refresh fails there is no
+// published release to fall back to, so a version retry would only replay a
+// header the server already refused. The original 426 is reported and no second
+// attempt is spent. (The unofficial-client verdict is different: it needs no
+// feed — it rotates the session. See Unofficial426WithoutFeedStillRotates.)
 func TestFreePiForward_UpgradeRequired426WithoutFeedReportsOriginal(t *testing.T) {
 	providers.ResetFreePiClientVersionForTesting()
 	t.Cleanup(providers.ResetFreePiClientVersionForTesting)
@@ -160,7 +315,7 @@ func TestFreePiForward_UpgradeRequired426WithoutFeedReportsOriginal(t *testing.T
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUpgradeRequired)
-		_, _ = w.Write([]byte(`{"code":"upgrade_required","message":"not an official release"}`))
+		_, _ = w.Write([]byte(`{"code":"client_outdated","message":"your free-pi-cli is below the required minimum (0.6.28)"}`))
 	}))
 	defer upstream.Close()
 
@@ -177,7 +332,45 @@ func TestFreePiForward_UpgradeRequired426WithoutFeedReportsOriginal(t *testing.T
 	mu.Lock()
 	defer mu.Unlock()
 	if attempts != 1 {
-		t.Errorf("upstream attempts = %d, want 1: a failed refresh must not spend a retry", attempts)
+		t.Errorf("upstream attempts = %d, want 1: a failed version refresh must not spend a retry", attempts)
+	}
+}
+
+// Unofficial-client gate without feed: the remedy is a fresh session, which
+// needs no published release. Even with /client-version unreachable the retry
+// rotates once; if upstream refuses the fresh session too, that verdict is
+// reported (2 attempts, second with a different session id).
+func TestFreePiForward_Unofficial426WithoutFeedStillRotates(t *testing.T) {
+	providers.ResetFreePiClientVersionForTesting()
+	t.Cleanup(providers.ResetFreePiClientVersionForTesting)
+	t.Cleanup(providers.SetFreePiClientVersionEndpointForTesting("http://127.0.0.1:1/client-version"))
+
+	var mu sync.Mutex
+	var sessions []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sessions = append(sessions, r.Header.Get("x-session-id"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUpgradeRequired)
+		_, _ = w.Write([]byte(`{"code":"upgrade_required","message":"You are using an unofficial Freepi client, which is not supported."}`))
+	}))
+	defer upstream.Close()
+
+	token := freePiTestToken("user_unofficial_no_feed")
+	req := freePiTestRequest(t, upstream, token, nil, false)
+	err := ForwardFreePi(httptest.NewRecorder(), req)
+	if err == nil || !strings.Contains(err.Error(), "426") {
+		t.Fatalf("error = %v, want the fresh session's 426 surfaced", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sessions) != 2 {
+		t.Fatalf("upstream attempts = %d (%v), want exactly 2: refusal plus one rotated retry", len(sessions), sessions)
+	}
+	if sessions[0] == sessions[1] {
+		t.Errorf("retry reused the flagged session %q; rotation must not need the feed", sessions[0])
 	}
 }
 
@@ -319,8 +512,12 @@ func TestFreePiForward_NoManualOverrideKeepsAutomaticResolution(t *testing.T) {
 	}
 }
 
-// A 426 with a manual override must not be papered over by a retry that would
-// replay the same header: the operator has to see the upstream verdict.
+// A VERSION 426 (client_outdated) with a manual override must not be papered over
+// by a version-refresh retry that would replay the same header: the operator
+// has to see the upstream verdict. The unofficial-client verdict is a different
+// 426 — it flags the session, not the version — and DOES rotate+retry even with
+// a manual version pinned (see TestFreePiForward_Unofficial426RotatesSessionAndRetries);
+// the operator pinned a version, not a session.
 func TestFreePiForward_ManualOverride426IsNotRetried(t *testing.T) {
 	versionStub(t, `{"min":"0.6.28","latest":"0.6.29"}`)
 
@@ -332,7 +529,7 @@ func TestFreePiForward_ManualOverride426IsNotRetried(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUpgradeRequired)
-		_, _ = w.Write([]byte(`{"code":"upgrade_required","message":"not an official release"}`))
+		_, _ = w.Write([]byte(`{"code":"client_outdated","message":"your free-pi-cli is below the required minimum (0.6.28)"}`))
 	}))
 	t.Cleanup(upstream.Close)
 

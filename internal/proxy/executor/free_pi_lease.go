@@ -56,16 +56,30 @@ type freePiSessionState struct {
 	AutoReset     bool
 	HeldLease     bool
 	RotationStep  uint64
+	// ConversationKey identifies the logical conversation this request belongs
+	// to (handlerutil session id: client header/metadata session, or the
+	// first-user-message fingerprint the chat handler stamps for
+	// conversation-bound providers). Empty for stateless callers.
+	ConversationKey string
 }
 
 func newFreePiSessionState(apiKey string, connData map[string]any) freePiSessionState {
+	return newFreePiSessionStateForConversation(apiKey, connData, "")
+}
+
+// newFreePiSessionStateForConversation is newFreePiSessionState scoped to one
+// logical conversation: SessionID derives from (account, conversationKey) so
+// upstream sees one session per conversation like the official CLI, instead
+// of one permanent per-account session that accumulates unofficial strikes.
+func newFreePiSessionStateForConversation(apiKey string, connData map[string]any, conversationKey string) freePiSessionState {
 	accountKey := freePiAccountKey(apiKey)
 	return freePiSessionState{
-		AccountKey:    accountKey,
-		SessionID:     freePiSessionIDFor(apiKey, connData),
-		ClientVersion: freePiClientVersionFor(connData),
-		AutoReset:     freePiAutoResetEnabled(connData),
-		RotationStep:  freePiNextRotationStep(),
+		AccountKey:      accountKey,
+		SessionID:       freePiSessionIDForConversation(apiKey, conversationKey),
+		ClientVersion:   freePiClientVersionFor(connData),
+		AutoReset:       freePiAutoResetEnabled(connData),
+		RotationStep:    freePiNextRotationStep(),
+		ConversationKey: conversationKey,
 	}
 }
 
