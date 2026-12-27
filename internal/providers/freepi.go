@@ -46,10 +46,14 @@ const (
 	// FreePiClientVersion is the fallback for the x-client-version header when
 	// GET /client-version is unreachable. It must name a version npm actually
 	// published: the server refuses an unknown number with 426 upgrade_required
-	// ("not an official release"). Verified 2026-11-28: latest registry release
-	// is 0.6.28, which is also the server's live min/latest. When the feed is
-	// reachable its published `latest` is authoritative and caps this fallback.
-	FreePiClientVersion = "0.6.28"
+	// ("not an official release"). Verified 2026-12-27 (REA of the npm tarball
+	// + registry): latest published release is 0.6.45 and the server's live
+	// `latest` agrees, while `min` is still 0.6.28. The previous 0.6.28 fallback
+	// stays inside [min, latest] but no longer names the current official
+	// release upstream's fingerprint gate expects alongside the pi
+	// User-Agent. When the feed is reachable its published `latest` is
+	// authoritative and caps this fallback.
+	FreePiClientVersion = "0.6.45"
 
 	// FreePiDefaultModel is the id free-pi-cli's own provider config defaults to
 	// (MODEL_ID in src/provider.ts). Seeded into the static catalog only so a
