@@ -246,3 +246,30 @@ func TestGetBestConnection_CodexNoAccountHasModel(t *testing.T) {
 		t.Errorf("error %q must name the unservable model", err)
 	}
 }
+
+// TestGetBestConnection_CodexEnabledModelsIgnoresSuffix pins the suffix split:
+// "gpt-6.3-astra(fast)" is the same model as "gpt-6.3-astra" with a service
+// tier override, so an account enabling the base model serves it. Matching the
+// raw name dropped the team account and landed the request on a free account
+// that answers 400 model_not_found.
+func TestGetBestConnection_CodexEnabledModelsIgnoresSuffix(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	clearSeededConns(t, database)
+	seedCodexConn(t, database, "conn-cx-base", "providerSpecificData", []string{codexAstra}, "")
+	h := NewChatHandler(db.NewRepo(database))
+	picked, _, err := h.getBestConnection("codex", "", nil, codexAstra+"(fast)")
+	if err != nil {
+		t.Fatalf("suffixed model must be served by the account enabling its base: %v", err)
+	}
+	if picked == nil || !codexAccountServesModel(picked, codexAstra+"(fast)") {
+		t.Fatalf("picked %v, want the account that enables %s", picked, codexAstra)
+	}
+	conn := &models.ProviderConnection{ID: "cx-1", Provider: "codex", Data: `{"providerSpecificData":{"enabledModels":["gpt-6.3-astra"]}}`}
+	if !codexAccountServesModel(conn, "gpt-6.3-astra(fast)") {
+		t.Error("suffix must not hide the base model from the account pin")
+	}
+	if codexAccountServesModel(conn, "gpt-6.2-sol(fast)") {
+		t.Error("a different base model must still be refused")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/thinking"
 	"9router/proxy/internal/translator"
 )
 
@@ -31,6 +32,12 @@ func codexAccountServesModel(conn *models.ProviderConnection, model string) bool
 	}
 	enabled := parseConnectionModelData(conn).EnabledModels()
 	if len(enabled) == 0 {
+		return true
+	}
+	// "(fast)" and other suffixes are request overrides, not model ids: the
+	// account pin lists base ids, so compare against the suffix-free name.
+	base, _ := thinking.ParseSuffix(model)
+	if slices.Contains(enabled, base) {
 		return true
 	}
 	return slices.Contains(enabled, model)
