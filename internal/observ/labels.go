@@ -1,9 +1,9 @@
 package observ
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
+
+	"9router/proxy/internal/keyedhash"
 )
 
 const maxLabelLen = 64
@@ -65,6 +65,5 @@ func KeyRef(keyID string) string {
 	if keyID == "" {
 		return unknownLabel
 	}
-	sum := sha256.Sum256([]byte(keyID))
-	return hex.EncodeToString(sum[:4])
+	return keyedhash.StableHex([]byte(keyID))[:8]
 }

@@ -1,13 +1,13 @@
 package semanticcache
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"strings"
 
 	"9router/proxy/internal/fastjson"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/translator"
 )
 
@@ -24,7 +24,7 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 		return ""
 	}
 
-	h := sha256.New()
+	h := keyedhash.NewHash()
 
 	// Tenant / session isolation
 	if sessionID != "" {
