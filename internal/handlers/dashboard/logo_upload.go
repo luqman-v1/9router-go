@@ -182,6 +182,10 @@ func removeUploadedLogo(logoURL string) {
 }
 
 func (h *DashboardHandler) HandleServeUploads(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(r.URL.Path, "..") {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "not found")
+		return
+	}
 	ext := strings.ToLower(filepath.Ext(r.URL.Path))
 	mediaType, ok := logoExtensions[ext]
 	if !ok {
