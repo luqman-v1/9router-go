@@ -88,3 +88,35 @@ func TestCodexUnentitledAccountDoesNotBlockTheModel(t *testing.T) {
 		})
 	}
 }
+
+// Upstream validation errors can echo client input, so a request carrying the
+// refusal sentence must not lock the model on an account other clients share.
+func TestCodexEchoedRefusalDoesNotLockTheAccount(t *testing.T) {
+	const refusal = "The '" + codexAstra + "' model is not supported when using Codex with a ChatGPT account."
+	bodies := map[string]string{
+		"echoed inside another error": `{"error":{"message":"Invalid value: \"` + refusal + `\"","code":"invalid_value"}}`,
+		"exact sentence, other code":  `{"error":{"message":"` + refusal + `","code":"invalid_value"}}`,
+		"echoed with the right code":  `{"error":{"message":"No tool named ` + refusal + `","code":"model_not_found"}}`,
+		"another model":               `{"error":{"message":"The '` + codexLuna + `' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			database, cleanup := setupChatTestDB(t)
+			defer cleanup()
+			clearSeededConns(t, database)
+			seedCodexConn(t, database, "conn-cx", "top", nil, "")
+			h := NewChatHandler(db.NewRepo(database))
+			ue := &upstreamError{StatusCode: http.StatusBadRequest, Body: []byte(body)}
+			if h.parkUnentitledCodexAccount(context.Background(), "codex", codexAstra+"(fast)", "conn-cx", ue) {
+				t.Error("treated as a plan refusal")
+			}
+			var data string
+			if err := database.QueryRow(`SELECT data FROM providerConnections WHERE id = 'conn-cx'`).Scan(&data); err != nil {
+				t.Fatalf("read connection: %v", err)
+			}
+			if strings.Contains(data, "modelLock_") {
+				t.Errorf("account was locked: %s", data)
+			}
+		})
+	}
+}

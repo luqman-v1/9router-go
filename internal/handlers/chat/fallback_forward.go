@@ -1248,7 +1248,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	//
 	// A Codex plan refusal is the account's, although it is spelled
 	// model_not_found: the pair is shared by accounts that do hold the model.
-	if errors.As(fwdErr, &ue) && !ue.Local && !isClientCanceled(ctx, fwdErr) && !isCodexEntitlementRefusal(provider, ue) {
+	if errors.As(fwdErr, &ue) && !ue.Local && !isClientCanceled(ctx, fwdErr) && !isCodexEntitlementRefusal(provider, model, ue) {
 		modelBreakerFailure(provider, model, ue.StatusCode, ue.Body)
 	}
 	// A client that hung up is not an upstream failure. Returning the raw error
