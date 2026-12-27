@@ -65,7 +65,8 @@ func hasLiveCatalogResolver(providerID string) bool {
 		isCompatibleProviderID(providerID) {
 		return true
 	}
-	return providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID)
+	return codebuddyCatalogProvider(providerID) != "" ||
+		providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID)
 }
 
 func (h *ChatHandler) RefreshLiveCatalogs(ctx context.Context, providerFilter string) (refreshed, failed, skipped int, lastErr error) {
@@ -308,6 +309,13 @@ func (h *ChatHandler) liveCatalogFetcher(conn *models.ProviderConnection, connDa
 		// fetch (upstream resolver parity).
 		return func(ctx context.Context, token string) []LiveModel {
 			return h.fetchQoderLiveCatalog(ctx, conn, connData, token)
+		}
+	case codebuddyCatalogProvider(providerID) != "":
+		// CodeBuddy's product-config payload is the authoritative catalog
+		// (upstream da8c56684): fetched with the connection's credentials and
+		// overlaid onto the caps tables; a failed fetch keeps the snapshot.
+		return func(ctx context.Context, _ string) []LiveModel {
+			return h.fetchCodebuddyLiveCatalog(ctx, conn, connData, providerID)
 		}
 	case providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID):
 		// Providers that publish an OpenAI-style models feed with per-model

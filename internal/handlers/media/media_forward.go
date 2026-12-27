@@ -393,6 +393,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				targetURL = desearchURL
 				finalBody = nil
 			}
+			// Jina's search lane is a GET with the query in the path
+			// (s.jina.ai/<query>); the POST body is unreadable upstream.
+			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "jina-reader" {
+				jinaURL, jerr := jinaSearchParams(targetURL, body)
+				if jerr != nil {
+					lastErr = jerr.Error()
+					lastStatus = http.StatusBadRequest
+					continue
+				}
+				targetURL = jinaURL
+				finalBody = nil
+			}
 			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
 			if err != nil {
 				lastErr = err.Error()
@@ -409,6 +421,9 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			req.Header.Del("Cookie")
 			req.Header.Del("Proxy-Authorization")
 			handlerutil.SetAuthHeader(req, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
+			if subInfo.Provider == "jina-reader" {
+				req.Header.Set("X-Respond-With", "no-content")
+			}
 			client, clientErr := h.ChatH.GetClientForConnection(connData)
 			if clientErr != nil {
 				lastErr = clientErr.Error()

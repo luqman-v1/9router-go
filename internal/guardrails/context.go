@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+
+	"9router/proxy/internal/handlerutil"
 )
 
 type policyCtxKey struct{}
@@ -85,7 +87,7 @@ func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
 	p := PolicyFrom(ctx)
 	out := body
 	if p != nil && p.Engine.Enabled() && len(body) != 0 {
-		filtered, decision := ScanResponseBody(p.Engine, body, p.MaskAllow)
+		filtered, decision := ScanResponseBodyRestore(p.Engine, body, p.MaskAllow, MaskRestoreFor(handlerutil.GetSessionID(ctx)))
 		// A decision that found anything is reported, not only one that
 		// rewrote or refused: log_only and warn exist to record what they saw, so
 		// skipping the sink for them is the one outcome those actions cannot
@@ -138,6 +140,10 @@ func ApplyOutbound(ctx context.Context, w http.ResponseWriter, format StreamForm
 		// the stream ends: the text is accumulated as the frames arrive and
 		// validated once nothing can extend it.
 		out.schema = ResponseSchemaFrom(ctx)
+		if restore := MaskRestoreFor(handlerutil.GetSessionID(ctx)); len(restore) > 0 {
+			out.restore = restore
+			out.maskAllow = allowUnion(out.maskAllow, restoreValues(restore))
+		}
 	}
 	return out
 }

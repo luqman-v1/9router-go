@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/outboundproxy"
 )
 
 // HandleExportDatabase handles GET /api/settings/database (backup download).
@@ -126,8 +127,18 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// upstream re-applies the outbound proxy env here; the Go runtime has no
-	// equivalent yet (no outboundProxyUrl handling), so nothing to re-apply.
+	// Re-apply the global outbound proxy from the restored settings (#3120):
+	// a backup that carries outboundProxyUrl/outboundNoProxy takes effect on
+	// this restore, matching pro's applyOutboundProxyEnv call at the same
+	// site — without it the restored control sat inert until a restart. The
+	// payload's settings block is what the import wrote (the proxy keys are
+	// not secrets, so nothing was merged over them), and reading the map
+	// here keeps the re-apply from opening a fresh DB connection.
+	if !dryRun {
+		if restoredSettings, ok := payload["settings"].(map[string]any); ok {
+			outboundproxy.Apply(restoredSettings)
+		}
+	}
 
 	if dryRun {
 		report["success"] = true

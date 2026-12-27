@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/proxy"
 )
 
@@ -41,7 +42,7 @@ func deviceCanonical(p string) string {
 var awsRegionPattern = regexp.MustCompile(`^[a-z]{2}-[a-z]+-\d{1,2}$`)
 
 var deviceClient = &http.Client{
-	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+	Transport: outboundproxy.Wrap(proxy.NewFallbackTransport(http.DefaultTransport)),
 	Timeout:   15 * time.Second,
 }
 

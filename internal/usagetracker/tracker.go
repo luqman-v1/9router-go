@@ -44,6 +44,11 @@ type RecentRequest struct {
 	Status           string `json:"status"`
 	RequestedModel   string `json:"requestedModel,omitempty"`
 	ComboName        string `json:"comboName,omitempty"`
+	// Endpoint is the API surface the request hit (e.g. /v1/images/generations).
+	// Image endpoints are exempt from the recent-ring zero-token filter and
+	// minute dedup: a completed image request is billed and countable even
+	// when the upstream reports no token counts (upstream d7e1bdabb).
+	Endpoint string `json:"endpoint,omitempty"`
 	// LatencyMs is how long the request took, recorded for completed requests
 	// only: a refused member has a rejection time, not a latency, and the map
 	// must not present one as the other.
@@ -404,7 +409,17 @@ func (t *Tracker) buildPayloadLocked(connMap map[string]string) StreamPayload {
 	recent := make([]RecentRequest, 0, len(t.recentRing))
 	seen := make(map[string]bool)
 	for _, r := range t.recentRing {
-		if r.PromptTokens == 0 && r.CompletionTokens == 0 {
+		image := imageEndpointRe.MatchString(r.Endpoint)
+		if !image && r.PromptTokens == 0 && r.CompletionTokens == 0 {
+			continue
+		}
+		if image {
+			// No minute-bucket dedup for image endpoints either: two image
+			// calls in the same minute are two billable requests.
+			recent = append(recent, r)
+			if len(recent) >= 20 {
+				break
+			}
 			continue
 		}
 		min := ""

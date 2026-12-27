@@ -209,6 +209,18 @@ func TestHandleAntigravityExchangeSuccess(t *testing.T) {
 	defer func() { googleOAuthTokenURL = oldTokenURL }()
 
 	handler := NewOAuthHandler(repo)
+	// The exchange only completes a sign-in this server issued: seed the
+	// pending state the way the dashboard flow does before each exchange.
+	authorize := func() {
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/oauth/antigravity/authorize?state=state-123&redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback", nil)
+		rec := httptest.NewRecorder()
+		handler.HandleAntigravityAuthorize(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("authorize status = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	authorize()
 	body := `{"code":"valid_google_code_123","redirectUri":"` + redirectURI + `","state":"state-123"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/oauth/antigravity/exchange", strings.NewReader(body))
 	rec := httptest.NewRecorder()
@@ -294,6 +306,7 @@ func TestHandleAntigravityExchangeSuccess(t *testing.T) {
 	}
 
 	// Exchange again for the same account — custom project ID should be preserved
+	authorize()
 	req2 := httptest.NewRequest(http.MethodPost, "/api/oauth/antigravity/exchange", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	handler.HandleAntigravityExchange(rec2, req2)

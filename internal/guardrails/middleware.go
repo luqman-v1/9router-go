@@ -112,6 +112,11 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				}
 				r = r.WithContext(WithMaskAllow(r.Context(), allow))
 			}
+			if len(decision.Restore) > 0 {
+				if sess := handlerutil.ExtractSessionID(r); sess != "" {
+					RecordMaskRestore(sess, decision.Restore)
+				}
+			}
 			if !decision.WasMutated() {
 				// A log_only or warn policy fires without changing any value, and
 				// re-marshalling an unchanged payload is not free: the JSON is

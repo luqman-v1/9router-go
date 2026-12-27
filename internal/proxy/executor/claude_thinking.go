@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/thinking"
 	"9router/proxy/internal/translator"
 )
 
@@ -281,6 +282,12 @@ func applyClaudeThinkingType(reqMap map[string]any, provider, model string) {
 // rejected, drop the restored blocks and return a body without them so the
 // caller resends once.
 func claudeThinkingRecovery(body []byte, status int, detail []byte) ([]byte, bool) {
+	// Replay-recovery seam (#3093): the pairless env kill switch applies here
+	// where no provider identity is known; the per-provider gate sits at the
+	// call site in openai.go.
+	if thinking.ReplayRecoveryGlobal() == thinking.ReplayRecoveryNone {
+		return nil, false
+	}
 	if status != http.StatusBadRequest {
 		return nil, false
 	}

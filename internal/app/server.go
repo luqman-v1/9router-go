@@ -21,6 +21,7 @@ import (
 	"9router/proxy/internal/headroom"
 	"9router/proxy/internal/healthz"
 	"9router/proxy/internal/minimaxcheckin"
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/proxy/oauth"
@@ -115,6 +116,13 @@ func ProvideServer(p ServerParams) *http.Server {
 			}
 			updater.StartBackgroundCheck(shutdown.Context(), autoUpdate)
 			log.Printf("[config] auto-update enabled=%v", autoUpdate)
+			// The global outbound proxy (#3120): applied once at boot here,
+			// and re-applied by the settings-restore handler after an import,
+			// so a proxy configured in settings governs OAuth token
+			// exchanges, usage fetchers and probes without a restart.
+			if rawSettings, sErr := p.Repo.GetSettingsRaw(); sErr == nil {
+				outboundproxy.Apply(rawSettings)
+			}
 
 			catalogPath := filepath.Join(filepath.Dir(p.Config.DatabasePath), "model-catalog.json")
 			providers.StartBackgroundCatalogSync(shutdown.Context(), nil, catalogPath)

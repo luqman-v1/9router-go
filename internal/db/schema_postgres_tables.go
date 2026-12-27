@@ -121,6 +121,20 @@ var postgresTables = []pgTableDef{
 		},
 	},
 	{
+		name: "thinkingCache",
+		columns: []pgColumn{
+			{"key", "TEXT PRIMARY KEY"},
+			{"kind", "TEXT NOT NULL"},
+			{"expiresAt", "TEXT NOT NULL"},
+			{"sizeBytes", "BIGINT NOT NULL"},
+			{"payload", "TEXT NOT NULL"},
+			{"updatedAt", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_tc_expires ON thinkingCache(expiresAt)",
+		},
+	},
+	{
 		name: "prompt_templates",
 		columns: []pgColumn{
 			{"id", "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"},

@@ -196,10 +196,12 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 	// dialect (the full OpenAI enum, disable allowed) instead of the vendor
 	// mimo shape the generic pattern falls back to.
 	"opencode-acp": {
-		"hy4-flash-free":              {"none", "minimal", "low", "medium", "high", "xhigh"},
-		"iceman-free":                 {"none", "minimal", "low", "medium", "high", "xhigh"},
-		"mimo-v2.6-flash-free":        {"none", "low", "medium", "high", "xhigh"},
-		"muse-ember-1.1-free":         {"minimal", "low", "medium", "high", "xhigh"},
+		"hy4-flash-free":       {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"iceman-free":          {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"mimo-v2.6-flash-free": {"none", "low", "medium", "high", "xhigh"},
+		// upstream a5d7cf858 gives muse-ember the max effort; the v0.5.109
+		// fixture predates that commit, so Go carries max until re-captured.
+		"muse-ember-1.1-free":         {"minimal", "low", "medium", "high", "xhigh", "max"},
 		"nemotron-3.5-lightning-free": {"none", "minimal", "low", "medium", "high", "xhigh"},
 		"nemotron-3.5-super-vl-free":  {"none", "minimal", "low", "medium", "high", "xhigh"},
 	},

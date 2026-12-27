@@ -349,6 +349,10 @@ func fixAntigravityContents(req *GeminiRequest, model string) bool {
 		}
 		fixed[i] = GeminiContent{Role: role, Parts: filtered}
 	}
+	// Imported tool history (upstream decolua/9router@3d81a6f66): antigravity
+	// also maps gemini-pro-agent to the marker. Runs on the role-adjusted
+	// contents, before normalization.
+	completeImportedToolHistory(fixed, antigravityToolFallback(model))
 	normalized := NormalizeGeminiContentsForModel(fixed, model)
 	if changed || len(normalized) != len(req.Contents) {
 		req.Contents = normalized

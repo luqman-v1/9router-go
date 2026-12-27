@@ -92,6 +92,9 @@ func ProvideRepo(lc fx.Lifecycle, conn *sql.DB) *db.Repo {
 	// a restart is still replayable on the next tool turn. Fail-open — a broken
 	// database only leaves the store process-local, exactly as it was before.
 	translator.SetThoughtSignaturePersistence(repo)
+	// G3094: same for Claude signed thinking turns (encrypted thinkingCache
+	// tier, 7-day TTL). Fail-open for the same reason.
+	translator.SetClaudeThinkingPersistence(repo)
 	// Land any pending per-key request counts on a clean stop. This hook is
 	// appended after ProvideDatabase's, so fx runs it before the connection
 	// closes. Best-effort: a failed flush only undercounts the bookkeeping.

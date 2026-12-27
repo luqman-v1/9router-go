@@ -75,6 +75,7 @@ type Outbound struct {
 	// maskAllow is the restore set (#2189): values the inbound tap masked
 	// for this request pass through the response tap unmasked.
 	maskAllow map[string]struct{}
+	restore   map[string]string
 
 	// heldFrames are the events withheld from the client because their text
 	// might still turn out to be the start of a match. They are masked and
@@ -368,26 +369,32 @@ func (o *Outbound) writeFrame(event []byte) error {
 }
 
 func (o *Outbound) scanText(text string) *Decision {
-	return o.engine.scanWith(text, o.maskAllow)
+	return o.engine.scanWithRestore(text, o.maskAllow, o.restore)
 }
 
 // ScanResponseBody applies the engine to a non-streamed response body. It is
 // the JSON half of the outbound tap: a streamed response goes through Outbound,
 // a buffered one can be rewritten in full before a single byte is written.
 func ScanResponseBody(engine *Engine, body []byte, allow map[string]struct{}) ([]byte, *Decision) {
+	return ScanResponseBodyRestore(engine, body, allow, nil)
+}
+
+// ScanResponseBodyRestore is ScanResponseBody with the session's placeholder
+// restore table (#3038) applied before the scan.
+func ScanResponseBodyRestore(engine *Engine, body []byte, allow map[string]struct{}, restore map[string]string) ([]byte, *Decision) {
 	if !engine.Enabled() || len(body) == 0 {
 		return body, &Decision{Action: ActionAllow}
 	}
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		// Not JSON — scan it as plain text so a bare-text body is still covered.
-		decision := engine.scanWith(string(body), allow)
+		decision := engine.scanWithRestore(string(body), allow, restore)
 		if decision.Blocked() || !decision.WasMutated() {
 			return body, decision
 		}
 		return []byte(decision.Mutated), decision
 	}
-	scanned, decision := engine.ScanJSONAllow(payload, allow)
+	scanned, decision := engine.scanJSONAllow(payload, allow, restore)
 	if !decision.WasMutated() {
 		return body, decision
 	}

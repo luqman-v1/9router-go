@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/proxy"
 )
 
@@ -59,7 +60,7 @@ var openDesignDeniedStatus = map[string]bool{
 }
 
 var openDesignClient = &http.Client{
-	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+	Transport: outboundproxy.Wrap(proxy.NewFallbackTransport(http.DefaultTransport)),
 	Timeout:   openDesignRequestTimeout,
 }
 

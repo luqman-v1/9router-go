@@ -438,6 +438,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		Timestamp:        now.Format(time.RFC3339),
 		Model:            info.Model,
 		Provider:         info.Provider,
+		Endpoint:         info.Endpoint,
 		RequestedModel:   info.RequestedModel,
 		ComboName:        info.ComboName,
 		LatencyMs:        latencyMs,
