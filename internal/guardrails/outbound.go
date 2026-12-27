@@ -359,6 +359,9 @@ func (o *Outbound) writeFrame(event []byte) error {
 	if len(event) == 0 {
 		return nil
 	}
+	if o.ResponseWriter.Header().Get("Content-Type") == "" {
+		o.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	if _, err := o.ResponseWriter.Write(event); err != nil {
 		return err
 	}

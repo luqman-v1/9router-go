@@ -188,6 +188,9 @@ func (hw *HeartbeatWriter) Write(b []byte) (int, error) {
 	if hw.keepalive != nil {
 		hw.keepalive.observe(b)
 	}
+	if hw.w.Header().Get("Content-Type") == "" {
+		hw.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	n, err := hw.w.Write(b)
 	if n > 0 && n <= len(b) {
 		hw.observeSSEBoundary(b[:n])

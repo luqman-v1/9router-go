@@ -503,6 +503,9 @@ func (c *sseCopier) writeRaw(p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	if c.w.Header().Get("Content-Type") == "" {
+		c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	if _, err := c.w.Write(p); err != nil {
 		return err
 	}

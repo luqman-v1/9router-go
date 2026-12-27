@@ -323,6 +323,9 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	out = append(out, "data: "...)
 	out = append(out, frame...)
 	out = append(out, "\n\n"...)
+	if s.hb.Header().Get("Content-Type") == "" {
+		s.hb.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	_, err := s.hb.Write(out)
 	s.hb.Flush()
 	return err

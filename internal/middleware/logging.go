@@ -25,6 +25,9 @@ func (w *statusWriter) WriteHeader(code int) {
 
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if !w.written {
+		if w.ResponseWriter.Header().Get("Content-Type") == "" {
+			w.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		}
 		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(b)
