@@ -367,7 +367,7 @@ func WithToolNameMap(ctx context.Context, toolNameMap map[string]string) context
 	}
 	existing := ToolNameMapFromContext(ctx)
 	if len(existing) > 0 {
-		merged := make(map[string]string, len(existing)+len(toolNameMap))
+		merged := make(map[string]string, int64(len(existing))+int64(len(toolNameMap)))
 		for k, v := range existing {
 			merged[k] = v
 		}

@@ -259,7 +259,7 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 	if bytes.HasSuffix(line, []byte("\r\n")) {
 		term = []byte("\r\n")
 	}
-	out := make([]byte, 0, len("data: ")+len(payload)+len(term))
+	out := make([]byte, 0, int64(len("data: "))+int64(len(payload))+int64(len(term)))
 	out = append(out, []byte("data: ")...)
 	out = append(out, payload...)
 	out = append(out, term...)

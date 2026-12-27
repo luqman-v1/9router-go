@@ -467,7 +467,7 @@ func smartTruncateLines(lines []string, maxLines int, f *RTKFilter) string {
 		tailCount = len(lines) - headCount
 	}
 	head, preserved, tail, dropped := splitForTruncation(lines, headCount, tailCount, f)
-	result := make([]string, 0, len(head)+len(preserved)+len(tail)+1)
+	result := make([]string, 0, int64(len(head))+int64(len(preserved))+int64(len(tail))+1)
 	result = append(result, head...)
 	result = append(result, fmt.Sprintf("... (%d lines truncated)", dropped))
 	result = append(result, preserved...)
