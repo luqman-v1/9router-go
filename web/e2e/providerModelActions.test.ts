@@ -14,7 +14,7 @@
  * Both regressions are pinned here through the real binary: on the pre-fix
  * tree the nous menu items never appear and the kimi-coding grid stays empty.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, test } from 'bun:test'
 import type { Page } from '@playwright/test'
 
 import { startDashboard, type Dashboard } from './harness'
