@@ -7,7 +7,8 @@ import (
 )
 
 func TestStableSumIsKeyedAndDeterministic(t *testing.T) {
-	if StableHex([]byte("abc")) != StableHex([]byte("abc")) {
+	a, b := StableHex([]byte("abc")), StableHex([]byte("abc"))
+	if a != b {
 		t.Fatal("StableHex is not deterministic within a process")
 	}
 	if got := StableHex([]byte("ab"), []byte("c")); got != StableHex([]byte("abc")) {
