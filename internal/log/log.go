@@ -359,7 +359,7 @@ func output(l Level, tag, msg string, kv ...any) {
 		}
 		b, err := json.Marshal(entry)
 		if err == nil {
-			line := string(b)
+			line := redactSecrets(string(b))
 			captureConsole(l, line)
 			log.Println(line)
 			return
@@ -393,7 +393,15 @@ func output(l Level, tag, msg string, kv ...any) {
 		}
 	}
 
-	line := b.String()
+	line := redactSecrets(b.String())
 	captureConsole(l, line)
 	log.Println(line)
+}
+
+// secretValuePattern matches credential-shaped key/value pairs in a log line.
+var secretValuePattern = regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)["']?\s*[:=]\s*"?(?:bearer\s+)?)([A-Za-z0-9._~+/=-]{8,})`)
+
+// redactSecrets keeps credential-shaped values out of an emitted log line.
+func redactSecrets(line string) string {
+	return secretValuePattern.ReplaceAllString(line, "${1}***")
 }
