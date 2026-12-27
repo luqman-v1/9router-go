@@ -92,6 +92,14 @@ export interface ProviderCatalog {
    * server answers 409 for; the sections above do not cover this set.
    */
   reservedPrefixes?: string[]
+  /**
+   * Provider ids whose model catalogue the backend can enumerate live
+   * (GET /api/providers/{id}/models). The provider page gates its
+   * "Check Latest Models" / "Import from /models" actions on this set instead
+   * of a hand-copied list — the copies drifted and hid the buttons for
+   * providers the backend served.
+   */
+  canListModels?: string[]
 }
 
 export const PROVIDER_CATEGORIES = [
@@ -124,6 +132,10 @@ let noAuthProviders: ProviderCatalogItem[] = []
 let reservedPrefixes: string[] = []
 /** `reservedPrefixes` as a set, built on first use (the dialog asks per keystroke). */
 let reservedPrefixSet: Set<string> | null = null
+/** Provider ids the backend can list models for (server-computed). */
+let canListModelIds: string[] = []
+/** `canListModelIds` as a set, built on first use (the toolbar asks per render). */
+let canListModelSet: Set<string> | null = null
 let loaded = false
 /** Resolves when the catalog has been fetched. Rejects on a failed fetch. */
 let inflight: Promise<void> | null = null
@@ -150,6 +162,8 @@ export async function loadProviderCatalog(): Promise<void> {
     noAuthProviders = data.noAuth ?? []
     reservedPrefixes = data.reservedPrefixes ?? []
     reservedPrefixSet = null
+    canListModelIds = data.canListModels ?? []
+    canListModelSet = null
     PROVIDER_CATALOG_MAP.clear()
     for (const p of PROVIDER_CATALOG) PROVIDER_CATALOG_MAP.set(p.id, p)
     loaded = true
@@ -162,12 +176,15 @@ export function __setProviderCatalogForTest(
   items: ProviderCatalogItem[],
   noAuth: ProviderCatalogItem[] = [],
   reserved: string[] = [],
+  canList: string[] = [],
 ): void {
   PROVIDER_CATALOG.length = 0
   for (const p of items) PROVIDER_CATALOG.push(p)
   noAuthProviders = noAuth
   reservedPrefixes = reserved
   reservedPrefixSet = null
+  canListModelIds = canList
+  canListModelSet = null
   PROVIDER_CATALOG_MAP.clear()
   for (const p of PROVIDER_CATALOG) PROVIDER_CATALOG_MAP.set(p.id, p)
   loaded = true
@@ -190,6 +207,18 @@ export function isProviderCatalogLoaded(): boolean {
 export function getReservedPrefixes(): Set<string> {
   if (!reservedPrefixSet) reservedPrefixSet = new Set(reservedPrefixes)
   return reservedPrefixSet
+}
+
+/**
+ * The set of provider ids whose model catalogue the backend can enumerate
+ * live, or an empty set before the catalog has loaded. The provider page
+ * gates its "Check Latest Models" / "Import from /models" actions on it:
+ * the server computes membership from the same branch chain the listing
+ * endpoint dispatches on, so the buttons cannot drift from the backend.
+ */
+export function getCanListModels(): Set<string> {
+  if (!canListModelSet) canListModelSet = new Set(canListModelIds)
+  return canListModelSet
 }
 
 export function getNoAuthProviders(): ProviderCatalogItem[] {
