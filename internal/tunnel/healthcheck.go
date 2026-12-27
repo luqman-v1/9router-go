@@ -22,6 +22,12 @@ const (
 
 var publicDNSServers = []string{"1.1.1.1:53", "1.0.0.1:53", "8.8.8.8:53"}
 
+// lookupHost asks r for the addresses of hostname. It is a variable so that
+// tests don't depend on the DNS of the machine they run on.
+var lookupHost = func(ctx context.Context, r *net.Resolver, hostname string) ([]string, error) {
+	return r.LookupHost(ctx, hostname)
+}
+
 func resolveDNS(ctx context.Context, hostname string) bool {
 	return len(resolveHostAddrs(ctx, hostname)) > 0
 }
@@ -55,7 +61,7 @@ func lookupResolverAddrs(ctx context.Context, server, hostname string) []string 
 		}
 	}
 
-	addrs, err := r.LookupHost(ctx, hostname)
+	addrs, err := lookupHost(ctx, r, hostname)
 	if err != nil || len(addrs) == 0 {
 		return nil
 	}
