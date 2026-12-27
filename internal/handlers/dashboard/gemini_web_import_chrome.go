@@ -38,7 +38,12 @@ func (h *DashboardHandler) HandleGeminiWebImportChrome(w http.ResponseWriter, r 
 	ctx, cancel := context.WithTimeout(r.Context(), importChromeTimeout)
 	defer cancel()
 
-	dbPath, err := browserCookiesFindDB(strings.TrimSpace(request.Profile))
+	profile := strings.TrimSpace(request.Profile)
+	if strings.Contains(profile, "..") {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "profile must not contain path traversal segments")
+		return
+	}
+	dbPath, err := browserCookiesFindDB(profile)
 	if err != nil {
 		log.Warn("gemini-web", "no browser cookie database was found", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusNotFound, err.Error())

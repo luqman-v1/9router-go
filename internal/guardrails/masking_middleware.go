@@ -88,6 +88,9 @@ type RestoreWriter struct {
 }
 
 func (r *RestoreWriter) Write(p []byte) (int, error) {
+	if r.ResponseWriter.Header().Get("Content-Type") == "" {
+		r.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	if r.masker == nil {
 		return r.ResponseWriter.Write(p)
 	}
@@ -140,6 +143,9 @@ func (r *RestoreWriter) Close() {
 	r.closed = true
 	if r.masker == nil || r.frame.Len() == 0 {
 		return
+	}
+	if r.ResponseWriter.Header().Get("Content-Type") == "" {
+		r.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	_, _ = r.ResponseWriter.Write([]byte(r.masker.Unmask(r.frame.String())))
 	r.frame.Reset()

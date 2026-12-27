@@ -2,8 +2,6 @@ package translator
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -11,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/thinking"
 )
@@ -408,8 +407,7 @@ func claudeSeenKey(provider, model, signature string) string {
 	if provider == "" || m == "" || signature == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(signature))
-	return provider + "\x00" + m + "\x00" + hex.EncodeToString(sum[:])
+	return provider + "\x00" + m + "\x00" + keyedhash.Hex([]byte(signature))
 }
 
 // RememberClaudeSignatures records every thinking signature in an Anthropic
@@ -450,8 +448,7 @@ func isKnownClaudeSignatureAny(signature string) bool {
 	if signature == "" {
 		return false
 	}
-	sum := sha256.Sum256([]byte(signature))
-	suffix := hex.EncodeToString(sum[:])
+	suffix := keyedhash.Hex([]byte(signature))
 	now := time.Now().UnixMilli()
 	claudeThinkingMu.Lock()
 	defer claudeThinkingMu.Unlock()
@@ -652,7 +649,7 @@ func RestoreClaudeStoredThinkingBody(body []byte, provider, model, connectionID 
 			if owner < 0 || len(seg.Blocks) == 0 {
 				continue
 			}
-			spliced := make([]any, 0, len(content)+len(seg.Blocks))
+			spliced := make([]any, 0, int64(len(content))+int64(len(seg.Blocks)))
 			spliced = append(spliced, content[:owner]...)
 			for _, b := range seg.Blocks {
 				spliced = append(spliced, b)

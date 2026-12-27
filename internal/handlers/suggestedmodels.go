@@ -372,7 +372,7 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 	// this most are the Cloudflare-fronted ones: Nous Research's edge answers
 	// the Go default identity with HTTP 403 "Attention Required!", which the
 	// >=400 branch below would report as an empty catalogue.
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, feedURL, nil)
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodGet, feedURL, nil)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
 		return

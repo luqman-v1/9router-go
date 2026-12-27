@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlers/chat"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 )
 
@@ -211,7 +212,7 @@ func ucResolveImageBytes(ctx context.Context, ref string) ([]byte, error) {
 		return base64.StdEncoding.DecodeString(m[1])
 	}
 	if strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
+		req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, ref, nil)
 		if err != nil {
 			return nil, err
 		}

@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -92,11 +94,20 @@ func normalizeModelFamily(model string) string {
 func hashSessionID(sessionID string) string {
 	s := strings.TrimSpace(sessionID)
 	if len(s) > 64 {
-		h := sha256.Sum256([]byte(s))
-		return hex.EncodeToString(h[:])
+		mac := hmac.New(sha256.New, sessionAffinityHashKey())
+		_, _ = mac.Write([]byte(s))
+		return hex.EncodeToString(mac.Sum(nil))
 	}
 	return s
 }
+
+// sessionAffinityHashKey is a process-local HMAC key: the affinity store is
+// in-memory, so the key resets with it.
+var sessionAffinityHashKey = sync.OnceValue(func() []byte {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	return key
+})
 
 func isAffinityEligibleStrategy(strategy string) bool {
 	switch strings.ToLower(strings.TrimSpace(strategy)) {

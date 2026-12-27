@@ -229,7 +229,7 @@ func GenerateGrokMedia(ctx context.Context, reference *http.Client, cookieRaw, p
 		return nil, err
 	}
 
-	results := make([]GrokMediaResult, 0, iterations)
+	results := make([]GrokMediaResult, 0)
 	for i := 0; i < iterations; i++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

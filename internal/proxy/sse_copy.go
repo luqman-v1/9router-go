@@ -259,7 +259,7 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 	if bytes.HasSuffix(line, []byte("\r\n")) {
 		term = []byte("\r\n")
 	}
-	out := make([]byte, 0, len("data: ")+len(payload)+len(term))
+	out := make([]byte, 0, int64(len("data: "))+int64(len(payload))+int64(len(term)))
 	out = append(out, []byte("data: ")...)
 	out = append(out, payload...)
 	out = append(out, term...)
@@ -502,6 +502,9 @@ func (c *sseCopier) observe(chunk []byte) {
 func (c *sseCopier) writeRaw(p []byte) error {
 	if len(p) == 0 {
 		return nil
+	}
+	if c.w.Header().Get("Content-Type") == "" {
+		c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	if _, err := c.w.Write(p); err != nil {
 		return err

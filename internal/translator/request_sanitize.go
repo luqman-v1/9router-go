@@ -1,13 +1,12 @@
 package translator
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	json "encoding/json/v2"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/log"
 )
 
@@ -42,8 +41,7 @@ func SanitizeClaudeToolID(id string) string {
 	if id == "" || claudeToolIDPattern.MatchString(id) {
 		return id
 	}
-	sum := sha256.Sum256([]byte(id))
-	return "toolu_" + hex.EncodeToString(sum[:])[:24]
+	return "toolu_" + keyedhash.StableHex([]byte(id))[:24]
 }
 
 func sanitizeClaudeToolIDs(messages []any) bool {

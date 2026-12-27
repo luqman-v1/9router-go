@@ -81,7 +81,7 @@ func splitForTruncation(lines []string, headCount, tailCount int, f *RTKFilter) 
 	tail = lines[len(lines)-tailCount:]
 	middle := lines[headCount : len(lines)-tailCount]
 
-	kept := make([]string, 0, len(head)+len(tail))
+	kept := make([]string, 0, int64(len(head))+int64(len(tail)))
 	kept = append(kept, head...)
 	kept = append(kept, tail...)
 

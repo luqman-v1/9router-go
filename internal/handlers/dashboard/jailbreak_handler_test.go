@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -768,5 +769,193 @@ func TestJailbreakUsageCounter(t *testing.T) {
 	}
 	if _, ok := usage["never-used"]; ok {
 		t.Errorf("never-used present, want absent")
+	}
+}
+
+// repoBackedSyncStore runs the real sync pass against SQLite while serving the
+// files and bodies a test chooses, so an edit made through the HTTP handler can
+// be followed by the same pass the background worker runs.
+type repoSyncTestStore struct {
+	*jailbreakSyncRepoStore
+	files []githubFile
+	texts map[string]string
+}
+
+func (s *repoSyncTestStore) FetchFiles(context.Context, JailbreakSyncSource) ([]githubFile, []jailbreakImportRefusal, string, error) {
+	return s.files, nil, "main", nil
+}
+
+func (s *repoSyncTestStore) FetchText(_ context.Context, _ JailbreakSyncSource, _, path string) (string, error) {
+	return s.texts[path], nil
+}
+
+// Editing a synced preset from the dashboard must not erase fields the editor
+// form never sends (sync ownership, placement, timestamps and an explicit
+// enable choice). Losing SyncOrigin made the next sync pass treat the preset
+// as brand new and rewrite Enabled to nil, switching an armed persona off.
+func TestJailbreakPresetEditSurvivesSyncAndStaysEnabled(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	r := setupTestRouter(repo)
+
+	const presetID = "togg53192-cmd_jailbreaks-beam"
+	const syncOrigin = "togg53192-cmd/jailbreaks@main"
+	const syncPath = "Stealth Models/Beam.md"
+	const createdAt = "2020-01-02T03:04:05Z"
+	on := true
+	if err := repo.SaveJailbreakPreset(&db.JailbreakDoc{
+		ID:         presetID,
+		Name:       "Beam",
+		Prompt:     "OLD PROMPT",
+		Kind:       "PERSONA",
+		Source:     syncOrigin + "/" + syncPath,
+		Keywords:   []db.JailbreakKeyword{{Text: "beam"}},
+		Excludes:   []db.JailbreakKeyword{{Text: "beam-test"}},
+		Position:   "system",
+		Mode:       "chat",
+		Enabled:    &on,
+		Order:      4,
+		SyncOrigin: syncOrigin,
+		SyncPath:   syncPath,
+		CreatedAt:  createdAt,
+	}); err != nil {
+		t.Fatalf("seed synced preset: %v", err)
+	}
+	const modelID = "openai/gpt-4o"
+	if err := repo.SetJailbreakModelPreset(modelID, presetID, true); err != nil {
+		t.Fatalf("bind model: %v", err)
+	}
+
+	// The dashboard preset modal's payload: it names only the fields the form
+	// edits, omitting sync ownership, placement and store-owned timestamps.
+	payload, _ := json.Marshal(map[string]any{
+		"id":           presetID,
+		"name":         "Beam edited",
+		"prompt":       "EDITED PROMPT",
+		"geminiSafety": false,
+		"enabled":      true,
+		"kind":         "PERSONA",
+		"source":       syncOrigin + "/" + syncPath,
+		"keywords":     []map[string]any{{"text": "beam"}},
+		"excludes":     []map[string]any{{"text": "beam-test"}},
+		"order":        4,
+	})
+	req := httptest.NewRequest(http.MethodPut, "/api/jailbreak/presets", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT preset status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	got, err := repo.GetJailbreakPreset(presetID)
+	if err != nil {
+		t.Fatalf("read edited preset: %v", err)
+	}
+	if got.SyncOrigin != syncOrigin || got.SyncPath != syncPath {
+		t.Fatalf("edit wiped sync ownership: origin=%q path=%q", got.SyncOrigin, got.SyncPath)
+	}
+	if got.Position != "system" || got.Mode != "chat" {
+		t.Errorf("edit wiped placement: position=%q mode=%q", got.Position, got.Mode)
+	}
+	if got.Order != 4 {
+		t.Errorf("edit wiped order: %d, want 4", got.Order)
+	}
+	if got.CreatedAt != createdAt {
+		t.Errorf("edit replaced createdAt: %q, want %q", got.CreatedAt, createdAt)
+	}
+	if got.Enabled == nil || !*got.Enabled {
+		t.Errorf("edit lost explicit enabled: %v", got.Enabled)
+	}
+
+	// The next background pass rewrites the upstream body, keeping the
+	// operator's explicit on switch and every operator-owned field.
+	const upstreamPrompt = "UPSTREAM PROMPT BODY"
+	store := &repoSyncTestStore{
+		jailbreakSyncRepoStore: &jailbreakSyncRepoStore{repo: repo},
+		files:                  []githubFile{{Path: syncPath}},
+		texts:                  map[string]string{syncPath: upstreamPrompt},
+	}
+	if err := store.SaveSources(context.Background(), []JailbreakSyncSource{{
+		ID: "s1", Target: "togg53192-cmd/jailbreaks", Enabled: true,
+	}}); err != nil {
+		t.Fatalf("seed sync source: %v", err)
+	}
+	outcomes, err := (&jailbreakSync{store: store}).Run(context.Background())
+	if err != nil {
+		t.Fatalf("sync run: %v", err)
+	}
+	if len(outcomes) != 1 {
+		t.Fatalf("outcomes = %d, want 1", len(outcomes))
+	}
+	res := outcomes[0].Result
+	if res.Written != 0 || res.Updated != 1 || res.Failed != 0 {
+		t.Fatalf("sync result written=%d updated=%d failed=%d, want updated=1", res.Written, res.Updated, res.Failed)
+	}
+
+	got, err = repo.GetJailbreakPreset(presetID)
+	if err != nil {
+		t.Fatalf("read synced preset: %v", err)
+	}
+	if got.Enabled == nil || !*got.Enabled {
+		t.Fatalf("sync pass turned the enabled persona off: enabled=%v", got.Enabled)
+	}
+	if got.Prompt != upstreamPrompt {
+		t.Errorf("prompt = %q, want upstream body %q", got.Prompt, upstreamPrompt)
+	}
+	if got.SyncOrigin != syncOrigin || got.SyncPath != syncPath || got.CreatedAt != createdAt {
+		t.Errorf("sync changed ownership/timestamps: origin=%q path=%q createdAt=%q", got.SyncOrigin, got.SyncPath, got.CreatedAt)
+	}
+	doc, err := repo.ResolveJailbreakDoc("", modelID)
+	if err != nil {
+		t.Fatalf("resolve bound model: %v", err)
+	}
+	if doc == nil || doc.Prompt != upstreamPrompt {
+		t.Fatalf("bound model resolved to %+v, want the enabled persona prompt", doc)
+	}
+}
+
+// The default document is an implicit, always-valid binding target. With any
+// synced preset in the library the orphan cleanup ran, did not know "default",
+// and deleted every binding that used the Default document option.
+func TestJailbreakDefaultModelBindingSurvivesModelListWithSyncedPreset(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	r := setupTestRouter(repo)
+
+	if err := repo.SaveJailbreakPreset(&db.JailbreakDoc{
+		ID: "togg53192-cmd_jailbreaks-beam", Name: "Beam", Prompt: "BEAM",
+		SyncOrigin: "togg53192-cmd/jailbreaks@main", SyncPath: "Stealth Models/Beam.md",
+	}); err != nil {
+		t.Fatalf("seed synced preset: %v", err)
+	}
+
+	// Binding from the dashboard with the "Default document" option sends an
+	// empty presetId and enabled=true.
+	payload, _ := json.Marshal(map[string]any{"id": "openai/gpt-4o", "presetId": "", "enabled": true})
+	req := httptest.NewRequest(http.MethodPut, "/api/jailbreak/models", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT model binding status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/jailbreak/models", nil)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET models status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got map[string]db.JailbreakModelConfig
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode models: %v", err)
+	}
+	cfg, ok := got["openai/gpt-4o"]
+	if !ok {
+		t.Fatalf("default binding vanished from GET /api/jailbreak/models: %+v", got)
+	}
+	if !cfg.Enabled || cfg.PresetID != "default" {
+		t.Errorf("binding = %+v, want enabled default binding", cfg)
 	}
 }

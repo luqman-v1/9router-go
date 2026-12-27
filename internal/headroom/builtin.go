@@ -93,7 +93,7 @@ func (e *BuiltinEngine) replayPrefix(entry *MemoryEntry, messages []any) (*Built
 			tailCompressed = tailRes.Messages
 		}
 	}
-	combined := make([]any, 0, len(entry.CompressedMessages)+len(tailCompressed))
+	combined := make([]any, 0, int64(len(entry.CompressedMessages))+int64(len(tailCompressed)))
 	combined = append(combined, entry.CompressedMessages...)
 	combined = append(combined, tailCompressed...)
 	// Message count must survive the splice; if it did not, defer to a full

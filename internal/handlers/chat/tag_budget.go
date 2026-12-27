@@ -22,7 +22,7 @@ import (
 func effectiveTagBudgetTags(ctx context.Context) []string {
 	rt := routingTagsFromContext(ctx)
 	key := middleware.AuthenticatedApiKeyFromContext(ctx)
-	raw := make([]any, 0, len(rt.tags)+1)
+	raw := make([]any, 0, int64(len(rt.tags))+1)
 	for _, tag := range rt.tags {
 		raw = append(raw, tag)
 	}

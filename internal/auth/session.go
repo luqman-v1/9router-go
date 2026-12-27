@@ -356,13 +356,16 @@ func SetCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Du
 	})
 }
 
-// ClearCookie expires the session cookie (logout).
-func ClearCookie(w http.ResponseWriter) {
+// ClearCookie expires the session cookie (logout). A request is needed to
+// match the Secure flag the cookie was set with, so a browser on an HTTPS
+// origin accepts the clear.
+func ClearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secureCookie(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})

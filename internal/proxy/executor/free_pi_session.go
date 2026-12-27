@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/providers"
 )
 
@@ -80,7 +81,7 @@ const freePiStripeCount = 64
 var freePiStripes [freePiStripeCount]sync.Mutex
 
 func freePiStripe(accountKey string) *sync.Mutex {
-	sum := sha256.Sum256([]byte(accountKey))
+	sum := keyedhash.Sum([]byte(accountKey))
 	return &freePiStripes[int(sum[0])%freePiStripeCount]
 }
 

@@ -225,7 +225,7 @@ func (h *MediaHandler) tryJSONMediaLaneConn(
 		targetURL = strings.Replace(targetURL, "{accountId}", accountID, 1)
 	}
 	targetURL = strings.ReplaceAll(targetURL, "{model}", modelInfo.Model)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(finalBody))
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodPost, targetURL, bytes.NewReader(finalBody))
 	if err != nil {
 		return &jsonMediaAttemptErr{status: http.StatusInternalServerError, jsonMsg: fmt.Sprintf("create request: %v", err), retryable: false}
 	}

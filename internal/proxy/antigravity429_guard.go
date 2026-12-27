@@ -2,8 +2,6 @@ package proxy
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/headerquota"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/log"
 )
 
@@ -125,8 +124,7 @@ func antigravityFingerprintRequest(accountID string, envelope []byte) string {
 	if err != nil {
 		return ""
 	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:])
+	return keyedhash.Hex(encoded)
 }
 
 // antigravityJSONOrNull renders an absent member as null, matching upstream's

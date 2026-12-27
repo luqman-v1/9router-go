@@ -1,9 +1,7 @@
 package executor
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/providers"
 )
 
@@ -233,8 +231,7 @@ func sanitizeToolUseID(id string, mapping map[string]string) string {
 		mapping[id] = id
 		return id
 	}
-	sum := sha256.Sum256([]byte(id))
-	newID := "toolu_" + hex.EncodeToString(sum[:])[:24]
+	newID := "toolu_" + keyedhash.StableHex([]byte(id))[:24]
 	mapping[id] = newID
 	return newID
 }

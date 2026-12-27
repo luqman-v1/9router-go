@@ -94,7 +94,7 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 	if len(body) > 0 {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, reader)
+	req, err := handlerutil.NewOutboundRequest(ctx, method, rawURL, reader)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -114,7 +114,7 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 		if len(body) > 0 {
 			directReader = bytes.NewReader(body)
 		}
-		if directReq, dErr := http.NewRequestWithContext(ctx, method, rawURL, directReader); dErr == nil {
+		if directReq, dErr := handlerutil.NewOutboundRequest(ctx, method, rawURL, directReader); dErr == nil {
 			for k, v := range headers {
 				directReq.Header.Set(k, v)
 			}
