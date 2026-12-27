@@ -230,7 +230,7 @@ func (r *Repo) ListAgentSessions(ctx context.Context, f AgentSessionFilter) ([]A
 	}
 	defer func() { _ = rows.Close() }()
 
-	out := make([]AgentSessionRow, 0, limit)
+	out := make([]AgentSessionRow, 0)
 	for rows.Next() {
 		var row AgentSessionRow
 		if err := rows.Scan(&row.ID, &row.ClientKey, &row.ClientSessionID, &row.FirstSeenAt,
