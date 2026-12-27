@@ -28,6 +28,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "hopscotch": "hopscotch",
   "sidehop": "sidehop",
   "martllm": "martllm",
+  "trustedrouter": "trustedrouter",
   "scrokroad": "scrokroad",
   "tokenharbor": "tokenharbor",
   "alicode": "alicode",
@@ -1962,6 +1963,52 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "z-ai/glm-5.3",
       "name": "GLM 5.3"
+    }
+  ],
+  "trustedrouter": [
+    {
+      "id": "deepseek/deepseek-v4-flash",
+      "name": "DeepSeek V4 Flash"
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash"
+    },
+    {
+      "id": "anthropic/claude-opus-5.6",
+      "name": "Claude Opus 5.6"
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Claude Sonnet 5.6"
+    },
+    {
+      "id": "openai/gpt-5.6-sol",
+      "name": "GPT-5.6 Sol"
+    },
+    {
+      "id": "openai/gpt-5.4-mini",
+      "name": "GPT-5.4 Mini"
+    },
+    {
+      "id": "google/gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash"
+    },
+    {
+      "id": "z-ai/glm-5.4",
+      "name": "GLM 5.4"
+    },
+    {
+      "id": "moonshotai/kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro"
+    },
+    {
+      "id": "qwen/qwen3.8-max",
+      "name": "Qwen3.8 Max"
+    },
+    {
+      "id": "minimax/minimax-m4",
+      "name": "MiniMax M4"
     }
   ],
   "scrokroad": [

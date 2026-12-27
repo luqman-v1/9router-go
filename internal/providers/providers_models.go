@@ -40,6 +40,8 @@ var modelsListURL = map[string]string{
 	"sidehop": "https://api.sidehop.com/v1/models",
 	// MartLLM serves its model list (with context_length) at /v1/models with no key.
 	"martllm": "https://api.martllm.com/v1/models",
+	// TrustedRouter serves its model list (with context_length) at /v1/models with no key.
+	"trustedrouter": "https://api.trustedrouter.com/v1/models",
 	// Scrokroad serves its model list at /v1/models; the list requires the key.
 	"scrokroad": "https://api.scrokroad.com/v1/models",
 	// OrcaRouter serves the whole upstream catalog under provider-prefixed

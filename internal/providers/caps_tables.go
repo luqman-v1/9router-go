@@ -1049,5 +1049,21 @@ var (
 			"deepseek-v4-pro":     {1000000, 393216},
 			"deepseek-v4.1-flash": {1000000, 393216},
 		},
+		// TrustedRouter's GET /v1/models: context_length and
+		// top_provider.max_completion_tokens for each seeded id. Fallback only;
+		// the live feed carries the same fields for the whole list.
+		"trustedrouter": {
+			"deepseek/deepseek-v4-flash":   {1048576, 393216},
+			"deepseek/deepseek-v4.1-flash": {1048576, 943718},
+			"anthropic/claude-opus-5.6":    {1000000, 128000},
+			"anthropic/claude-sonnet-5.6":  {1000000, 128000},
+			"openai/gpt-5.6-sol":           {1050000, 128000},
+			"openai/gpt-5.4-mini":          {400000, 128000},
+			"google/gemini-3.8-flash":      {1048576, 65536},
+			"z-ai/glm-5.4":                 {1048576, 131072},
+			"moonshotai/kimi-k3.1-pro":     {1048576, 943718},
+			"qwen/qwen3.8-max":             {1000000, 131072},
+			"minimax/minimax-m4":           {1048576, 262144},
+		},
 	}
 )

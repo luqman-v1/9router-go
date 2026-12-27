@@ -18,6 +18,7 @@ func RegisterAll() {
 	Register("hopscotch", func() Executor { return ForwardOpenAI })
 	Register("sidehop", func() Executor { return ForwardOpenAI })
 	Register("martllm", func() Executor { return ForwardOpenAI })
+	Register("trustedrouter", func() Executor { return ForwardOpenAI })
 	Register("scrokroad", func() Executor { return ForwardOpenAI })
 	Register("orcarouter", func() Executor { return ForwardOpenAI })
 	Register("helbi", func() Executor { return ForwardOpenAI })
