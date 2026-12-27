@@ -212,9 +212,9 @@ func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 }
 
 func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket {
-	buckets := make([]chartBucket, count)
-	for i := range buckets {
-		buckets[i] = chartBucket{Label: start.Add(time.Duration(i) * time.Hour).Format("15:04"), ByModel: map[string]int64{}}
+	buckets := make([]chartBucket, 0)
+	for i := 0; i < count; i++ {
+		buckets = append(buckets, chartBucket{Label: start.Add(time.Duration(i) * time.Hour).Format("15:04"), ByModel: map[string]int64{}})
 	}
 	rows, err := repo.GetUsageHistoryChartSince(start.UTC().Format(time.RFC3339Nano))
 	if err != nil {
@@ -264,13 +264,13 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 	firstDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC).
 		AddDate(0, 0, -(count - 1))
 
-	index := make(map[string]int, count)
-	buckets := make([]chartBucket, count)
+	index := make(map[string]int)
+	buckets := make([]chartBucket, 0)
 	for i := 0; i < count; i++ {
 		d := firstDay.AddDate(0, 0, i)
 		key := dayKeyFor(d)
 		index[key] = i
-		buckets[i] = chartBucket{Label: d.Format("Jan 2"), ByModel: map[string]int64{}}
+		buckets = append(buckets, chartBucket{Label: d.Format("Jan 2"), ByModel: map[string]int64{}})
 	}
 
 	for _, row := range dayRows {
