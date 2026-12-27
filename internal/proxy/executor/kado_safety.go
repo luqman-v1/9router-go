@@ -17,8 +17,8 @@ import (
 // key id never leaves the box. The same downstream key therefore keeps the
 // same identifier across turns, which is what Kado's per-user rate limits
 // (60 RPM burst, 1000 req/day) are accounted against.
-func kadoSafetyIdentifier(apiKeyID, connectionID string) string {
-	seed := strings.TrimSpace(apiKeyID)
+func kadoSafetyIdentifier(clientID, connectionID string) string {
+	seed := strings.TrimSpace(clientID)
 	if seed == "" {
 		seed = strings.TrimSpace(connectionID)
 	}
@@ -34,8 +34,8 @@ func kadoSafetyIdentifier(apiKeyID, connectionID string) string {
 // caller that already speaks Kado's contract keeps its own identity, and the
 // gateway never overwrites it. Malformed bodies pass through untouched — the
 // upstream's own 400 is the correct answer for those, not a gateway error.
-func EnsureKadoSafetyIdentifier(body []byte, apiKeyID, connectionID string) []byte {
-	id := kadoSafetyIdentifier(apiKeyID, connectionID)
+func EnsureKadoSafetyIdentifier(body []byte, clientID, connectionID string) []byte {
+	id := kadoSafetyIdentifier(clientID, connectionID)
 	if id == "" {
 		return body
 	}

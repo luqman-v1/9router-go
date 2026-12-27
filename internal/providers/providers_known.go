@@ -1322,9 +1322,9 @@ var KnownProviders = map[string]ProviderConfig{
 	// (see EnsureKadoSafetyIdentifier) because a client body never carries
 	// one and Kado answers 400 without it.
 	"kado": {
-		BaseURL:      "https://api.kado.so/v1/chat/completions",
-		AuthHeader:   "Authorization",
-		AuthScheme:   "bearer",
+		BaseURL:        "https://api.kado.so/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
 		ThinkingFormat: "openai",
 	},
 	// Hopscotch - OpenAI-compatible LLM router (https://hopscotchlabs.ai).
