@@ -6,7 +6,7 @@ import (
 
 func (c *responsesRequestConv) applyTools(envelope map[string]any) {
 	declared, _ := envelope["tools"].([]any)
-	all := make([]any, 0, len(declared)+len(c.additionalTools))
+	all := make([]any, 0, int64(len(declared))+int64(len(c.additionalTools)))
 	all = append(all, declared...)
 	for _, t := range c.additionalTools {
 		all = append(all, t)

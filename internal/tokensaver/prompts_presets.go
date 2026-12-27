@@ -73,7 +73,7 @@ func prependPairTurns(body []byte, req map[string]any, key string, pairs []Promp
 	if pairsAlreadyPresent(arr[start:], prefix) {
 		return body, false
 	}
-	out := make([]any, 0, len(arr)+len(prefix))
+	out := make([]any, 0, int64(len(arr))+int64(len(prefix)))
 	out = append(out, arr[:start]...)
 	out = append(out, prefix...)
 	out = append(out, arr[start:]...)

@@ -652,7 +652,7 @@ func RestoreClaudeStoredThinkingBody(body []byte, provider, model, connectionID 
 			if owner < 0 || len(seg.Blocks) == 0 {
 				continue
 			}
-			spliced := make([]any, 0, len(content)+len(seg.Blocks))
+			spliced := make([]any, 0, int64(len(content))+int64(len(seg.Blocks)))
 			spliced = append(spliced, content[:owner]...)
 			for _, b := range seg.Blocks {
 				spliced = append(spliced, b)

@@ -236,7 +236,7 @@ func applyInlineToolEdits(body []byte) []byte {
 	if !changed {
 		return body
 	}
-	out := make([]any, 0, len(tools)+len(added))
+	out := make([]any, 0, int64(len(tools))+int64(len(added)))
 	for _, tRaw := range tools {
 		tool, ok := tRaw.(map[string]any)
 		if !ok {

@@ -295,7 +295,7 @@ func freePiSetPromptCacheKey(body []byte, to string) []byte {
 		if start < 0 || end > int64(len(body)) {
 			return body
 		}
-		out := make([]byte, 0, len(body)-int(end-start)+len(encoded))
+		out := make([]byte, 0, int64(len(body))-int64(end-start)+int64(len(encoded)))
 		out = append(out, body[:start]...)
 		out = append(out, encoded...)
 		out = append(out, body[end:]...)
