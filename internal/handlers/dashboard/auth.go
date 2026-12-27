@@ -135,7 +135,7 @@ func (h *DashboardHandler) HandleAuthLogout(w http.ResponseWriter, r *http.Reque
 	// Audit the logout before clearing the cookie: the actor is read from the
 	// session that is about to disappear.
 	h.RecordLogout(r)
-	auth.ClearCookie(w)
+	auth.ClearCookie(w, r)
 	noStore(w)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
