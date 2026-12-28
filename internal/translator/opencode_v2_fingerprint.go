@@ -128,7 +128,7 @@ var openCodeGenuineTools = func() []map[string]any {
 
 func installCallerToolsWithInertBuiltins(request map[string]any, flat, claude bool) {
 	tools, _ := request["tools"].([]any)
-	out := make([]any, 0, len(tools)+len(openCodeGenuineToolNames))
+	out := make([]any, 0, int64(len(tools))+int64(len(openCodeGenuineToolNames)))
 	declared := make(map[string]bool, len(tools))
 	for _, tool := range tools {
 		out = append(out, ensureOpencodeToolSchema(tool, flat, claude))

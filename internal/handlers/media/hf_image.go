@@ -202,7 +202,7 @@ func (h *MediaHandler) tryHFImageConn(w http.ResponseWriter, r *http.Request, en
 	}
 	payloadBytes, _ := json.Marshal(payload)
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payloadBytes))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return http.StatusInternalServerError, "failed to create huggingface image request", false, false
 	}
@@ -311,7 +311,7 @@ func (h *MediaHandler) hfImageToBase64(r *http.Request, entry map[string]any) (s
 }
 
 func (h *MediaHandler) fetchHFImageURL(r *http.Request, rawURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, rawURL, nil)
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}

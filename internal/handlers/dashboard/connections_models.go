@@ -39,6 +39,29 @@ func (h *DashboardHandler) HandleGetConnectionModels(w http.ResponseWriter, r *h
 	})
 }
 
+// providerSupportsModelListing mirrors the branch chain in
+// writeConnectionModels: a provider is listable exactly when one of those
+// branches handles it. The dashboard gates its "Check Latest Models" and
+// "Import from /models" actions on the catalog's canListModels set, which is
+// built from this predicate — a button that cannot work should not render,
+// and a provider the backend can serve must not lose its button to a stale
+// hand-copied list. A new listing branch must be added here in the same
+// change; TestProviderSupportsModelListing pins the current set.
+func providerSupportsModelListing(providerID string) bool {
+	switch providerID {
+	case "antigravity", "gemini-cli", "workbuddy", "zed", "claude", "anthropic",
+		"qoder", "qoder-cn", "qoder-team", "minimax", providers.FreePiProviderID:
+		return true
+	}
+	if isClineFamily(providerID) || isGitHubProvider(providerID) || isCodebuddyFamily(providerID) {
+		return true
+	}
+	if strings.HasPrefix(providerID, "openai-compatible-") || strings.HasPrefix(providerID, "anthropic-compatible-") {
+		return true
+	}
+	return providers.ModelsListURL(providerID) != ""
+}
+
 func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.Request, id string) {
 	// A 401 this handler writes is never the dashboard's own session expiry —
 	// the auth middleware answers that before this handler runs. It is an

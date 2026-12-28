@@ -9,10 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
@@ -59,7 +63,15 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		return freePiExpiredTokenError()
 	}
 
-	state := newFreePiSessionState(token, req.ConnData)
+	// One upstream session per logical conversation, mirroring the official
+	// CLI (fresh pi session id per conversation). The chat/message handlers
+	// stamp this context with the client session id, or — for
+	// conversation-bound providers like free-pi — the first-user-message
+	// fingerprint, so every turn of one conversation reuses one upstream
+	// session while distinct conversations get distinct sessions. A single
+	// permanent per-account session accumulates upstream unofficial-client
+	// strikes and hard-426s (live differential probe, 2026-12-27).
+	state := newFreePiSessionStateForConversation(token, req.ConnData, handlerutil.GetSessionID(ctx))
 	// An operator-set x-client-version is authoritative: it is the one thing
 	// that must survive every automatic resolution, including a 426 self-heal.
 	// When it is absent (the ordinary case) resolve against the live feed as
@@ -94,11 +106,15 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 
 		switch ue.StatusCode {
 		case http.StatusUpgradeRequired:
-			// Two distinct gates share status 426:
+			// Three distinct gates share status 426:
 			//   - client_outdated: a published version below the server's min;
-			//   - upgrade_required: an UNPUBLISHED version ("not an official
-			//     release"), which no floor advance can fix.
-			// Both resolve to the server's published `latest` and retry once.
+			//   - upgrade_required (unpublished version): no floor advance can fix;
+			//     both resolve to the server's published `latest` and retry once;
+			//   - upgrade_required (unofficial client): the SESSION is flagged —
+			//     refreshing the version on the same session replays the same
+			//     verdict, so rotate to a fresh conversation session instead.
+			// freePiVersionRetry owns the version gates and, for the unofficial
+			// verdict, hands back a session-rotated retry (see its docs).
 			code, _ := freePiErrorCode(ue.Body)
 			retried := freePiVersionRetry(ctx, client, req, state, code)
 			if retried == nil {
@@ -242,6 +258,35 @@ func freePiDoChatBody(ctx context.Context, client *http.Client, req *Request, st
 	// again and upstream refuses it a second time.
 	headers["x-session-id"] = state.SessionID
 	headers["x-client-version"] = state.ClientVersion
+	// Official-client fingerprint (REA of free-pi-cli@0.6.45 + pi-ai@1.2.0):
+	// pi-ai's openai-completions transport always sends
+	// `User-Agent: pi (<platform> <release>; <arch>)` (getPiUserAgent), and the
+	// CLI's provider config always carries `x-ad-context: none` when ad context
+	// is off (adOptOutHeaders — this gateway never sends conversation text for
+	// ads, so it is always off here). Without them Go sends
+	// `Go-http-client/1.1` and no ad-context header, which upstream now refuses
+	// with 426 `upgrade_required` ("unofficial Freepi client") even when
+	// x-client-version names the published release. Defaults only: an operator
+	// StaticHeader wins over either (case-insensitive), matching pi-ai's merge
+	// order (identity < model headers < options headers).
+	if !hasHeaderFold(headers, "User-Agent") {
+		headers["User-Agent"] = freePiUserAgent()
+	}
+	if !hasHeaderFold(headers, "x-ad-context") {
+		headers["x-ad-context"] = "none"
+	}
+	// x-turn-id: the official CLI stamps every free-pi completion with a fresh
+	// UUID per user turn (pi-ads turn.ts: startTurn() per user message, sent as
+	// x-turn-id by the before_provider_headers hook; the same id rides the
+	// turn's /ads/next call). A default here mirrors that shape without
+	// inventing ad attribution: a new UUID per attempt, overridable. Note this
+	// is NOT the session-rotation fix (see freePiConversationSessionID) — probes
+	// showed turn-id alone does not clear a flagged session — but an official
+	// completion never lacks it, and upstream's unofficial counter reads the
+	// whole header shape.
+	if !hasHeaderFold(headers, "x-turn-id") {
+		headers["x-turn-id"] = uuid.NewString()
+	}
 	if req.IsStream {
 		headers["Accept"] = "text/event-stream"
 	}
@@ -295,7 +340,7 @@ func freePiSetPromptCacheKey(body []byte, to string) []byte {
 		if start < 0 || end > int64(len(body)) {
 			return body
 		}
-		out := make([]byte, 0, len(body)-int(end-start)+len(encoded))
+		out := make([]byte, 0, int64(len(body))-int64(end-start)+int64(len(encoded)))
 		out = append(out, body[:start]...)
 		out = append(out, encoded...)
 		out = append(out, body[end:]...)
@@ -339,6 +384,27 @@ func freePiManualClientVersion(static map[string]string) string {
 }
 
 func freePiVersionRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, code string) *http.Response {
+	// The unofficial-client verdict ("You are using an unofficial Freepi
+	// client…") flags the SESSION, not the version: upstream counts requests
+	// per x-session-id and hard-rejects after a few strikes, while a fresh
+	// session id is served immediately (live differential probe, 2026-12-27:
+	// permanent derived SID 426'd on request 4, fresh SID 200'd at once).
+	// Refreshing x-client-version on the flagged session would only replay
+	// the verdict, so rotate the session instead and retry once. The manual
+	// -override guard below does not apply here: the operator pinned a
+	// VERSION, not a session.
+	if code == providers.FreePiCodeUpgradeRequired {
+		next := state
+		next.SessionID = freePiRotatedSessionIDFor(req.APIKey, req.ConnData, state.RotationStep+1)
+		log.Info("free-pi", "retrying once on a fresh session after unofficial-client 426",
+			"account", state.AccountKey, "from", state.SessionID, "to", next.SessionID, "code", code)
+		body := freePiRebindPromptCacheKey(req.Body, state.SessionID, next.SessionID)
+		resp, err := freePiDoChatBody(ctx, client, req, next, body)
+		if err != nil {
+			return nil
+		}
+		return resp
+	}
 	// A manual override is the operator's explicit answer to a 426: refreshing
 	// a floor no longer changes what we send, so do not spend a retry that can
 	// only repeat the same header.
@@ -353,7 +419,7 @@ func freePiVersionRetry(ctx context.Context, client *http.Client, req *Request, 
 		return nil
 	}
 	next := providers.ResolveFreePiClientVersion(ctx, client, state.ClientVersion)
-	if next == state.ClientVersion && code != providers.FreePiCodeUpgradeRequired {
+	if next == state.ClientVersion {
 		log.Warn("free-pi", "426 but the published version floor did not advance past what we sent",
 			"account", state.AccountKey, "sent", state.ClientVersion, "code", code)
 		return nil
@@ -390,6 +456,29 @@ func freePiResetPermitted(store LeaseStore, accountKey, code string) bool {
 	return true
 }
 
+// freePiUserAgent is pi-ai's getPiUserAgent() value for this host:
+// `pi (<platform> <release>; <arch>)`, e.g. `pi (win32 10.0.19045; x64)`.
+// Node's os.platform()/os.release() spellings differ from Go's runtime values
+// (win32 vs windows, x64 vs amd64), so both are mapped rather than passed
+// through — upstream's gate compares against what the official CLI sends.
+func freePiUserAgent() string {
+	platform := runtime.GOOS
+	if platform == "windows" {
+		platform = "win32"
+	}
+	arch := runtime.GOARCH
+	switch arch {
+	case "amd64":
+		arch = "x64"
+	case "386":
+		arch = "ia32"
+	}
+	return fmt.Sprintf("pi (%s %s; %s)", platform, freePiOSRelease(), arch)
+}
+
+// freePiOSRelease is Node os.release() for this host (the kernel release, e.g.
+// 10.0.19045 on Windows 10/11). It lives in the platform files beside this
+// helper's callers so the chat path stays GOOS-neutral source.
 func freePiResetSession(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, token string) error {
 	headers := map[string]string{
 		"Authorization": "Bearer " + token,

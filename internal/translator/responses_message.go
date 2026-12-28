@@ -214,7 +214,7 @@ func (s *ResponsesState) messageItemAnnounced(idx int) bool {
 }
 
 func (s *ResponsesState) openMessageIdxs() []int {
-	open := make(map[int]bool, len(s.MsgItemAdded)+len(s.MsgHoldBuf))
+	open := make(map[int]bool, int64(len(s.MsgItemAdded))+int64(len(s.MsgHoldBuf)))
 	for k := range s.MsgItemAdded {
 		open[k] = true
 	}

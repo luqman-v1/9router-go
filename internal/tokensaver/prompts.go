@@ -397,7 +397,7 @@ func InjectSystemPromptClaude(body []byte, prompt string) ([]byte, bool) {
 				}
 			}
 		}
-		res := make([]any, 0, len(sys)+1)
+		res := make([]any, 0, int64(len(sys))+1)
 		res = append(res, sys[:insertAt]...)
 		res = append(res, newBlock)
 		res = append(res, sys[insertAt:]...)

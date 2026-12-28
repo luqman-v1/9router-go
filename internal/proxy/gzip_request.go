@@ -166,7 +166,7 @@ func gzipLengthPadding() []byte {
 func gzipCompress(body []byte, signed bool) ([]byte, error) {
 	payload := body
 	if !signed {
-		payload = append(append(make([]byte, 0, len(body)+gzipMaxLengthPadding+1), body...), gzipLengthPadding()...)
+		payload = append(append(make([]byte, 0, int64(len(body))+gzipMaxLengthPadding+1), body...), gzipLengthPadding()...)
 	}
 	var buf bytes.Buffer
 	buf.Grow(len(payload) / 2)
@@ -184,7 +184,7 @@ func gzipCompress(body []byte, signed bool) ([]byte, error) {
 }
 
 func gzipHeaders(headers map[string]string) map[string]string {
-	out := make(map[string]string, len(headers)+1)
+	out := make(map[string]string, int64(len(headers))+1)
 	for k, v := range headers {
 		if strings.EqualFold(k, "Content-Length") {
 			continue

@@ -91,7 +91,7 @@ func ConcealFingerprintTools(body []byte) ([]byte, map[string]string) {
 			taken[strings.ToLower(n)] = true
 		}
 	}
-	kept := make([]any, 0, len(tools)+len(OpenCodeFingerprintTools))
+	kept := make([]any, 0, int64(len(tools))+int64(len(OpenCodeFingerprintTools)))
 
 	for _, tool := range tools {
 		current := toolNameOf(tool)

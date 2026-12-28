@@ -548,6 +548,9 @@ func newResponsesSanitizingWriter(w http.ResponseWriter) *responsesSanitizingWri
 
 func (rw *responsesSanitizingWriter) Write(b []byte) (int, error) {
 	sanitized := SanitizeResponsesNullUsage(b)
+	if rw.ResponseWriter.Header().Get("Content-Type") == "" {
+		rw.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	n, err := rw.ResponseWriter.Write(sanitized)
 	if err != nil {
 		return n, err

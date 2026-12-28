@@ -202,7 +202,7 @@ func (h *MediaHandler) tryMiMoSpeechConn(
 		client = h.Client
 	}
 
-	upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, providerCfg.BaseURL, bytes.NewReader(payload))
+	upstreamReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, providerCfg.BaseURL, bytes.NewReader(payload))
 	if err != nil {
 		return &mediaForwardAttemptErr{status: http.StatusInternalServerError, jsonMsg: fmt.Sprintf("create request: %v", err), retryable: false}
 	}

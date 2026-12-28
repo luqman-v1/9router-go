@@ -13,6 +13,7 @@ import (
 
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/proxy"
 )
@@ -194,7 +195,7 @@ func callHook(ctx context.Context, hook db.HookConfig, payload []byte) ([]byte, 
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, hook.URL, bytes.NewReader(payload))
+	req, err := handlerutil.NewOutboundRequest(callCtx, http.MethodPost, hook.URL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, 0, fmt.Errorf("build hook request: %w", err)
 	}

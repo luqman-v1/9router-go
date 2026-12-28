@@ -381,7 +381,7 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 			payload["state"] = ex.state
 		}
 		raw, _ := json.Marshal(payload)
-		if tokenReq, err = http.NewRequestWithContext(ctx, http.MethodPost, ex.tokenURL, bytes.NewReader(raw)); err != nil {
+		if tokenReq, err = handlerutil.NewOutboundRequest(ctx, http.MethodPost, ex.tokenURL, bytes.NewReader(raw)); err != nil {
 			return nil, exchangeFail(http.StatusInternalServerError, "create token request failed")
 		}
 		tokenReq.Header.Set("Content-Type", "application/json")
@@ -401,7 +401,7 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 		if ex.clientSecret != "" {
 			form.Set("client_secret", ex.clientSecret)
 		}
-		if tokenReq, err = http.NewRequestWithContext(ctx, http.MethodPost, ex.tokenURL, strings.NewReader(form.Encode())); err != nil {
+		if tokenReq, err = handlerutil.NewOutboundRequest(ctx, http.MethodPost, ex.tokenURL, strings.NewReader(form.Encode())); err != nil {
 			return nil, exchangeFail(http.StatusInternalServerError, "create token request failed")
 		}
 		tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -681,7 +681,7 @@ func discoverOIDCEndpoints(issuer string) (oidcEndpoints, error) {
 }
 
 func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string) (map[string]any, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURL, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, userInfoURL, nil)
 	if err != nil {
 		return nil, err
 	}

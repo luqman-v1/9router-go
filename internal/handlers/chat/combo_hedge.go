@@ -100,6 +100,9 @@ func (m comboHedgeMember) Write(b []byte) (int, error) {
 		// The loser's bytes are dropped, never relayed.
 		return len(b), nil
 	}
+	if m.race.base.Header().Get("Content-Type") == "" {
+		m.race.base.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	return m.race.base.Write(b)
 }
 

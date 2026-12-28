@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/providers"
 )
 
@@ -80,7 +81,7 @@ const freePiStripeCount = 64
 var freePiStripes [freePiStripeCount]sync.Mutex
 
 func freePiStripe(accountKey string) *sync.Mutex {
-	sum := sha256.Sum256([]byte(accountKey))
+	sum := keyedhash.Sum([]byte(accountKey))
 	return &freePiStripes[int(sum[0])%freePiStripeCount]
 }
 
@@ -122,6 +123,33 @@ func freePiAccountSessionID(apiKey string) string {
 	return uuid.NewSHA1(freePiSessionNamespace, []byte(freePiAccountKey(apiKey))).String()
 }
 
+// freePiConversationSessionID derives the upstream session id for ONE logical
+// conversation on one account: uuidv5 over "<accountKey>\0<conversationKey>".
+//
+// The official CLI mints a fresh session id (uuidv7) per pi SessionManager —
+// one per logical conversation, never one per account forever
+// (pi/packages/coding-agent/src/core/session-manager.ts createSessionId).
+// Upstream enforces the same shape with a per-session unofficial-client
+// counter: a single permanent session id accumulates strikes (first a soft
+// notice body, then a hard 426 `upgrade_required` "unofficial Freepi client")
+// no matter how correct x-client-version/User-Agent are, while a fresh
+// session id is served immediately (live differential probe, 2026-12-27:
+// permanent derived SID 426'd on its 4th request, fresh SID 200'd at once).
+//
+// Deriving (not minting randomly) keeps the previous invariants: the id is a
+// pure function of (account, conversation), so it is stable across turns of
+// the same conversation, across processes, and across restarts — and account
+// A can never present account B's session, which is exactly what upstream's
+// conversation-ownership refusal guards. An empty conversationKey falls back
+// to the account session (stateless single-turn callers).
+func freePiConversationSessionID(apiKey, conversationKey string) string {
+	if conversationKey == "" {
+		return freePiAccountSessionID(apiKey)
+	}
+	name := freePiAccountKey(apiKey) + "\x00conversation\x00" + conversationKey
+	return uuid.NewSHA1(freePiSessionNamespace, []byte(name)).String()
+}
+
 func freePiSessionVariant(apiKey string, step uint64) string {
 	if step == 0 {
 		return freePiAccountSessionID(apiKey)
@@ -146,6 +174,13 @@ func freePiSessionVariant(apiKey string, step uint64) string {
 // failure mode instead of documenting around it.
 func freePiSessionIDFor(apiKey string, _ map[string]any) string {
 	return freePiAccountSessionID(apiKey)
+}
+
+// freePiSessionIDForConversation is freePiSessionIDFor scoped to one logical
+// conversation (see freePiConversationSessionID). Callers with no conversation
+// identity (stateless probes, tests) pass "" and get the account session.
+func freePiSessionIDForConversation(apiKey, conversationKey string) string {
+	return freePiConversationSessionID(apiKey, conversationKey)
 }
 
 func freePiRotatedSessionIDFor(apiKey string, _ map[string]any, step uint64) string {

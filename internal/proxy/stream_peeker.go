@@ -276,6 +276,9 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 	defer p.mu.Unlock()
 
 	if p.committed {
+		if p.ResponseWriter.Header().Get("Content-Type") == "" {
+			p.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		}
 		return p.ResponseWriter.Write(b)
 	}
 
@@ -342,6 +345,9 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 	// Commit before relaying: the peeker's own header map and status code are
 	// only applied there, and every later write short-circuits on `committed`
 	// — one classification per turn, not per frame.
+	if p.header.Get("Content-Type") == "" {
+		p.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	p.commitLocked()
 	return p.ResponseWriter.Write(b)
 }

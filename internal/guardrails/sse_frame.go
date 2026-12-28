@@ -60,7 +60,7 @@ func splitEvent(event []byte) (prefix []byte, fields [][]byte) {
 }
 
 func rebuildEvent(prefix []byte, payload []byte) []byte {
-	out := bytes.NewBuffer(make([]byte, 0, len(prefix)+len(payload)+16))
+	out := bytes.NewBuffer(make([]byte, 0, int64(len(prefix))+int64(len(payload))+16))
 	out.Write(prefix)
 	out.WriteString("data: ")
 	out.Write(payload)

@@ -435,6 +435,11 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							lastErr = ue
 							continue
 						}
+						if h.parkUnentitledCodexAccount(ctx, modelInfo.Provider, modelInfo.Model, connID, ue) {
+							retry.note(ue)
+							lastErr = ue
+							continue
+						}
 						// Same contract as the OpenAI loop: a 410 naming a dead
 						// model is a provider-wide fact, so it is recorded and
 						// the next combo entry is tried (#179). The connection

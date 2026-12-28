@@ -137,7 +137,7 @@ func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Reque
 	}
 	targetURL := strings.TrimRight(base, "/") + "/" + url.PathEscape(voiceId) + "?output_format=" + url.QueryEscape(out.param)
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, strings.NewReader(string(payloadBytes)))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, strings.NewReader(string(payloadBytes)))
 	if err != nil {
 		return http.StatusInternalServerError, "failed to create elevenlabs tts request", false, false
 	}

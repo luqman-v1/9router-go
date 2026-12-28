@@ -69,7 +69,7 @@ func DetectLoops(tools []ToolCallItem, lastError string) []LoopFinding {
 			findings = append(findings, LoopFinding{
 				Rule:     "consecutive_tool",
 				Severity: SeverityCritical,
-				Message:  fmt.Sprintf("Stuck loop: \"%s\" called with identical arguments %d times in a row", name, length),
+				Message:  fmt.Sprintf("Stuck loop: %q called with identical arguments %d times in a row", name, length),
 				Tool:     name,
 				Count:    length,
 			})
@@ -152,7 +152,7 @@ func DetectLoops(tools []ToolCallItem, lastError string) []LoopFinding {
 			findings = append(findings, LoopFinding{
 				Rule:     "repeated_error",
 				Severity: SeverityCritical,
-				Message:  fmt.Sprintf("Error \"%s\" occurred %d times", errSig, count),
+				Message:  fmt.Sprintf("Error %q occurred %d times", errSig, count),
 				Count:    count,
 			})
 		}

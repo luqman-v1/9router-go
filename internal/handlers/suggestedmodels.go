@@ -339,6 +339,8 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 		filter = filterVercelFree
 	case "free-pi":
 		filter = filterFreePi
+	case "openai":
+		filter = filterOpenAICatalog
 	default:
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Unknown filter type")
 		return
@@ -372,7 +374,7 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 	// this most are the Cloudflare-fronted ones: Nous Research's edge answers
 	// the Go default identity with HTTP 403 "Attention Required!", which the
 	// >=400 branch below would report as an empty catalogue.
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, feedURL, nil)
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodGet, feedURL, nil)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
 		return
@@ -419,6 +421,37 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": filter(models)})
 }
 
+// filterOpenAICatalog is the passthrough for providers whose registry
+// modelsFetcher declares type "openai" (atlara, kado, …): their /v1/models
+// feed is already the catalogue the operator should pick from, so every id
+// is suggested verbatim. contextLength rides along only when the feed
+// declares one; feeds without it (kado) still suggest the model and the
+// gateway's capability table supplies the window.
+func filterOpenAICatalog(models []map[string]any) []suggestedModel {
+	out := make([]suggestedModel, 0, len(models))
+	for _, m := range models {
+		id := getString(m, "id")
+		if id == "" {
+			continue
+		}
+		name := getString(m, "name")
+		if name == "" {
+			name = id
+		}
+		row := suggestedModel{ID: id, Name: name}
+		if clen, ok := getFloat(m, "context_length"); ok && clen > 0 {
+			n := int64(clen)
+			row.ContextLength = &n
+		} else if limit, ok := m["limit"].(map[string]any); ok {
+			if clen, ok := getFloat(limit, "context"); ok && clen > 0 {
+				n := int64(clen)
+				row.ContextLength = &n
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
 func filterFreePi(models []map[string]any) []suggestedModel {
 	out := make([]suggestedModel, 0, len(models))
 	for _, m := range models {

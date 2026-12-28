@@ -2,8 +2,6 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +10,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -53,8 +52,7 @@ type persistedLiveCatalog struct {
 // upstream the discovery talks to or the identity it presents.
 func liveCatalogCredentialFingerprint(conn *models.ProviderConnection, connData *shared.ConnectionData) string {
 	seed := conn.ID + "|" + connData.BaseURL + "|" + connData.AccessToken + "|" + connData.APIKey + "|" + liveCatalogRefreshToken(conn)
-	sum := sha256.Sum256([]byte(seed))
-	return hex.EncodeToString(sum[:8])
+	return keyedhash.StableHex([]byte(seed))[:16]
 }
 
 func hasLiveCatalogResolver(providerID string) bool {
@@ -65,7 +63,8 @@ func hasLiveCatalogResolver(providerID string) bool {
 		isCompatibleProviderID(providerID) {
 		return true
 	}
-	return providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID)
+	return codebuddyCatalogProvider(providerID) != "" ||
+		providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID)
 }
 
 func (h *ChatHandler) RefreshLiveCatalogs(ctx context.Context, providerFilter string) (refreshed, failed, skipped int, lastErr error) {
@@ -308,6 +307,13 @@ func (h *ChatHandler) liveCatalogFetcher(conn *models.ProviderConnection, connDa
 		// fetch (upstream resolver parity).
 		return func(ctx context.Context, token string) []LiveModel {
 			return h.fetchQoderLiveCatalog(ctx, conn, connData, token)
+		}
+	case codebuddyCatalogProvider(providerID) != "":
+		// CodeBuddy's product-config payload is the authoritative catalog
+		// (upstream da8c56684): fetched with the connection's credentials and
+		// overlaid onto the caps tables; a failed fetch keeps the snapshot.
+		return func(ctx context.Context, _ string) []LiveModel {
+			return h.fetchCodebuddyLiveCatalog(ctx, conn, connData, providerID)
 		}
 	case providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID):
 		// Providers that publish an OpenAI-style models feed with per-model

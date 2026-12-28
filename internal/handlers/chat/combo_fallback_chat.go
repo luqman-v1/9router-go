@@ -579,6 +579,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 							lastErr = ue
 							continue
 						}
+						if h.parkUnentitledCodexAccount(ctx, modelInfo.Provider, modelInfo.Model, connID, ue) {
+							retry.note(ue)
+							lastErr = ue
+							continue
+						}
 						// A 410 naming a dead model is a routing fact, not an account
 						// fault: every connection to this provider answers the same
 						// way. Record it, then leave this entry for the next combo

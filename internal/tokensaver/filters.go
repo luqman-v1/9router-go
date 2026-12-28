@@ -561,7 +561,7 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		// dropped, so the marker reports the lines that were really lost.
 		head, preserved, tail, dropped := splitForTruncation(lines, headCount, tailCount, f)
 		truncMsg := fmt.Sprintf("... (%d lines truncated by %s)", dropped, f.ID)
-		result := make([]string, 0, len(head)+len(preserved)+len(tail)+1)
+		result := make([]string, 0, int64(len(head))+int64(len(preserved))+int64(len(tail))+1)
 		result = append(result, head...)
 		result = append(result, truncMsg)
 		result = append(result, preserved...)

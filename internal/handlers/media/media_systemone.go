@@ -223,7 +223,7 @@ func (h *MediaHandler) trySystemoneConn(
 		targetURL = strings.Replace(targetURL, "{accountId}", accountID, 1)
 	}
 	targetURL = strings.ReplaceAll(targetURL, "{model}", modelInfo.Model)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
 	if err != nil {
 		return &mediaForwardAttemptErr{status: http.StatusInternalServerError, jsonMsg: "failed to create request", retryable: false}
 	}
@@ -261,7 +261,7 @@ func (h *MediaHandler) trySystemoneConn(
 		// gone, so the retry would make a fresh connection for nobody. A
 		// connection that carries an egress override is never retried direct:
 		// the same credentials would leave from the host's real IP.
-		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
+		directReq, err2 := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
 		if err2 == nil {
 			directReq.Header = req.Header.Clone()
 			resp2, err3 := directHTTPClient.Do(directReq)

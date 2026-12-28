@@ -140,7 +140,7 @@ func (h *MediaHandler) tryGeminiImageConn(
 	baseURL := geminiNativeBaseFrom(connData.BaseURL, providerCfg.BaseURL)
 	targetURL := fmt.Sprintf("%s/models/%s:generateContent", baseURL, url.PathEscape(model))
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return false, fmt.Errorf("create request: %w", err)
 	}

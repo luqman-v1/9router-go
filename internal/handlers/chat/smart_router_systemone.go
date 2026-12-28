@@ -66,7 +66,7 @@ func (h *ChatHandler) querySystemOneRouter(ctx context.Context, targetModel, sta
 	ctx, cancel := context.WithTimeout(ctx, smartRouterTimeout)
 	defer cancel()
 	targetURL := systemoneTargetURL(providerCfg, connData.BaseURL)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}

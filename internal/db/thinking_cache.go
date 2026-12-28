@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -85,14 +86,35 @@ func (r *Repo) sealThinking(v *vault.Vault, value string) (string, error) {
 	return wrapped + "|" + ciphertext, nil
 }
 
-// openThinking reverses sealThinking. A payload without the separator is a
+// sealedThinkingParts identifies a sealed payload by shape rather than by the
+// bare "|" separator alone: plaintext values persisted before a vault was
+// attached (or with no vault at all) may legitimately contain "|", so only two
+// base64 blobs large enough to hold a wrapped DEK and a GCM ciphertext count
+// as sealed.
+func sealedThinkingParts(payload string) (wrapped, ciphertext string, ok bool) {
+	wrapped, ciphertext, ok = strings.Cut(payload, "|")
+	if !ok || wrapped == "" || ciphertext == "" {
+		return "", "", false
+	}
+	w, err := base64.StdEncoding.DecodeString(wrapped)
+	if err != nil || len(w) < 28 {
+		return "", "", false
+	}
+	c, err := base64.StdEncoding.DecodeString(ciphertext)
+	if err != nil || len(c) < 28 {
+		return "", "", false
+	}
+	return wrapped, ciphertext, true
+}
+
+// openThinking reverses sealThinking. A payload without the sealed shape is a
 // plaintext row (no vault at write time) and passes through.
 func openThinking(v *vault.Vault, payload string) (string, error) {
-	wrapped, ciphertext, ok := strings.Cut(payload, "|")
+	wrapped, ciphertext, ok := sealedThinkingParts(payload)
 	if !ok {
 		return payload, nil
 	}
-	if v == nil {
+	if v == nil || !v.Enabled() {
 		return "", vault.ErrDisabled
 	}
 	value, err := v.Open(wrapped, ciphertext)
