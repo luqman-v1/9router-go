@@ -258,6 +258,28 @@ jobs:
 
           echo "changelog fragment present."
 
+  sanitation:
+    name: Sanitation law (§10)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The three-dot diff needs a merge base; depth-1 would not have one.
+          fetch-depth: 0
+
+      - name: Fetch the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags origin "${BASE_REF}"
+
+      - name: Run the sanitation check
+        env:
+          # A reviewed exception (test-heavy, single concern) can raise the
+          # 300-line wall here or locally via SANITATION_MAX_LINES.
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/sanitation-check.sh "$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+
   test:
     runs-on: ubuntu-latest
     steps:

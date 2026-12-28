@@ -72,7 +72,7 @@ GOAMD64 ?= v1
 export CGO_ENABLED
 export GOAMD64
 
-.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check dep-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
+.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check dep-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size sanitation
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
 #
@@ -436,6 +436,10 @@ wiki-serve: wiki-build
 ## audit-file-size — report code files above THRESHOLD LOC (non-blocking review signal)
 audit-file-size:
 	@python3 scripts/audit-file-size.py --threshold $(or $(THRESHOLD),500) --exemptions .github/file-size-exemptions.txt
+
+## sanitation — enforce §10 Sanitation Law on the PR diff (poteto-mode + no-comments)
+sanitation:
+	@scripts/sanitation-check.sh
 
 ## clean — remove build artifacts
 clean:
