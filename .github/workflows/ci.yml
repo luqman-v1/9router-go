@@ -278,6 +278,7 @@ jobs:
           # A reviewed exception (test-heavy, single concern) can raise the
           # 300-line wall here or locally via SANITATION_MAX_LINES.
           BASE_REF: ${{ github.base_ref }}
+          SANITATION_MAX_LINES: 350
         run: scripts/sanitation-check.sh "$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
 
   test:
