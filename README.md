@@ -10,6 +10,8 @@
 
 **Connect Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw... to 150+ AI providers & 1000+ models — no Node.js needed at runtime.**
 
+**9router-go is a self-hosted LLM gateway and AI router in one Go binary:** it listens on `http://localhost:20130/v1`, translates between OpenAI and Claude formats, and fails over across subscription, cheap and free providers.
+
 > **Provider and model counts are computed, not typed by hand:** `go run ./scripts/count-catalog` prints the current numbers straight from the catalog in `internal/providers`. Full documentation: [**9router-go Wiki**](https://luqman-v1.github.io/9router-go/) (`?q=` search on every page).
 
 [![CI](https://github.com/luqman-v1/9router-go/actions/workflows/ci.yml/badge.svg)](https://github.com/luqman-v1/9router-go/actions/workflows/ci.yml)
@@ -502,6 +504,29 @@ Repository references:
 - [`ROADMAP.md`](ROADMAP.md) — proposals only, not current behavior
 - [`CHANGELOG.md`](CHANGELOG.md) — release history (Go **v1.9.17**, upstream baseline `decolua/9router`). Work merged since the last tag lives in [`.changes/`](.changes/) and is folded in at the next release; the dashboard's changelog modal shows both. Check what you are running with `9router-go version`.
 - [`docs/TELEGRAM_RELEASE_NOTIFICATIONS.md`](docs/TELEGRAM_RELEASE_NOTIFICATIONS.md) — one-time setup for the release notice posted to Telegram
+
+## ❓ FAQ
+
+**What is 9router-go?**
+9router-go is a self-hosted LLM gateway and AI router in one Go binary: it listens on `http://localhost:20130/v1` and routes Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw and any OpenAI- or Anthropic-compatible tool across 150+ AI providers and 1000+ models, with automatic fallback from subscription to cheap to free models.
+
+**Is 9router-go free?**
+Yes — MIT licensed and self-hosted. You run one binary on your own machine or server.
+
+**Does 9router-go need Node.js?**
+No. One Go binary serves the proxy APIs and the embedded Svelte dashboard; the original 9Router needs a Node.js runtime.
+
+**Which tools work with 9router-go?**
+Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw, and any OpenAI- or Anthropic-compatible CLI. Point the tool at `http://localhost:20130/v1`.
+
+**How is 9router-go different from 9Router?**
+Same idea and the same SQLite database format (`DATA_DIR/db/data.sqlite`), minus the Node.js runtime: one binary, CGO-free, embedded dashboard.
+
+**How much can 9router-go save?**
+The RTK token saver auto-compresses `tool_result` content for 20–40% token savings, and auto-fallback keeps you coding when a quota or rate limit runs out.
+
+**Which platforms does 9router-go run on?**
+Linux, macOS, Windows, Raspberry Pi (linux-arm64) and Docker — plus a no-AVX build for older x86 CPUs.
 
 ## Credits
 
