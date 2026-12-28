@@ -14,6 +14,10 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 
+## Sanitation Law
+
+Every PR in this repository must be **sanitary** — minimal diff, no needless comments, no speculative code, no unrequested abstractions. It combines `/pstack:poteto-mode` (laziness protocol: smallest change, subtract before add) and `/pstack:no-comments` (Comment Sicko: kill needless comments). The full rule, the enforceable `make sanitation` check, and the PR-body requirements live in `AGENTS.md §10`. Run `make sanitation` before opening a PR.
+
 <!-- rtk-instructions v2 -->
 # RTK (Rust Token Killer) - Token-Optimized Commands
 
