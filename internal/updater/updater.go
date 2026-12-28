@@ -153,7 +153,9 @@ var githubReleasesAPI = lo.CoalesceOrEmpty(os.Getenv("UPSTREAM_API_BASE"), "http
 // feed answers a DIFFERENT version, the manual update still installs the
 // manifest's. The feed fills only what the pin lacks — the digest, and only
 // for that same version, since another version's digest verifies a different
-// binary.
+// binary. The same-version fill also takes the feed's asset URL, because the
+// digest is verified against the bytes at that URL and version.json names the
+// release page, whose HTML hashes to nothing like the asset (#3153).
 func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 	updateURL := lo.CoalesceOrEmpty(os.Getenv("UPDATE_URL"), DefaultUpdateURL)
 	repo := lo.CoalesceOrEmpty(os.Getenv("UPDATE_REPO"), DefaultGitHubRepo)
@@ -209,9 +211,11 @@ func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 		if info != nil && info.HasUpdate {
 			if ghInfo.LatestVersion == info.LatestVersion {
 				info.SHA256 = ghInfo.SHA256
-				if info.DownloadURL == "" {
-					info.DownloadURL = ghInfo.DownloadURL
-				}
+				// The digest verifies the bytes at DownloadURL, so the fill
+				// takes the feed's platform asset URL too: version.json
+				// names the release page (`…/releases/latest`), whose HTML
+				// can never hash to the asset digest (#3153).
+				info.DownloadURL = ghInfo.DownloadURL
 			}
 			log.Debug("updater", "manifest pin wins over release feed", "pinned", info.LatestVersion, "feed", ghInfo.LatestVersion)
 			cacheUpdateInfo(info)
