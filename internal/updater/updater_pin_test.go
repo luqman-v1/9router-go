@@ -5,6 +5,7 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -176,5 +177,75 @@ func TestCheckUpdate_ReleaseFeedAnswersWhenManifestAbsent(t *testing.T) {
 	}
 	if info.LatestVersion != "1.9.21" || info.Source != "github_releases" {
 		t.Errorf("unpinned feed answer = %+v, want 1.9.21 from github_releases", info)
+	}
+}
+
+// #3153: version.json names the release PAGE (`.../releases/latest`), so the
+// same-version digest fill must also take the feed's platform asset URL —
+// hashing the page's HTML can never match the asset digest.
+func TestCheckUpdate_ManifestPinTakesFeedAssetURLForSameVersionDigest(t *testing.T) {
+	payload := bytes.Repeat([]byte("PAGE_URL_BINARY_PAYLOAD"), 200)
+	digest := ComputeSHA256(payload)
+	assetName := platformBinaryAsset()
+
+	previousVersion := CurrentVersion
+	previousAPI := githubReleasesAPI
+	t.Cleanup(func() {
+		CurrentVersion = previousVersion
+		githubReleasesAPI = previousAPI
+	})
+	CurrentVersion = "1.9.20"
+
+	var base string
+	server := releaseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/version.json":
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"downloadUrl":   base + "releases/latest",
+				"latestVersion": "1.9.21",
+			})
+		case r.URL.Path == "/repos/owner/repo/releases/latest":
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"tag_name": "v1.9.21",
+				"assets": []map[string]any{
+					{"name": assetName, "browser_download_url": base + assetName},
+					{"name": checksumsAssetName, "browser_download_url": base + checksumsAssetName},
+				},
+			})
+		case r.URL.Path == "/"+assetName:
+			_, _ = w.Write(payload)
+		case strings.HasSuffix(r.URL.Path, "/"+checksumsAssetName):
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprintf(w, "%s  %s\n", digest, assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	base = server.URL + "/"
+
+	githubReleasesAPI = server.URL + "/repos/%s/releases/latest"
+	t.Setenv("UPDATE_URL", server.URL+"/version.json")
+	t.Setenv("UPDATE_REPO", "owner/repo")
+
+	info, err := CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("CheckUpdate failed: %v", err)
+	}
+	if info.DownloadURL != base+assetName {
+		t.Errorf("DownloadURL = %q, want the feed's platform asset %q — the digest verifies bytes at the feed's URL, not the manifest's release page", info.DownloadURL, base+assetName)
+	}
+	resp, err := http.Get(info.DownloadURL)
+	if err != nil {
+		t.Fatalf("fetch %s: %v", info.DownloadURL, err)
+	}
+	defer resp.Body.Close()
+	downloaded, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read download: %v", err)
+	}
+	if got := ComputeSHA256(downloaded); got != info.SHA256 {
+		t.Errorf("bytes at DownloadURL hash to %s, digest is %s — the updater would refuse this install", got, info.SHA256)
 	}
 }
