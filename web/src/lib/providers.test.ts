@@ -220,6 +220,7 @@ describe('providers & media separation', () => {
       atlara: true,
       hopscotch: true,
       scrokroad: true,
+      trustedrouter: true,
     }
     const missing = PROVIDER_CATALOG.filter(
       (p) => !shared[p.id] && !assets.has(`${p.id}.png`) && !assets.has(`${p.id}.svg`)

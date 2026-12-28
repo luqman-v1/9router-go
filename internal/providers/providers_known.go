@@ -1347,6 +1347,16 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme:     "bearer",
 		ThinkingFormat: "openai",
 	},
+	// TrustedRouter - OpenAI-compatible gateway in front of many model makers
+	// (https://trustedrouter.com/docs). Like openrouter it takes OpenAI-style
+	// reasoning_effort across vendors, so thinking never switches to a vendor's
+	// native field.
+	"trustedrouter": {
+		BaseURL:        "https://api.trustedrouter.com/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "openai",
+	},
 	// Scrokroad - OpenAI-compatible API for open-weight models (https://scrokroad.com/docs).
 	"scrokroad": {
 		BaseURL:    "https://api.scrokroad.com/v1/chat/completions",
