@@ -77,6 +77,9 @@ func TestCatalogSweepNoFloorWhereSourceExists(t *testing.T) {
 		{"nvidia", "z-ai/glm-5.2", 1000000},
 		{"tokenrouter", "z-ai/glm-5.2", 1000000},
 		{"freebuff", "z-ai/glm-5.2", 1000000},
+		// Kado: vendor-published 128K window (kado.so docs). The /v1/models
+		// feed carries no context_length, so the static row is the source.
+		{"kado", "kado", 128000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider+"/"+tt.model, func(t *testing.T) {

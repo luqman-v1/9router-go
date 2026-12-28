@@ -2,8 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"sort"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlers/chat"
+	"9router/proxy/internal/keyedhash"
 )
 
 // Claude usage fetcher — port of open-sse/services/usage/claude.js
@@ -58,8 +57,7 @@ var (
 )
 
 func claudeUsageKey(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
+	return keyedhash.Hex([]byte(token))
 }
 
 func claudeUsageLookup(key string, now time.Time) (entry claudeUsageEntry, fresh bool) {

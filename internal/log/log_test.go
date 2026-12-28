@@ -45,3 +45,19 @@ func TestJSONLogOutput(t *testing.T) {
 		t.Errorf("expected req_id JSON in output, got: %s", output)
 	}
 }
+
+func TestRedactSecretsMasksCredentialValues(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{`{"msg":"ok"}`, `{"msg":"ok"}`},
+		{`{"apiKey":"abcdef123456","model":"x"}`, `{"apiKey":"***","model":"x"}`},
+		{`authorization=Bearer abcdef1234567890`, `authorization=Bearer ***`},
+		{`password: "hunter2hunter2"`, `password: "***"`},
+	}
+	for _, tc := range cases {
+		if got := redactSecrets(tc.in); got != tc.want {
+			t.Errorf("redactSecrets(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

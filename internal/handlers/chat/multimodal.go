@@ -106,7 +106,7 @@ func (h *ChatHandler) forwardMultimodal(w http.ResponseWriter, r *http.Request, 
 		finalBody = formatXAIVideoPayload(finalBody)
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), "POST", url, strings.NewReader(string(finalBody)))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), "POST", url, strings.NewReader(string(finalBody)))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("create request: %v", err))
 		return
@@ -192,7 +192,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 	}
 
 	url := multimodalPath(ctx.providerCfg, "/audio/transcriptions")
-	req, err := http.NewRequestWithContext(r.Context(), "POST", url, bytes.NewReader(body))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), "POST", url, bytes.NewReader(body))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("create request: %v", err))
 		return

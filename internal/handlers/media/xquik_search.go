@@ -147,7 +147,7 @@ func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request
 		qp.Set("language", language)
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, baseURL+"?"+qp.Encode(), nil)
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodGet, baseURL+"?"+qp.Encode(), nil)
 	if err != nil {
 		return searchError(http.StatusBadGateway, fmt.Sprintf("create Xquik request: %v", err))
 	}
@@ -165,7 +165,7 @@ func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request
 	upstreamStart := time.Now()
 	resp, err := client.Do(req)
 	if err != nil && r.Context().Err() == nil {
-		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodGet, baseURL+"?"+qp.Encode(), nil)
+		directReq, err2 := handlerutil.NewOutboundRequest(r.Context(), http.MethodGet, baseURL+"?"+qp.Encode(), nil)
 		if err2 == nil {
 			directReq.Header = req.Header.Clone()
 			if resp2, err3 := directHTTPClient.Do(directReq); err3 == nil {

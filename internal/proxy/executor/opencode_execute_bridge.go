@@ -141,6 +141,9 @@ func NewOpenCodeExecuteBridgeWriter(w http.ResponseWriter) http.ResponseWriter {
 func pendingKey(choiceIndex, callIndex int) int { return choiceIndex*10000 + callIndex }
 
 func (w *openCodeExecuteBridgeWriter) Write(p []byte) (int, error) {
+	if w.ResponseWriter.Header().Get("Content-Type") == "" {
+		w.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	if w.streamPassthrough {
 		return w.ResponseWriter.Write(p)
 	}
@@ -330,6 +333,9 @@ func (w *openCodeExecuteBridgeWriter) raw(line string) error {
 		return nil
 	}
 	w.frameWrote = true
+	if w.ResponseWriter.Header().Get("Content-Type") == "" {
+		w.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	_, err := w.ResponseWriter.Write([]byte(line))
 	w.noteTrailing(line)
 	return err

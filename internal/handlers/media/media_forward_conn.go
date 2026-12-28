@@ -93,6 +93,9 @@ func (e *mediaForwardAttemptErr) write(w http.ResponseWriter) {
 		if e.headers != nil {
 			copyUpstreamHeaders(w.Header(), e.headers)
 		}
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", http.DetectContentType(e.rawBody))
+		}
 		w.WriteHeader(e.status)
 		_, _ = w.Write(e.rawBody)
 		return

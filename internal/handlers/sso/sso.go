@@ -221,7 +221,7 @@ func fetchDiscovery(ctx context.Context, issuerURL string) (*discoveryDocument, 
 		ctx = context.Background()
 	}
 	discoveryURL := strings.TrimRight(strings.TrimSpace(issuerURL), "/") + discoveryPath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load OIDC discovery document from %s", discoveryURL)
 	}

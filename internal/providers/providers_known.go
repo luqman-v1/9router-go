@@ -275,6 +275,9 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:    "https://api.perplexity.ai/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
+		StaticHeaders: map[string]string{
+			"X-Pplx-Integration": "9router-go",
+		},
 	},
 	"xai": {
 		BaseURL:    "https://api.x.ai/v1/chat/completions",
@@ -632,6 +635,9 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "openai-responses",
+		StaticHeaders: map[string]string{
+			"X-Pplx-Integration": "9router-go",
+		},
 	},
 	"commandcode-go": {
 		// The CLI's own generate lane, reached with the API key the OAuth
@@ -1309,6 +1315,17 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:    "https://api.atlara.ai/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
+	},
+	// Kado - free OpenAI-compatible inference funded by contextual sponsored
+	// offers (https://kado.so). Commercial keys require a stable per-user
+	// safety_identifier in the body; the chat handler stamps it per request
+	// (see EnsureKadoSafetyIdentifier) because a client body never carries
+	// one and Kado answers 400 without it.
+	"kado": {
+		BaseURL:        "https://api.kado.so/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "openai",
 	},
 	// Hopscotch - OpenAI-compatible LLM router (https://hopscotchlabs.ai).
 	"hopscotch": {

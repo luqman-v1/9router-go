@@ -275,7 +275,7 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 		return fmt.Errorf("no ElevenLabs speech-to-text endpoint configured")
 	}
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, sttURL, bytes.NewReader(reqBody.Bytes()))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, sttURL, bytes.NewReader(reqBody.Bytes()))
 	if err != nil {
 		return fmt.Errorf("create elevenlabs stt request: %w", err)
 	}

@@ -59,7 +59,7 @@ func MergeAnthropicBeta(values ...string) string {
 // header map is shared by every request, so a request-scoped change has to
 // copy rather than mutate — the same reason WithoutBetaFlag copies.
 func WithHeader(headers map[string]string, key, value string) map[string]string {
-	res := make(map[string]string, len(headers)+1)
+	res := make(map[string]string, int64(len(headers))+1)
 	for k, v := range headers {
 		res[k] = v
 	}
@@ -104,7 +104,7 @@ func ApplyHeaderOverrides(headers, overrides map[string]string) map[string]strin
 	if len(overrides) == 0 {
 		return headers
 	}
-	res := make(map[string]string, len(headers)+len(overrides))
+	res := make(map[string]string, int64(len(headers))+int64(len(overrides)))
 	for k, v := range headers {
 		res[k] = v
 	}
@@ -132,7 +132,7 @@ func ApplyHeaderOverrides(headers, overrides map[string]string) map[string]strin
 // "anthropic-beta" left beside "Anthropic-Beta" can silently discard the flags
 // merged into the other one — including every flag the client asked for.
 func WithAnthropicBeta(headers map[string]string, value string) map[string]string {
-	res := make(map[string]string, len(headers)+1)
+	res := make(map[string]string, int64(len(headers))+1)
 	for k, v := range headers {
 		if strings.EqualFold(k, "Anthropic-Beta") {
 			continue

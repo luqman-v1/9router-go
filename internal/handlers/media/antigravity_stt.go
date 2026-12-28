@@ -233,7 +233,7 @@ func (h *MediaHandler) tryAntigravitySTTConn(w http.ResponseWriter, r *http.Requ
 	}
 	targetURL := fmt.Sprintf("%s/v1internal:generateContent", baseURL)
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(wrappedReq))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(wrappedReq))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}

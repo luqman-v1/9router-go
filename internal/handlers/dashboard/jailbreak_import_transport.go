@@ -11,6 +11,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/handlerutil"
 )
 
 const githubETagCacheMax = 4096
@@ -199,7 +201,7 @@ func (imp *jailbreakImporter) fetchText(ctx context.Context, u string, limit int
 }
 
 func (imp *jailbreakImporter) fetchBytes(ctx context.Context, u string, limit int64) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, "", err
 	}

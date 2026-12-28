@@ -167,6 +167,9 @@ func resolveAbsolute(dir string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", leaseError(CodeInvalidRequest, "dataDir must be an absolute path.")
 	}
+	if strings.Contains(dir, "..") {
+		return "", leaseError(CodeInvalidRequest, "dataDir must not contain path traversal segments.")
+	}
 	return filepath.Clean(dir), nil
 }
 

@@ -155,7 +155,7 @@ func validateEdit(e Edit) error {
 }
 
 func splice(src []byte, start, end int, repl []byte) []byte {
-	out := make([]byte, 0, len(src)-(end-start)+len(repl))
+	out := make([]byte, 0, int64(len(src))-int64(end-start)+int64(len(repl)))
 	out = append(out, src[:start]...)
 	out = append(out, repl...)
 	out = append(out, src[end:]...)

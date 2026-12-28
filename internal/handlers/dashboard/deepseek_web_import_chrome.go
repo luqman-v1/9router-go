@@ -31,7 +31,12 @@ func (h *DashboardHandler) HandleDeepSeekWebImportChrome(w http.ResponseWriter, 
 	ctx, cancel := context.WithTimeout(r.Context(), deepSeekImportTimeout)
 	defer cancel()
 
-	dbPath, err := browserCookiesFindDB(strings.TrimSpace(request.Profile))
+	profileHint := strings.TrimSpace(request.Profile)
+	if strings.Contains(profileHint, "..") {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "profile must not contain path traversal segments")
+		return
+	}
+	dbPath, err := browserCookiesFindDB(profileHint)
 	if err != nil {
 		log.Warn("deepseek-web", "no browser cookie database was found", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusNotFound, err.Error())

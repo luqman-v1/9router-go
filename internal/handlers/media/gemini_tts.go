@@ -152,7 +152,7 @@ func (h *MediaHandler) tryGeminiTTSConn(w http.ResponseWriter, r *http.Request, 
 	baseURL := geminiNativeBaseFrom(connData.BaseURL, providerCfg.BaseURL)
 	targetURL := fmt.Sprintf("%s/models/%s:generateContent", baseURL, url.PathEscape(modelID))
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return http.StatusInternalServerError, "failed to create gemini tts request", false, false
 	}

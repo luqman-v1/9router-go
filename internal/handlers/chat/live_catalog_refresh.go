@@ -2,8 +2,6 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +10,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
+	"9router/proxy/internal/keyedhash"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -53,8 +52,7 @@ type persistedLiveCatalog struct {
 // upstream the discovery talks to or the identity it presents.
 func liveCatalogCredentialFingerprint(conn *models.ProviderConnection, connData *shared.ConnectionData) string {
 	seed := conn.ID + "|" + connData.BaseURL + "|" + connData.AccessToken + "|" + connData.APIKey + "|" + liveCatalogRefreshToken(conn)
-	sum := sha256.Sum256([]byte(seed))
-	return hex.EncodeToString(sum[:8])
+	return keyedhash.StableHex([]byte(seed))[:16]
 }
 
 func hasLiveCatalogResolver(providerID string) bool {

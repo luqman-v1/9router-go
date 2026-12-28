@@ -44,6 +44,9 @@ func NewToolNameRestoringWriter(w http.ResponseWriter, toolNameMap map[string]st
 
 func (w *toolNameRestoringWriter) Write(p []byte) (int, error) {
 	restored := translator.RestoreToolNamesInPayload(p, w.toolNameMap)
+	if w.ResponseWriter.Header().Get("Content-Type") == "" {
+		w.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	if _, err := w.ResponseWriter.Write(restored); err != nil {
 		return 0, err
 	}
