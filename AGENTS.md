@@ -1028,7 +1028,8 @@ e2e gate (§6.H) and the weight/first-paint numbers (§6.F–G).
   contract; that is a recording, not verification.
 - A PR cut from `dev` drags unrelated commits; a file absent from `main` blocks
   the PR instead of widening the base.
-- A registry entry added without its wiki mention fails `tools/sitegen`; the baseline may only shrink.
+- A registry entry added without its wiki mention fails `tools/sitegen`; the
+  baseline may only shrink.
 
 ---
 
@@ -1059,8 +1060,8 @@ scripts/sanitation-check.sh <base>       # diffs against an explicit base
 It checks:
 
 - **No `CHANGELOG.md` hunk in a PR diff** (§7.6). Per-PR entries live in `.changes/<pr-number>-<slug>.md`, never in `CHANGELOG.md`.
-- **Diff size stays small** — one responsibility per PR, additions + deletions under ~300 lines.
-- **No commented-out code corpses added** in the diff (§10.1.6).
+- **Diff size stays small** — one responsibility per PR, additions + deletions of more than 300 lines fail the check (CI included). A reviewed PR that legitimately needs more (test-heavy, single concern) sets `SANITATION_MAX_LINES=<n>`.
+- **No commented-out code corpses added** in the diff (§10.1.6) — a subset: the check flags block-comment opener forms (`/* if …`) only, not every corpse.
 
 Comments survive only as `why` the code cannot show, a doc comment on a public API, or a `// ponytail:` ceiling note. Run Comment Sicko (`/pstack:no-comments`) on the diff before review; anything it flags that is not a proven keep-list exception is removed.
 
