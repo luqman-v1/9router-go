@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -247,5 +249,26 @@ func TestCheckUpdate_ManifestPinTakesFeedAssetURLForSameVersionDigest(t *testing
 	}
 	if got := ComputeSHA256(downloaded); got != info.SHA256 {
 		t.Errorf("bytes at DownloadURL hash to %s, digest is %s — the updater would refuse this install", got, info.SHA256)
+	}
+}
+
+// Pre-1.9.22 clients keep a manifest-supplied downloadUrl verbatim when the
+// release feed fills the digest (#3155 only fixes clients that already carry
+// it), so a version.json downloadUrl naming the release page makes
+// `9router-go update` hash the page HTML and fail with SHA256 mismatch. The
+// manifest carries no downloadUrl; the feed supplies the platform asset URL.
+func TestVersionJSONLeavesDownloadURLToReleaseFeed(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "version.json"))
+	if err != nil {
+		t.Fatalf("read version.json: %v", err)
+	}
+	var manifest struct {
+		DownloadURL string `json:"downloadUrl"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("parse version.json: %v", err)
+	}
+	if manifest.DownloadURL != "" {
+		t.Errorf("version.json downloadUrl = %q, want empty: old clients install it verbatim and hash the page HTML", manifest.DownloadURL)
 	}
 }

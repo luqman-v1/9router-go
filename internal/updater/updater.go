@@ -143,19 +143,22 @@ var githubReleasesAPI = lo.CoalesceOrEmpty(os.Getenv("UPSTREAM_API_BASE"), "http
 // actually produce an installable update. Since #72 made the digest mandatory,
 // a manifest that carries no sha256 is a dead end: PerformSelfUpdate refuses
 // every install that reaches it, and the fallback that CAN fill the digest from
-// the release's SHA256SUMS.txt would never run. version.json ships exactly
-// three keys — downloadUrl, latestVersion, releaseNotes — so taking it on trust
-// made the checksum path unreachable in production and broke `9router-go
-// update` outright. A manifest without a digest therefore falls through to
-// the GitHub Releases API, and its version metadata is used only if that fails too.
+// the release's SHA256SUMS.txt would never run. version.json ships only
+// latestVersion and releaseNotes — no downloadUrl, since a single URL cannot
+// name a per-platform asset and pre-1.9.22 clients install it verbatim — so
+// taking it on trust made the checksum path unreachable in production and
+// broke `9router-go update` outright. A manifest without a digest therefore
+// falls through to the GitHub Releases API, and its version metadata is used
+// only if that fails too.
 //
 // The version a manifest advertises is a pin, not a hint (opt85): when the
 // feed answers a DIFFERENT version, the manual update still installs the
 // manifest's. The feed fills only what the pin lacks — the digest, and only
 // for that same version, since another version's digest verifies a different
 // binary. The same-version fill also takes the feed's asset URL, because the
-// digest is verified against the bytes at that URL and version.json names the
-// release page, whose HTML hashes to nothing like the asset (#3153).
+// digest is verified against the bytes at that URL and a manifest's own URL
+// may name the release page, whose HTML hashes to nothing like the asset
+// (#3153).
 func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 	updateURL := lo.CoalesceOrEmpty(os.Getenv("UPDATE_URL"), DefaultUpdateURL)
 	repo := lo.CoalesceOrEmpty(os.Getenv("UPDATE_REPO"), DefaultGitHubRepo)
