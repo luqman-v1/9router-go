@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
+  import { SvelteSet } from 'svelte/reactivity'
   import {
     api,
     normalizeLastError,
@@ -44,6 +45,7 @@
     isAuthorizingFreebuff: boolean
     freebuffSessions: Record<string, FreebuffSessionStatusResponse>
     onRefresh: () => void
+    onToggleConnection: (id: string) => Promise<void>
     onAddOAuth: () => void
     onAddKey: () => void
     onFreebuffAuthorize: () => void
@@ -72,6 +74,7 @@
     isAuthorizingFreebuff,
     freebuffSessions,
     onRefresh,
+    onToggleConnection,
     onAddOAuth,
     onAddKey,
     onFreebuffAuthorize,
@@ -170,6 +173,7 @@ let supportsReconnect = $derived(
   }
 
 
+  const savingIds = new SvelteSet<string>()
   onMount(() => {
     const timer = setInterval(() => {
       currentTime = Date.now()
@@ -538,11 +542,15 @@ let supportsReconnect = $derived(
 
   // Single connection toggling & deleting
   async function toggleConnectionActive(conn: ProviderConnection) {
+    const id = conn.id
+    if (savingIds.has(id)) return
+    savingIds.add(id)
     try {
-      await api.updateConnection(conn.id, { isActive: conn.isActive === 1 ? 0 : 1 })
-      onRefresh()
+      await onToggleConnection(id)
     } catch (err) {
       alert(`Toggle failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      savingIds.delete(id)
     }
   }
 
@@ -1307,6 +1315,8 @@ let supportsReconnect = $derived(
                       role="switch"
                       aria-label="Toggle connection active"
                       aria-checked={isConnActive}
+                      aria-busy={savingIds.has(conn.id)}
+                      disabled={savingIds.has(conn.id)}
                       onclick={() => toggleConnectionActive(conn)}
                       class="relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isConnActive ? 'bg-brand-500' : 'bg-surface-3'} w-8 h-4"
                     >
