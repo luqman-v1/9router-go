@@ -26,7 +26,9 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 		if c == nil {
 			continue
 		}
-		sanitized = append(sanitized, sanitizeProviderConnection(c))
+		row := sanitizeProviderConnection(c)
+		row["usageEligible"] = isUsageEligibleConnection(c)
+		sanitized = append(sanitized, row)
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, sanitized)
 }

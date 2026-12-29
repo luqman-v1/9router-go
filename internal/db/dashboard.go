@@ -62,12 +62,19 @@ func (r *Repo) DeleteProviderConnection(id string) error {
 
 func (r *Repo) SetConnectionStatus(id string, isActive bool) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := r.db.Exec(
+	result, err := r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET isActive = ?, updatedAt = ? WHERE id = ?`,
 		isActive, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("set connection status %s: %w", id, err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
 	}
 	return nil
 }

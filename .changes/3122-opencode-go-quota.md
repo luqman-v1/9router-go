@@ -1,0 +1,4 @@
+### feat(usage): track OpenCode Go quota in the dashboard
+
+- Add OpenCode Go to the quota tracker using the current key-authenticated `/inference/go/v1/usage` endpoint from merged `decolua/9router` commit `7ef6df5615118fcf041aaeb588618e233a8446a6`. API-key and OAuth connections show rolling, weekly, and monthly usage; `EntitlementError` reports the missing subscription accurately.
+- Verification: handler/provider tests and vet passed; `golangci-lint v2.15.0` reported 0 issues; `make build`, `make vet-svelte`, 1335 frontend unit tests, and quota-card E2E passed. The dispatch regression fails on clean base. No live credentials or provider requests were used.
