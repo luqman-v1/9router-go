@@ -1,0 +1,97 @@
+namespace blood_port
+
+test "internal.resilience.semaphore:semaphore_key case 1" {
+    assert internal_resilience_semaphore_semaphore_key("", "", "") == "::direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 2" {
+    assert internal_resilience_semaphore_semaphore_key("", "hello", "") == ":hello:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 3" {
+    assert internal_resilience_semaphore_semaphore_key("", "  padded  ", "") == ":  padded  :direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 4" {
+    assert internal_resilience_semaphore_semaphore_key("", "Café", "") == ":Café:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 5" {
+    assert internal_resilience_semaphore_semaphore_key("a", "a", "") == "a:a:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 6" {
+    assert internal_resilience_semaphore_semaphore_key("a", "a@b", "") == "a:a@b:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 7" {
+    assert internal_resilience_semaphore_semaphore_key("a", "Hello World", "") == "a:Hello World:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 8" {
+    assert internal_resilience_semaphore_semaphore_key("hello", "", "") == "hello::direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 9" {
+    assert internal_resilience_semaphore_semaphore_key("hello", "hello", "") == "hello:hello:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 10" {
+    assert internal_resilience_semaphore_semaphore_key("hello", "  padded  ", "") == "hello:  padded  :direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 11" {
+    assert internal_resilience_semaphore_semaphore_key("hello", "Café", "") == "hello:Café:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 12" {
+    assert internal_resilience_semaphore_semaphore_key("a@b", "a", "") == "a@b:a:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 13" {
+    assert internal_resilience_semaphore_semaphore_key("a@b", "a@b", "") == "a@b:a@b:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 14" {
+    assert internal_resilience_semaphore_semaphore_key("a@b", "Hello World", "") == "a@b:Hello World:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 15" {
+    assert internal_resilience_semaphore_semaphore_key("  padded  ", "", "") == "  padded  ::direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 16" {
+    assert internal_resilience_semaphore_semaphore_key("  padded  ", "hello", "") == "  padded  :hello:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 17" {
+    assert internal_resilience_semaphore_semaphore_key("  padded  ", "  padded  ", "") == "  padded  :  padded  :direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 18" {
+    assert internal_resilience_semaphore_semaphore_key("  padded  ", "Café", "") == "  padded  :Café:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 19" {
+    assert internal_resilience_semaphore_semaphore_key("Hello World", "a", "") == "Hello World:a:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 20" {
+    assert internal_resilience_semaphore_semaphore_key("Hello World", "a@b", "") == "Hello World:a@b:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 21" {
+    assert internal_resilience_semaphore_semaphore_key("Hello World", "Hello World", "") == "Hello World:Hello World:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 22" {
+    assert internal_resilience_semaphore_semaphore_key("Café", "", "") == "Café::direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 23" {
+    assert internal_resilience_semaphore_semaphore_key("Café", "hello", "") == "Café:hello:direct"
+}
+
+test "internal.resilience.semaphore:semaphore_key case 24" {
+    assert internal_resilience_semaphore_semaphore_key("Café", "  padded  ", "") == "Café:  padded  :direct"
+}

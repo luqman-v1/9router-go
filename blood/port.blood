@@ -1,0 +1,6 @@
+namespace blood_port
+
+pub fn internal_resilience_semaphore_semaphore_key(a0: str, a1: str, a2: str) -> str {
+    let proxy_hash = if a2 == "" { "direct" } else { a2 }
+    "${a0}:${a1}:${proxy_hash}"
+}
