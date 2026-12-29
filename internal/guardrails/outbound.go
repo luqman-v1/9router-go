@@ -4,6 +4,7 @@ import (
 	"bytes"
 	json "encoding/json/v2"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -55,6 +56,8 @@ type pendingFrame struct {
 	raw []byte
 	// text is this frame's contribution to the window.
 	text string
+	// slots are text's parts, one per scannable field of the payload.
+	slots []textSlot
 }
 
 // Outbound applies an engine to a streamed response on its way to the client.
@@ -196,6 +199,7 @@ func (o *Outbound) handleEvent(event []byte) error {
 	payload, isData := ssePayload(event)
 	if decoded, ok := decodeOrNil(payload); isData && ok {
 		frame.payload = decoded
+		frame.slots = payloadSlots(decoded)
 		frame.text = joinText(payloadText(decoded))
 		if o.schema != nil {
 			// The schema judges the whole answer at Close, so every frame's
@@ -250,17 +254,12 @@ func (o *Outbound) writeFrames(from, to int) error {
 	if !decision.WasMutated() {
 		return o.writeRawFrames(window)
 	}
-	original := windowText(window)
-	spans := make([]int, len(window))
-	for i, f := range window {
-		spans[i] = len(f.text)
-	}
-	parts := remap(original, decision.Mutated, spans)
+	parts := laneParts(o, window)
 	for i, f := range window {
 		// A frame the redaction did not touch is relayed untouched; only the
 		// one carrying the replacement is re-encoded.
 		frame := f.raw
-		if parts[i] != f.text {
+		if !slices.Equal(parts[i], slotTexts(f)) {
 			frame = rebuildEvent(f.prefix, encodePayload(f.payload, parts[i]))
 		}
 		if err := o.writeFrame(frame); err != nil {
@@ -268,6 +267,50 @@ func (o *Outbound) writeFrames(from, to int) error {
 		}
 	}
 	return nil
+}
+
+// laneParts rewrites each scannable lane of the window on its own, so a
+// replacement found in one field never lands in another field of the same
+// frame. A lane is every slot sharing a key, in window order.
+func laneParts(o *Outbound, window []pendingFrame) [][]string {
+	parts := make([][]string, len(window))
+	var order []string
+	lanes := map[string][][2]int{}
+	for i, f := range window {
+		parts[i] = slotTexts(f)
+		for j, s := range f.slots {
+			if _, seen := lanes[s.key]; !seen {
+				order = append(order, s.key)
+			}
+			lanes[s.key] = append(lanes[s.key], [2]int{i, j})
+		}
+	}
+	for _, key := range order {
+		refs := lanes[key]
+		var original strings.Builder
+		spans := make([]int, len(refs))
+		for n, ref := range refs {
+			text := window[ref[0]].slots[ref[1]].text
+			original.WriteString(text)
+			spans[n] = len(text)
+		}
+		decision := o.scanText(original.String())
+		if !decision.WasMutated() {
+			continue
+		}
+		for n, part := range remap(original.String(), decision.Mutated, spans) {
+			parts[refs[n][0]][refs[n][1]] = part
+		}
+	}
+	return parts
+}
+
+func slotTexts(f pendingFrame) []string {
+	out := make([]string, len(f.slots))
+	for i, s := range f.slots {
+		out[i] = s.text
+	}
+	return out
 }
 
 func (o *Outbound) writeRawFrames(window []pendingFrame) error {
@@ -279,8 +322,8 @@ func (o *Outbound) writeRawFrames(window []pendingFrame) error {
 	return nil
 }
 
-func encodePayload(payload map[string]any, text string) []byte {
-	setPayloadText(payload, []string{text})
+func encodePayload(payload map[string]any, values []string) []byte {
+	setPayloadText(payload, values)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		// A payload that decoded cleanly always re-encodes, so this would be a

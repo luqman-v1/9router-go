@@ -3,6 +3,7 @@ package guardrails
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"strconv"
 	"strings"
 )
 
@@ -78,9 +79,17 @@ func decodePayload(payload []byte) (map[string]any, bool) {
 
 var anthropicDeltaKeys = [...]string{"text", "thinking", "partial_json"}
 
-func payloadText(payload map[string]any) []string {
-	var out []string
-	for _, choice := range sliceOf(payload["choices"]) {
+// textSlot is one scannable string field of a frame. key names the lane the
+// field belongs to, so a rewrite can put each lane's text back in its own
+// field instead of merging every field of a frame into one.
+type textSlot struct {
+	key  string
+	text string
+}
+
+func payloadSlots(payload map[string]any) []textSlot {
+	var out []textSlot
+	for ci, choice := range sliceOf(payload["choices"]) {
 		choiceMap, ok := choice.(map[string]any)
 		if !ok {
 			continue
@@ -89,24 +98,59 @@ func payloadText(payload map[string]any) []string {
 		if !ok {
 			continue
 		}
+		prefix := "choices." + strconv.Itoa(ci)
 		if text, ok := delta["content"].(string); ok {
-			out = append(out, text)
+			out = append(out, textSlot{prefix + ".content", text})
+		}
+		for ti, tc := range sliceOf(delta["tool_calls"]) {
+			tcMap, ok := tc.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, ok := tcMap["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if args, ok := fn["arguments"].(string); ok {
+				out = append(out, textSlot{prefix + ".tool." + toolCallLane(tcMap, ti) + ".arguments", args})
+			}
 		}
 	}
 	if block, ok := payload["content_block"].(map[string]any); ok {
 		if text, ok := block["text"].(string); ok {
-			out = append(out, text)
+			out = append(out, textSlot{"content_block.text", text})
 		}
 	}
 	switch d := payload["delta"].(type) {
 	case string:
-		out = append(out, d)
+		out = append(out, textSlot{"delta", d})
 	case map[string]any:
 		for _, k := range anthropicDeltaKeys {
 			if text, ok := d[k].(string); ok {
-				out = append(out, text)
+				out = append(out, textSlot{"delta." + k, text})
 			}
 		}
+	}
+	if item, ok := payload["item"].(map[string]any); ok {
+		if args, ok := item["arguments"].(string); ok {
+			out = append(out, textSlot{"item.arguments", args})
+		}
+	}
+	return out
+}
+
+func toolCallLane(tc map[string]any, pos int) string {
+	if idx, ok := tc["index"].(float64); ok {
+		return strconv.Itoa(int(idx))
+	}
+	return strconv.Itoa(pos)
+}
+
+func payloadText(payload map[string]any) []string {
+	slots := payloadSlots(payload)
+	out := make([]string, len(slots))
+	for i, s := range slots {
+		out[i] = s.text
 	}
 	return out
 }
@@ -119,7 +163,10 @@ func sliceOf(v any) []any {
 func setPayloadText(payload map[string]any, values []string) {
 	i := 0
 	next := func() string {
-		v := values[i]
+		v := ""
+		if i < len(values) {
+			v = values[i]
+		}
 		i++
 		return v
 	}
@@ -135,6 +182,19 @@ func setPayloadText(payload map[string]any, values []string) {
 		if _, ok := delta["content"].(string); ok {
 			delta["content"] = next()
 		}
+		for _, tc := range sliceOf(delta["tool_calls"]) {
+			tcMap, ok := tc.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, ok := tcMap["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, ok := fn["arguments"].(string); ok {
+				fn["arguments"] = next()
+			}
+		}
 	}
 	if block, ok := payload["content_block"].(map[string]any); ok {
 		if _, ok := block["text"].(string); ok {
@@ -149,6 +209,11 @@ func setPayloadText(payload map[string]any, values []string) {
 			if _, ok := d[k].(string); ok {
 				d[k] = next()
 			}
+		}
+	}
+	if item, ok := payload["item"].(map[string]any); ok {
+		if _, ok := item["arguments"].(string); ok {
+			item["arguments"] = next()
 		}
 	}
 }
