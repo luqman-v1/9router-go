@@ -156,6 +156,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// rows plus the aggregate counts a header badge shows.
 		r.Get("/connections/expiration", h.HandleGetConnectionExpirations)
 		r.Post("/connections", h.HandleCreateConnection)
+		r.Post("/connections/bulk", h.HandleBulkCreateConnections)
 		r.Put("/connections/{id}", h.HandleUpdateConnection)
 		r.Put("/providers/{id}", h.HandleUpdateConnection)
 		r.Delete("/connections/{id}", h.HandleDeleteConnection)
