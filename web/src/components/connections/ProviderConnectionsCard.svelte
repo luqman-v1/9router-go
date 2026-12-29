@@ -1040,6 +1040,8 @@ let supportsReconnect = $derived(
                           <span class="size-1.5 rounded-full bg-red-500"></span>
                           error
                         </span>
+                      {:else if conn.testStatus === 'unknown' && !status}
+                        <span class="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-semibold text-text-muted">unverified</span>
                       {:else}
                         <span
                           class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-green-500/10 text-green-600 dark:text-green-400 px-2 py-0.5 text-[10px]"

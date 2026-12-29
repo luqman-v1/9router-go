@@ -7,7 +7,7 @@
   import { pushEscapeHandler } from '../../lib/ui/escapeStack'
   import { api, type CreateConnectionPayload, type ProxyPool } from '../../api/client'
   import { PROVIDER_CATALOG } from '../../lib/providers'
-  import { planBulkAdd } from '../../lib/bulk-add'
+  import { planBulkAdd, saveBulkConnections, type ImportResult } from '../../lib/bulk-add'
 
   interface Props {
     isOpen: boolean
@@ -68,6 +68,13 @@
   // (connection_probe.go), so persisting 'apikey' here made every cookie
   // provider take the wrong probe path. Both submit paths read this one value.
   let connectionAuthType = $derived(isCompatible ? 'compatible' : isCookie ? 'cookie' : 'apikey')
+  // Providers whose form collects more than a name and key keep the one-by-one path.
+  let supportsBulkSave = $derived(
+    connectionAuthType === 'apikey' && providerAuthType === 'apikey' && !!catalogItem &&
+    !catalogItem.hidden && !catalogItem.noAuth && !catalogItem.authModes?.length && !catalogItem.regions?.length &&
+    !catalogItem.credentialForm && !catalogItem.apiKeyOptionalWith &&
+    !['azure', 'opendesign', 'ollama-local', 'mistral'].includes(providerId)
+  )
   let isOllamaLocal = $derived(providerId === 'ollama-local')
   let isMistral = $derived(providerId === 'mistral')
   let formMistralUsageType = $state<'vibe' | 'api'>('vibe')
@@ -176,7 +183,16 @@
 
   // Bulk state
   let bulkText = $state('')
-  let bulkResult = $state<{ success: number; failed: number } | null>(null)
+  let bulkResult = $state<ImportResult | null>(null)
+  let checkBeforeSave = $state(false)
+  let bulkProgress = $state('')
+  let stopBulk = $state(false)
+  let bulkRunning = $state(false)
+
+  function closeDialog() {
+    if (bulkRunning) stopBulk = true
+    else onClose()
+  }
 
   let bulkPlaceholder = $derived(
     isCloudflareAi
@@ -197,7 +213,7 @@
   // one is dismissed first.
   $effect(() => {
     if (!isOpen) return
-    return pushEscapeHandler(onClose)
+    return pushEscapeHandler(closeDialog)
   })
 
   function resetForm() {
@@ -226,6 +242,9 @@
     saving = false
     bulkText = ''
     bulkResult = null
+    checkBeforeSave = false
+    bulkProgress = ''
+    stopBulk = false
   }
 
   function buildProviderSpecificData(): Record<string, unknown> | undefined {
@@ -563,38 +582,47 @@
   }
 
   async function handleBulkSubmit() {
+    if (saving || bulkRunning) return
     const plan = planBulkAdd(bulkText.split('\n'), existingNames, { isCloudflareAi })
     if (!plan.length) return
+    const provider = providerId
+    const authType = connectionAuthType
+    const ignoreRateLimit = formIgnoreRateLimit
+    const stopped = () => stopBulk || !isOpen || provider !== providerId
+    const report = (n: number) => { bulkProgress = `${n} / ${plan.length}` }
     saving = true
+    bulkRunning = true
+    stopBulk = false
     bulkResult = null
-    let success = 0
-    let failed = 0
-    for (const entry of plan) {
-      try {
-        // Validate each key so bulk-added connections get a real status too.
-        const res = await api.validateProvider({
-          provider: providerId,
-          apiKey: entry.apiKey,
-          ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
-        })
-        await api.createConnection({
-          provider: providerId,
-          authType: connectionAuthType,
-          name: entry.name,
-          apiKey: entry.apiKey,
-          priority: 1,
-          ignoreRateLimit: formIgnoreRateLimit,
-          testStatus: res.supported && res.valid ? 'active' : 'unknown',
-          ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
-        })
-        success += 1
-      } catch {
-        failed += 1
+    report(0)
+    try {
+      if (supportsBulkSave && !checkBeforeSave) {
+        bulkResult = await saveBulkConnections(plan, provider, ignoreRateLimit, api.createConnections, report, stopped)
+      } else {
+        let success = 0
+        let failed = 0
+        for (const { name, apiKey, providerSpecificData } of plan) {
+          if (stopped()) break
+          try {
+            const res = await api.validateProvider({ provider, apiKey, providerSpecificData })
+            await api.createConnection({
+              provider, authType, name, apiKey, priority: 1, ignoreRateLimit, providerSpecificData,
+              testStatus: res.supported && res.valid ? 'active' : 'unknown',
+            })
+            success++
+          } catch {
+            failed++
+          }
+          report(success + failed)
+        }
+        bulkResult = { success, failed, unconfirmed: 0, notSent: plan.length - success - failed }
       }
+      if (bulkResult.success || bulkResult.unconfirmed) onBulkDone?.()
+      if (bulkResult.success === plan.length) bulkText = ''
+    } finally {
+      saving = false
+      bulkRunning = false
     }
-    saving = false
-    bulkResult = { success, failed }
-    if (success > 0) onBulkDone?.()
   }
 </script>
 
@@ -602,7 +630,7 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
       class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
-      onclick={onClose}
+      onclick={closeDialog}
       role="presentation"
     ></div>
     <div class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-md">
@@ -611,7 +639,7 @@
           <div class="hidden md:flex items-center gap-2 mr-4 ml-2">
             <button
               type="button"
-              onclick={onClose}
+              onclick={closeDialog}
               aria-label="Close"
               title="Close"
               class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-all cursor-pointer flex items-center justify-center group/dot"
@@ -627,7 +655,7 @@
         </div>
         <button
           type="button"
-          onclick={onClose}
+          onclick={closeDialog}
           aria-label="Close"
           class="md:hidden p-1.5 rounded-[10px] text-text-muted hover:bg-surface-2 hover:text-text-main transition-colors cursor-pointer"
         >
@@ -641,6 +669,7 @@
         <div class="flex gap-2">
           <Button
             size="sm"
+            disabled={saving}
             variant={mode === 'single' ? 'primary' : 'ghost'}
             onclick={() => {
               mode = 'single'
@@ -649,6 +678,7 @@
           >
           <Button
             size="sm"
+            disabled={saving}
             variant={mode === 'bulk' ? 'primary' : 'ghost'}
             onclick={() => {
               mode = 'bulk'
@@ -672,17 +702,35 @@
               class="w-full rounded border border-accent/30 bg-sidebar p-2 text-sm font-mono resize-y min-h-[140px] text-text-main focus:outline-none focus:ring-1 focus:ring-primary"
               placeholder={bulkPlaceholder}
               bind:value={bulkText}
+              aria-label="Keys to import"
+              disabled={saving}
+              oninput={() => (bulkResult = null)}
             ></textarea>
-            {#if bulkResult}
-              <div class="text-sm font-medium {bulkResult.failed > 0 ? 'text-yellow-400' : 'text-green-400'}">
-                ✓ {bulkResult.success} added{bulkResult.failed > 0 ? `, ✗ ${bulkResult.failed} failed` : ''}
-              </div>
+            {#if supportsBulkSave}
+              <label class="flex items-center gap-2 text-sm text-text-main">
+                <input type="checkbox" bind:checked={checkBeforeSave} disabled={saving} />
+                Check each key with the provider before saving (slower)
+              </label>
+              {#if !checkBeforeSave}
+                <p class="text-xs text-text-muted">Keys are saved enabled and unverified. You can test them in Connections.</p>
+              {/if}
             {/if}
+            <div role="status" class="text-sm font-medium text-text-main">
+              {#if bulkRunning}
+                {stopBulk ? 'Stopping after the current request…' : `Saving ${bulkProgress}`}
+              {:else if bulkResult}
+                {bulkResult.success} added. {bulkResult.failed} failed.
+                {#if bulkResult.notSent}{bulkResult.notSent} not sent.{/if}
+                {#if bulkResult.unconfirmed}{bulkResult.unconfirmed} could not be confirmed. Check the list before retrying.{/if}
+              {/if}
+            </div>
             <div class="flex gap-2">
-              <Button onclick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim()}>
+              <Button onclick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim() || !!bulkResult}>
                 {saving ? 'Adding...' : 'Add All Keys'}
               </Button>
-              <Button onclick={onClose} variant="ghost" fullWidth>Cancel</Button>
+              <Button onclick={closeDialog} variant="ghost" fullWidth disabled={bulkRunning && stopBulk}>
+                {bulkRunning ? 'Stop' : bulkResult ? 'Done' : 'Cancel'}
+              </Button>
             </div>
           </div>
         {:else}
@@ -1312,7 +1360,7 @@
               <Button type="submit" fullWidth disabled={saveDisabled}>
                 {saving ? 'Saving...' : 'Save'}
               </Button>
-              <Button onclick={onClose} variant="ghost" fullWidth>Cancel</Button>
+              <Button onclick={closeDialog} variant="ghost" fullWidth>Cancel</Button>
             </div>
           </form>
         {/if}
