@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
+  import { createQuotaQueue } from './connectionUpdates'
   import {
     api,
     normalizeLastError,
@@ -174,28 +175,48 @@ let supportsReconnect = $derived(
 
 
   const savingIds = new SvelteSet<string>()
-  onMount(() => {
-    const timer = setInterval(() => {
-      currentTime = Date.now()
-    }, 1000)
-    return () => clearInterval(timer)
+  const visibleIds = new SvelteSet<string>()
+  let pageVisible = $state(true)
+  let observer: IntersectionObserver | undefined
+  const quotaQueue = createQuotaQueue(async (id, signal) => {
+    const usage = await api.getConnectionUsage(id, false, signal)
+    if (!signal.aborted && usage && !usage.error) connectionQuotas[id] = usage
   })
 
-  // Quotas belong to the connection list, so the card reads them when the list
-  // changes instead of making the page load carry them.
+  function watchRow(node: HTMLElement, id: string) {
+    observer ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const key = (target as HTMLElement).dataset.connectionId!
+        if (isIntersecting && target.isConnected) visibleIds.add(key)
+        else visibleIds.delete(key)
+      }
+    })
+    node.dataset.connectionId = id
+    observer.observe(node)
+    return { destroy() { observer?.unobserve(node); visibleIds.delete(id) } }
+  }
+
+  onMount(() => {
+    const visibility = () => { pageVisible = !document.hidden }
+    visibility()
+    document.addEventListener('visibilitychange', visibility)
+    const timer = setInterval(() => { if (pageVisible) currentTime = Date.now() }, 1000)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibility)
+      observer?.disconnect()
+      quotaQueue.sync([], new Set())
+    }
+  })
+
   $effect(() => {
     const conns = providerConnections
+    const visible = pageVisible ? [...visibleIds].filter(id => !savingIds.has(id)) : []
+    quotaQueue.sync(conns, new Set(visible))
+    const live = new Set(conns.filter(c => c.usageEligible !== false && c.isActive === 1).map(c => c.id))
     untrack(() => {
-      const live = new Set(conns.map((c) => c.id))
       for (const id of Object.keys(connectionQuotas)) {
         if (!live.has(id)) delete connectionQuotas[id]
-      }
-      for (const c of conns) {
-        api.getConnectionUsage(c.id).then((usage) => {
-          if (usage && !usage.error) {
-            connectionQuotas[c.id] = usage
-          }
-        }).catch(() => {})
       }
     })
   })
@@ -928,7 +949,7 @@ let supportsReconnect = $derived(
                the verdict it returns. -->
           {@const connBadge = badgeFor(status, conn.testStatus, lastErr)}
           {#if tabMatches(conn)}
-          <div class="flex min-w-0 items-stretch">
+          <div class="flex min-w-0 items-stretch" use:watchRow={conn.id}>
             <!-- Multi-select checkbox -->
             <div class="flex shrink-0 items-center pl-1 sm:pl-2">
               <input
