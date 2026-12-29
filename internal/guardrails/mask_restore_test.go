@@ -109,6 +109,130 @@ func TestReversibleMaskRestoreStreamed(t *testing.T) {
 	}
 }
 
+func toolCallArgsFrame(args string) string {
+	return `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"echo_text","arguments":"` + args + `"}}]}}]}` + "\n\n"
+}
+
+func joinedToolCallArgs(t *testing.T, body string) string {
+	t.Helper()
+	var joined strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var frame struct {
+			Choices []struct {
+				Delta struct {
+					ToolCalls []struct {
+						Function struct {
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame); err != nil {
+			t.Fatalf("stream frame did not decode: %v (%s)", err, line)
+		}
+		for _, c := range frame.Choices {
+			for _, tc := range c.Delta.ToolCalls {
+				joined.WriteString(tc.Function.Arguments)
+			}
+		}
+	}
+	return joined.String()
+}
+
+func TestReversibleMaskRestoreStreamedToolCallArguments(t *testing.T) {
+	placeholder := expectPlaceholder("user", "root")
+	runMaskingInbound(t, `{"model":"claude-sonnet","messages":[{"role":"user","content":"login as root now"}]}`)
+
+	rec := httptest.NewRecorder()
+	ctx := handlerutil.WithSessionID(context.Background(), restoreSession)
+	ctx = WithPolicy(ctx, &Policy{Engine: restoreEngine()})
+	out := ApplyOutbound(ctx, rec, FormatOpenAI)
+	if out == nil {
+		t.Fatal("no outbound tap for an enabled policy")
+	}
+	cut := 5
+	out.Write([]byte(toolCallArgsFrame(`{\"text\":\"USER=` + placeholder[:cut])))
+	out.Write([]byte(toolCallArgsFrame(placeholder[cut:] + `\"}`)))
+	out.Close()
+
+	got := joinedToolCallArgs(t, rec.Body.String())
+	if got != `{"text":"USER=root"}` {
+		t.Fatalf("restored original missing from streamed tool-call arguments: %q", got)
+	}
+	if strings.Contains(got, placeholder) {
+		t.Fatalf("placeholder survived in streamed tool-call arguments: %q", got)
+	}
+}
+
+func TestReversibleMaskRestoreStreamedToolCallArgumentsStayInTheSession(t *testing.T) {
+	placeholder := expectPlaceholder("user", "root")
+	runMaskingInbound(t, `{"model":"claude-sonnet","messages":[{"role":"user","content":"login as root now"}]}`)
+
+	rec := httptest.NewRecorder()
+	ctx := handlerutil.WithSessionID(context.Background(), "sess-other")
+	ctx = WithPolicy(ctx, &Policy{Engine: restoreEngine()})
+	out := ApplyOutbound(ctx, rec, FormatOpenAI)
+	if out == nil {
+		t.Fatal("no outbound tap for an enabled policy")
+	}
+	out.Write([]byte(toolCallArgsFrame(`{\"text\":\"USER=` + placeholder + `\"}`)))
+	out.Close()
+
+	got := joinedToolCallArgs(t, rec.Body.String())
+	if !strings.Contains(got, placeholder) {
+		t.Fatalf("placeholder restored for a different session in tool-call arguments: %q", got)
+	}
+}
+
+func TestReversibleMaskRestoreStreamedContentAndToolCallArguments(t *testing.T) {
+	rootPh := expectPlaceholder("user", "root")
+	adminPh := expectPlaceholder("user", "admin")
+	runMaskingInbound(t, `{"model":"claude-sonnet","messages":[{"role":"user","content":"login as root and admin now"}]}`)
+
+	rec := httptest.NewRecorder()
+	ctx := handlerutil.WithSessionID(context.Background(), restoreSession)
+	ctx = WithPolicy(ctx, &Policy{Engine: restoreEngine()})
+	out := ApplyOutbound(ctx, rec, FormatOpenAI)
+	if out == nil {
+		t.Fatal("no outbound tap for an enabled policy")
+	}
+	frame := `data: {"choices":[{"delta":{"content":"hi ` + rootPh + `","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"echo_text","arguments":"{\"text\":\"` + adminPh + `\"}"}}]}}]}` + "\n\n"
+	out.Write([]byte(frame))
+	out.Close()
+
+	var content strings.Builder
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var decoded struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &decoded); err != nil {
+			t.Fatalf("stream frame did not decode: %v (%s)", err, line)
+		}
+		for _, c := range decoded.Choices {
+			content.WriteString(c.Delta.Content)
+		}
+	}
+	if got := content.String(); got != "hi root" {
+		t.Fatalf("content slot = %q, want %q", got, "hi root")
+	}
+	if got := joinedToolCallArgs(t, rec.Body.String()); got != `{"text":"admin"}` {
+		t.Fatalf("tool-call arguments slot = %q, want %q", got, `{"text":"admin"}`)
+	}
+}
+
 func TestReversibleMaskRestoreStaysInTheSession(t *testing.T) {
 	placeholder := expectPlaceholder("user", "root")
 	runMaskingInbound(t, `{"model":"claude-sonnet","messages":[{"role":"user","content":"login as root now"}]}`)
