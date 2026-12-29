@@ -3,14 +3,17 @@ package dashboard
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/vault"
 	"github.com/go-chi/chi/v5"
 )
@@ -185,5 +188,87 @@ func TestBulkCreateConnectionsIdentityAndRollback(t *testing.T) {
 	var total int
 	if err := repo.RawDB().QueryRow(`SELECT COUNT(*) FROM providerConnections`).Scan(&total); err != nil || total != 2 {
 		t.Fatalf("total=%d, err=%v", total, err)
+	}
+}
+
+// Every registered API-key provider either imports as a plain name+key row or
+// is refused, so a provider whose form needs more fields never loses data.
+func TestBulkCreateConnectionsRegisteredProviders(t *testing.T) {
+	repo := bulkTestRepo(t, true)
+	var ids []string
+	var entries []string
+	var want []bool
+	for id, meta := range providers.ProviderRegistry {
+		if meta.AuthType == "apikey" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for i, id := range ids {
+		entries = append(entries, fmt.Sprintf(`{"provider":%q,"name":"Name","apiKey":"synthetic-key-%d"}`, id, i))
+		ok := (bulkConnection{Provider: id, Name: "n", APIKey: "k"}).valid()
+		want = append(want, ok)
+		if refused := map[string]bool{"cloudflare-ai": true, "bedrock": true, "bedrock-xai": true, "azure": true, "opendesign": true, "ollama-local": true, "xiaomi-tokenplan": true, "muse": true, "xiaomi-mimo": true, "selfhosted-embedding": true}; refused[id] && ok {
+			t.Errorf("%s needs more than a name and key", id)
+		}
+	}
+	// Specialized forms are refused when their extra data is missing.
+	entries = append(entries, `{"provider":"cloudflare-ai","name":"CF","apiKey":"synthetic-cf"}`,
+		`{"provider":"cloudflare-ai","name":"CF","apiKey":"synthetic-cf","providerSpecificData":{"accountId":" "}}`,
+		`{"provider":"tokenharbor","name":"Extra","apiKey":"synthetic-extra","providerSpecificData":{"accountId":"a"}}`)
+	want = append(want, false, false, false)
+	var accepted int
+	for _, ok := range want {
+		if ok {
+			accepted++
+		}
+	}
+	if accepted < 20 {
+		t.Fatalf("expected many plain API-key providers, got %d", accepted)
+	}
+	router := setupTestRouter(repo)
+	for start := 0; start < len(entries); start += maxBulkConnections {
+		end := min(start+maxBulkConnections, len(entries))
+		checkBulkResults(t, postConnectionBatch(router, `{"connections":[`+strings.Join(entries[start:end], ",")+`]}`), want[start:end])
+	}
+	var total, plaintext int
+	if err := repo.RawDB().QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN data LIKE '%synthetic-%' OR secretCiphertext = '' THEN 1 ELSE 0 END), 0) FROM providerConnections`).Scan(&total, &plaintext); err != nil || total != accepted || plaintext != 0 {
+		t.Fatalf("rows=%d want %d, unsealed=%d, err=%v", total, accepted, plaintext, err)
+	}
+	conns, err := repo.GetProviderConnections("", false)
+	if err != nil || len(conns) != accepted {
+		t.Fatalf("listing: %d rows, err=%v", len(conns), err)
+	}
+	for _, conn := range conns {
+		if !strings.Contains(conn.Data, `"apiKey":"synthetic-key-`) {
+			t.Fatalf("%s lost its key", conn.Provider)
+		}
+	}
+}
+
+func TestBulkCreateConnectionsRejectsTamperedExistingSeal(t *testing.T) {
+	repo := bulkTestRepo(t, true)
+	if err := repo.CreateProviderConnectionFull(t.Context(), "sealed", "tokenharbor", "apikey", "Existing", nil, `{"apiKey":"synthetic-existing"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RawDB().Exec(`UPDATE providerConnections SET secretCiphertext = 'AAAA' WHERE id = 'sealed'`); err != nil {
+		t.Fatal(err)
+	}
+	checkBulkResults(t, postConnectionBatch(setupTestRouter(repo), `{"connections":[{"provider":"tokenharbor","name":"New","apiKey":"synthetic-new"}]}`), []bool{false})
+	var total int
+	if err := repo.RawDB().QueryRow(`SELECT COUNT(*) FROM providerConnections`).Scan(&total); err != nil || total != 1 {
+		t.Fatalf("total=%d, err=%v", total, err)
+	}
+}
+
+func TestBulkCreateConnectionsLimits(t *testing.T) {
+	router := setupTestRouter(bulkTestRepo(t, false))
+	for _, body := range []string{`{`, `{}`, `{"connections":[]}`, `{"connections":[` + strings.Repeat(`{},`, 100) + `{}]}`} {
+		if rec := postConnectionBatch(router, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", rec.Code)
+		}
+	}
+	if rec := postConnectionBatch(router, strings.Repeat(" ", 1<<20+1)); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("expected 413, got %d", rec.Code)
 	}
 }
