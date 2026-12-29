@@ -1,5 +1,36 @@
 # Changelog
 
+## [v1.9.23-exp.1] - 2026-12-29
+
+### fix(guardrails): restore masked placeholders in streamed tool-call arguments
+
+- Streamed `choices[].delta.tool_calls[].function.arguments` now joins the outbound tap's scannable slots (lane per field, Responses `item.arguments` too), so reversible-mask placeholders split across argument deltas are restored to the original values before reaching the client (#3169).
+- The streamed rewrite now runs per lane, so a frame carrying both `delta.content` and tool-call arguments restores each field into itself instead of merging them; clean frames still relay byte-for-byte.
+- Regression tests cover the split-placeholder arguments stream, a foreign session staying masked, and the mixed content+arguments frame. Residual gap unchanged: Anthropic `content_block_start` input object values are not string slots.
+
+### perf(dashboard): bulk-add planner and batched save helper
+
+- Auto-naming imported keys no longer rescans existing names for every line, and the tested `saveBulkConnections` helper from #3154 sends ordered batches of 100 with honest partial, unconfirmed and not-sent counts. It omits `priority` so imported rows get sequential slots. Dialog wiring follows in a later slice.
+
+### docs: add definition and FAQ to the README for search and answer engines
+
+- README now carries a one-sentence definition and an FAQ section (what it is, is it free, Node.js, supported tools, difference from 9Router, savings, platforms) so search engines and LLM answer engines can quote the project accurately.
+
+### fix(updater): drop version.json downloadUrl so pre-1.9.22 clients resolve the release asset
+
+- `version.json` named the release PAGE (`…/releases/latest`); clients older than 1.9.22 keep a manifest-supplied `downloadUrl` verbatim when the release feed fills the digest, so they downloaded the page HTML and refused every update with `SHA256 mismatch` (#3153).
+- The manifest no longer carries `downloadUrl`; pre-1.9.22 clients take both the platform asset URL and the digest from the Releases API fallback, and 1.9.22+ already resolves the asset URL the same way. A regression test pins the manifest shape.
+
+### perf(dashboard): status-only connection writes and quota eligibility
+
+- `PUT /api/connections/:id` with only `isActive` no longer fetches and opens the credential first; a missing id returns 404 from `RowsAffected`. Slice 1 of splitting #3154 under the sanitation law.
+- `GET /api/connections` rows now carry `usageEligible`, computed with the existing server-side eligibility check, so the dashboard can stop issuing quota reads that will be rejected.
+
+### feat(usage): track OpenCode Go quota in the dashboard
+
+- Add OpenCode Go to the quota tracker using the current key-authenticated `/inference/go/v1/usage` endpoint from merged `decolua/9router` commit `7ef6df5615118fcf041aaeb588618e233a8446a6`. API-key and OAuth connections show rolling, weekly, and monthly usage; `EntitlementError` reports the missing subscription accurately.
+- Verification: handler/provider tests and vet passed; `golangci-lint v2.15.0` reported 0 issues; `make build`, `make vet-svelte`, 1335 frontend unit tests, and quota-card E2E passed. The dispatch regression fails on clean base. No live credentials or provider requests were used.
+
 ## [v1.9.22] - 2026-12-28
 
 ### fix(updater): install the feed's asset URL when the manifest pins a release page
