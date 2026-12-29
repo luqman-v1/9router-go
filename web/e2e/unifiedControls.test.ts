@@ -94,10 +94,10 @@ describe('top bar', () => {
     async () => {
       await page.getByRole('button', { name: 'Account and display options' }).click()
       await page.getByRole('menuitem', { name: 'Change Log' }).click()
-      // The changelog dialog is the observable consequence of picking that
-      // entry. Its heading reads "Changelog" — one word, no space — which is
-      // why this cannot match the menu item's "Change Log" label.
-      await page.getByRole('heading', { name: 'Changelog', exact: true }).waitFor()
+      // The dialog header is the observable consequence of picking that
+      // entry. Assert its actual title, not content loaded asynchronously from
+      // CHANGELOG.md, whose first heading may vary across branch snapshots.
+      await page.getByRole('heading', { name: 'Change Log', exact: true }).waitFor()
       await page.keyboard.press('Escape')
     },
     SLOW,
