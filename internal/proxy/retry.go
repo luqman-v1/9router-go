@@ -151,10 +151,16 @@ func retryTransientUpstream(
 
 		if waitErr := sleepCtx(ctx, wait); waitErr != nil {
 			log.Debug("retry", "retry abandoned, client gone", "status", ue.StatusCode, "attempt", attempt)
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			return nil, err
 		}
 		log.Debug("retry", "transient upstream failure, retrying", "status", ue.StatusCode, "attempt", attempt, "max", attempts, "delay_ms", waitMs)
 
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		resp, err = executeAttempt()
 		if !errors.As(err, &ue) {
 			return resp, err
