@@ -88,7 +88,7 @@ func BenchmarkDeduplicateLines(b *testing.B) {
 	for i := 0; i < 4000; i++ {
 		switch i % 5 {
 		case 0:
-			sb.WriteString(fmt.Sprintf("entry %d: some log line with a timestamp\n", i))
+			fmt.Fprintf(&sb, "entry %d: some log line with a timestamp\n", i)
 		case 1:
 			sb.WriteString("RepeatedHTTP500 upstream unavailable\n")
 		case 2:
@@ -96,7 +96,7 @@ func BenchmarkDeduplicateLines(b *testing.B) {
 		case 3:
 			sb.WriteString("\n")
 		default:
-			sb.WriteString(fmt.Sprintf("trace id=%d span=%d done\n", i, i*7))
+			fmt.Fprintf(&sb, "trace id=%d span=%d done\n", i, i*7)
 		}
 	}
 	corpus := sb.String()
