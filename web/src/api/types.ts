@@ -19,6 +19,7 @@ export interface PruneUsageResult {
 
 export interface ProviderConnection {
   id: string
+  usageEligible?: boolean
   provider: string
   authType: string
   name: string | null
