@@ -14,11 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// auditTestRecorder starts a recorder over the test repo and attaches it. It
-// does NOT register its own cleanup: the caller must defer stop() AHEAD of the
-// database cleanup(), because a deferred func runs before t.Cleanup — the
-// recorder's drain must finish while the database is still open, or its last
-// batch hits "database is closed".
 func auditTestRecorder(t *testing.T, repo *db.Repo) (rec *audit.Recorder, stop func()) {
 	t.Helper()
 	rec = audit.New(repo.Audit(), nil, audit.Config{
@@ -32,7 +27,6 @@ func auditTestRecorder(t *testing.T, repo *db.Repo) (rec *audit.Recorder, stop f
 	}
 }
 
-// auditRow is the JSON shape the list endpoint returns for one row.
 type auditRow struct {
 	ID         string            `json:"id"`
 	Action     string            `json:"action"`
@@ -48,7 +42,6 @@ type auditRow struct {
 	Details    map[string]string `json:"details"`
 }
 
-// doGET issues a GET against h and returns the recorder.
 func doGET(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -57,7 +50,6 @@ func doGET(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder
 	return rec
 }
 
-// post hits path with a small JSON body.
 func post(t *testing.T, h http.Handler, path string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"name":"x"}`))
@@ -65,11 +57,6 @@ func post(t *testing.T, h http.Handler, path string) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 }
 
-// listAuditRows reads every stored row directly from the repository (bypassing
-// the handler), parsing the detail JSON so a test can assert on the stored
-// fields. Ordered by chain sequence (the recorder's monotonic write order),
-// which is deterministic — created_at is microsecond precision and two fast
-// writes can land in the same microsecond.
 func listAuditRows(t *testing.T, repo *db.Repo) []auditRow {
 	t.Helper()
 	entries, err := repo.Audit().List(context.Background(), db.AuditFilter{Limit: 500})

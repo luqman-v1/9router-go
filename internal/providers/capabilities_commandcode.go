@@ -19,9 +19,6 @@ const (
 	commandCodeMaxOutput     = 200000
 )
 
-// commandCodeTextOnly mirrors the CommandCode CLI isKnownTextOnlyModel
-// denylist: no image input. Anything not listed is assumed to take images, so
-// new models are vision-capable without a code change.
 var commandCodeTextOnly = map[string]bool{
 	"deepseek/deepseek-v4-pro":              true,
 	"deepseek/deepseek-v4-flash":            true,
@@ -48,16 +45,10 @@ var commandCodeTextOnly = map[string]bool{
 	"inclusionai/ling-3.0-flash-sante:free": true,
 }
 
-// isCommandCodeProvider reports whether provider is CommandCode under either
-// its id or its uiAlias.
 func isCommandCodeProvider(provider string) bool {
 	return provider == "commandcode" || provider == "cmc"
 }
 
-// isCommandCodeTextOnly reports whether CommandCode serves model without image
-// input. The model id is matched lowercase, both as written ("deepseek/deepseek-v4-pro")
-// and by its bare name, so a catalog entry that carries an extra vendor prefix
-// still resolves.
 func isCommandCodeTextOnly(model string) bool {
 	key := strings.ToLower(strings.TrimSpace(model))
 	if key == "" {
@@ -81,9 +72,6 @@ func isCommandCodeTextOnly(model string) bool {
 	return false
 }
 
-// commandCodeCapabilities resolves the fixed CommandCode capability block for
-// one model: reasoning on, effort-based thinking, and vision unless the model is
-// on the text-only denylist.
 func commandCodeCapabilities(model string) Capabilities {
 	res := DefaultCapabilities
 	res.Reasoning = true

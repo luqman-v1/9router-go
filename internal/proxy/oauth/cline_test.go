@@ -4,8 +4,11 @@ import (
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/updater"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -114,5 +117,131 @@ func TestRefreshCline_ErrorHandling(t *testing.T) {
 	_, err := RefreshCline(context.Background(), p)
 	if err == nil {
 		t.Fatalf("expected error from failed refresh, got nil")
+	}
+}
+
+type clineRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn clineRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
+}
+
+type strictReadCloser struct {
+	r      io.Reader
+	closed bool
+}
+
+func (s *strictReadCloser) Read(p []byte) (int, error) {
+	if s.closed {
+		return 0, errors.New("http: read on closed response body")
+	}
+	return s.r.Read(p)
+}
+
+func (s *strictReadCloser) Close() error {
+	s.closed = true
+	return nil
+}
+
+func setTempClineConfig(t *testing.T, prov, tokenURL string) {
+	t.Helper()
+	prev, had := providers.KnownOAuthConfigs[prov]
+	providers.KnownOAuthConfigs[prov] = providers.OAuthClientConfig{TokenURL: tokenURL}
+	t.Cleanup(func() {
+		if had {
+			providers.KnownOAuthConfigs[prov] = prev
+			return
+		}
+		delete(providers.KnownOAuthConfigs, prov)
+	})
+}
+
+func TestRefreshCline_Preserves403WhenDirectFallbackFails(t *testing.T) {
+	directFailSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		http.Error(w, "unexpected", http.StatusBadGateway)
+	}))
+	defer directFailSrv.Close()
+	setTempClineConfig(t, "cline", directFailSrv.URL)
+
+	body := &strictReadCloser{r: strings.NewReader(`{"error":"token_revoked"}`)}
+	p := &Params{
+		Client: &http.Client{
+			Transport: clineRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Body:       body,
+					Header:     make(http.Header),
+					Request:    r,
+				}, nil
+			}),
+		},
+		Provider:     "cline",
+		RefreshToken: "old-refresh-token",
+	}
+
+	_, err := RefreshCline(context.Background(), p)
+	if err == nil {
+		t.Fatal("expected error from 403 refresh response, got nil")
+	}
+	var refreshErr *providers.OAuthRefreshError
+	if !errors.As(err, &refreshErr) {
+		t.Fatalf("expected *providers.OAuthRefreshError, got %T: %v", err, err)
+	}
+	if refreshErr.Status != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", refreshErr.Status, http.StatusForbidden)
+	}
+	if !strings.Contains(refreshErr.Body, "token_revoked") {
+		t.Fatalf("body = %q, want error payload preserved", refreshErr.Body)
+	}
+	if !body.closed {
+		t.Fatal("expected 403 response body to be closed")
+	}
+}
+
+func TestRefreshCline_FallsBackToExpiresInWhenExpiresAtInvalidOrPast(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want int
+	}{
+		{
+			name: "invalid expiresAt falls back to data.expiresIn",
+			body: `{"success":true,"data":{"accessToken":"at-1","refreshToken":"rt-1","expiresAt":"not-rfc3339","expiresIn":7200}}`,
+			want: 7200,
+		},
+		{
+			name: "past expiresAt falls back to top-level expiresIn",
+			body: `{"success":true,"accessToken":"at-2","refreshToken":"rt-2","expiresAt":"2020-01-01T00:00:00Z","expiresIn":5400}`,
+			want: 5400,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer ts.Close()
+			setTempClineConfig(t, "cline", ts.URL)
+
+			res, err := RefreshCline(context.Background(), &Params{
+				Client:       ts.Client(),
+				Provider:     "cline",
+				RefreshToken: "old-rt",
+			})
+			if err != nil {
+				t.Fatalf("RefreshCline unexpected error: %v", err)
+			}
+			if res.ExpiresIn != tc.want {
+				t.Fatalf("ExpiresIn = %d, want %d", res.ExpiresIn, tc.want)
+			}
+		})
 	}
 }

@@ -5,14 +5,20 @@ import (
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/proxy/executor"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
+
+	"9router/proxy/internal/translator"
 )
 
 // Claude OAuth cloaking — ports the Next.js dashboard's
@@ -21,17 +27,13 @@ import (
 // block as system[0] and a metadata.user_id. Without them the API returns
 // 429 rate_limit_error ("Error") even though auth and the body are valid.
 
-const defaultClaudeCLIVersion = "2.1.322"
+const defaultClaudeCLIVersion = "2.1.337"
 
 var (
 	claudeVersionMu      sync.RWMutex
 	adoptedClaudeVersion string
 	claudeVersionRegex   = regexp.MustCompile(`(?i)version\s+(\d+\.\d+\.\d+)\s+or\s+newer\s+is\s+required`)
 )
-
-// ClaudeCLIVersion is defined in claude_cli_version.go: the env pin
-// CLAUDE_CODE_VERSION, then an adopted claude_code_version_too_old rejection,
-// then the npm-resolved live version, then defaultClaudeCLIVersion.
 
 // AdoptRequiredClaudeCodeVersion parses an Anthropic 400 rejection for
 // claude_code_version_too_old and adopts the required version for the rest
@@ -63,8 +65,6 @@ func AdoptRequiredClaudeCodeVersion(errBody []byte) bool {
 	return false
 }
 
-// deriveUuid mirrors the JS deriveUuid: deterministic UUID-v4-shaped string
-// from a seed (stable per account).
 func deriveUuid(seed string) string {
 	h := sha256.Sum256([]byte(seed))
 	d := hex.EncodeToString(h[:])
@@ -83,19 +83,257 @@ func hexDigit(b byte) byte {
 	return hexDigits[b&0x0f]
 }
 
-// generateFakeUserID mirrors generateFakeUserID: device_id/account_uuid are
-// derived from the token (stable per account), session_id is per-conversation.
-func generateFakeUserID(sessionID, apiKey string) string {
-	deviceSum := sha256.Sum256([]byte("device:" + apiKey))
-	deviceID := hex.EncodeToString(deviceSum[:])
-	accountUUID := deriveUuid("account:" + apiKey)
-	// The CLI's own "claude:" prefix is stripped so the API only ever sees the
-	// bare session id.
+// claudeAccountIdentityTTL / claudeAccountIdentityRetry bound the real
+// account-uuid lookup: 12h of reuse, a 5-minute pause after a miss so a
+// failing profile endpoint is not hammered (upstream ensureClaudeAccountIdentity).
+const (
+	claudeAccountIdentityTTL   = 12 * time.Hour
+	claudeAccountIdentityRetry = 5 * time.Minute
+	claudeProfileTimeout       = 5 * time.Second
+)
+
+var claudeAccountProfileURL = "https://api.anthropic.com/api/oauth/profile"
+
+var claudeAccountUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+var (
+	claudeAccountIdentityMu    sync.Mutex
+	claudeAccountIdentityCache = map[string]claudeAccountIdentityEntry{}
+)
+
+type claudeAccountIdentityEntry struct {
+	uuid      string
+	fetchedAt time.Time
+}
+
+func claudeAccountUUID(connectionID, accessToken string) string {
+	if connectionID == "" || !strings.Contains(accessToken, "sk-ant-oat") {
+		return ""
+	}
+	now := time.Now()
+	claudeAccountIdentityMu.Lock()
+	entry, cached := claudeAccountIdentityCache[connectionID]
+	claudeAccountIdentityMu.Unlock()
+	if cached {
+		if entry.uuid != "" && now.Sub(entry.fetchedAt) < claudeAccountIdentityTTL {
+			return entry.uuid
+		}
+		if entry.uuid == "" && now.Sub(entry.fetchedAt) < claudeAccountIdentityRetry {
+			return ""
+		}
+	}
+	uuid := fetchClaudeAccountUUID(accessToken)
+	if uuid == "" && cached && entry.uuid != "" {
+		uuid = entry.uuid // keep the last known uuid when a refresh fails
+	}
+	claudeAccountIdentityMu.Lock()
+	claudeAccountIdentityCache[connectionID] = claudeAccountIdentityEntry{uuid: uuid, fetchedAt: now}
+	claudeAccountIdentityMu.Unlock()
+	if uuid == "" {
+		log.Warn("claude", "account identity lookup failed, using the derived uuid", "connection", connectionID)
+	}
+	return uuid
+}
+
+func fetchClaudeAccountUUID(accessToken string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), claudeProfileTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, claudeAccountProfileURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bea"+"rer "+accessToken)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("User-Agent", fmt.Sprintf("claude-cli/%s (external, cli)", ClaudeCLIVersion()))
+	resp, err := (&http.Client{Timeout: claudeProfileTimeout}).Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ""
+	}
+	var profile struct {
+		Account struct {
+			UUID string `json:"uuid"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return ""
+	}
+	uuid := strings.ToLower(strings.TrimSpace(profile.Account.UUID))
+	if !claudeAccountUUIDPattern.MatchString(uuid) {
+		return ""
+	}
+	return uuid
+}
+
+// claudeCodeIdentityPrompt is the identity line a Claude Code client always
+// carries in system; the CLI never sends a turn without it. Clients that are
+// not Claude Code send none, and the fingerprint looks incomplete without one
+// (upstream CLAUDE_SYSTEM_PROMPT + ensureClaudeIdentityPrompt).
+const claudeCodeIdentityPrompt = "You are Claude Code, Anthropic's official CLI for Claude."
+
+// claudeConnectionIdentity binds device_id/account_uuid to the connection
+// rather than the access token: a token refresh must not make the account
+// look like a new device (upstream connectionIdentity). device_id is a stable
+// hash of the connection seed; account_uuid is the real profile uuid when the
+// lookup has one and a derived value otherwise.
+func claudeConnectionIdentity(apiKey, connectionID string) (deviceID, accountUUID string) {
+	seed := connectionID
+	if seed == "" {
+		seed = apiKey
+	}
+	deviceSum := sha256.Sum256([]byte("claude-device:" + seed))
+	deviceID = hex.EncodeToString(deviceSum[:])
+	accountUUID = claudeAccountUUID(connectionID, apiKey)
+	if accountUUID == "" {
+		accountUUID = deriveUuid("claude-account:" + seed)
+	}
+	return deviceID, accountUUID
+}
+
+// generateFakeUserID mirrors generateFakeUserID for a bare session id, with
+// the connection-bound identity above. Sessions are mapped to a stable
+// UUID-v4 shape when they are not one already (upstream rebuildClaudeUserId).
+func generateFakeUserID(sessionID, apiKey, connectionID string) string {
+	deviceID, accountUUID := claudeConnectionIdentity(apiKey, connectionID)
+	sessionID = claudeSessionUUID(sessionID)
+	return fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q}`, deviceID, accountUUID, sessionID)
+}
+
+func claudeSessionUUID(sessionID string) string {
 	sessionID = cleanClaudeSessionID(sessionID)
 	if sessionID == "" {
-		sessionID = randomUUID()
+		return randomUUID()
 	}
-	return fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q}`, deviceID, accountUUID, sessionID)
+	if claudeUUIDRE.MatchString(sessionID) {
+		return sessionID
+	}
+	return deriveUuid("claude-session:" + sessionID)
+}
+
+// rebuildClaudeUserID replaces metadata.user_id with the gateway identity:
+// the connection-bound device/account pair, the client's own session when it
+// sent a UUID (the gateway key otherwise), and a parent_session_id when the
+// client carried one. Upstream rebuildClaudeUserId.
+func rebuildClaudeUserID(req map[string]any, apiKey, sessionID, connectionID string) {
+	deviceID, accountUUID := claudeConnectionIdentity(apiKey, connectionID)
+
+	userID := ""
+	if meta, ok := req["metadata"].(map[string]any); ok {
+		userID, _ = meta["user_id"].(string)
+	}
+	existing := map[string]any{}
+	if strings.HasPrefix(userID, "{") {
+		_ = json.Unmarshal([]byte(userID), &existing)
+	}
+
+	clientSession := extractClaudeSessionIdFromUserId(userID)
+	resolved := clientSession
+	if !claudeUUIDRE.MatchString(resolved) {
+		resolved = cleanClaudeSessionID(sessionID)
+	}
+	identity := map[string]any{
+		"device_id":    deviceID,
+		"account_uuid": accountUUID,
+		"session_id":   claudeSessionUUID(resolved),
+	}
+	if parent, ok := existing["parent_session_id"].(string); ok && claudeUUIDRE.MatchString(parent) {
+		identity["parent_session_id"] = parent
+	}
+	meta, ok := req["metadata"].(map[string]any)
+	if !ok || meta == nil {
+		meta = map[string]any{}
+	}
+	meta["user_id"] = fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q`, identity["device_id"], identity["account_uuid"], identity["session_id"]) +
+		parentSuffix(identity)
+	req["metadata"] = meta
+}
+
+func parentSuffix(identity map[string]any) string {
+	if parent, ok := identity["parent_session_id"].(string); ok {
+		return fmt.Sprintf(`,"parent_session_id":%q}`, parent)
+	}
+	return "}"
+}
+
+// systemHasClaudeIdentity reports whether a real Claude Code / Agent SDK
+// identity line is already present (upstream CLAUDE_IDENTITY_MARKERS).
+func systemHasClaudeIdentity(system any) bool {
+	switch sys := system.(type) {
+	case string:
+		return strings.Contains(sys, "You are Claude Code") || strings.Contains(sys, "Claude Agent SDK")
+	case []any:
+		for _, block := range sys {
+			if m, ok := block.(map[string]any); ok {
+				if text, _ := m["text"].(string); text != "" && !strings.HasPrefix(text, claudeBillingPrefix) {
+					if strings.Contains(text, "You are Claude Code") || strings.Contains(text, "Claude Agent SDK") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func ensureClaudeIdentityPrompt(req map[string]any) {
+	if systemHasClaudeIdentity(req["system"]) {
+		return
+	}
+	prependClaudeSystemBlock(req, map[string]any{"type": "text", "text": claudeCodeIdentityPrompt})
+}
+
+// applyClaudeCloaking shapes a Claude Messages body as Claude Code would
+// (upstream finalizeClaudeRequest): any existing gateway billing block is
+// replaced, the identity line is present, and metadata.user_id is rebuilt
+// from the connection identity. The billing cch stays a placeholder until
+// the final body is signed — see signClaudeBillingBody.
+func applyClaudeCloaking(body []byte, apiKey, sessionID, connectionID string) []byte {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return body
+	}
+
+	stripClaudeBillingBlock(req)
+	ensureClaudeIdentityPrompt(req)
+	prependClaudeSystemBlock(req, map[string]any{
+		"type": "text",
+		"text": buildClaudeBillingText(req, ClaudeCLIVersion()),
+	})
+	rebuildClaudeUserID(req, apiKey, sessionID, connectionID)
+
+	out, err := json.Marshal(req)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// signClaudeBillingBody signs the cch over the final body once every other
+// shaping pass has run (upstream finalizeClaudeRequest's last step). Returns
+// nil when there is nothing to sign.
+func signClaudeBillingBody(body []byte) []byte {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil
+	}
+	if findClaudeBillingText(req) == "" {
+		return nil
+	}
+	signClaudeBilling(req)
+	out, err := json.Marshal(req)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 // claudeSessionPrefix is what the Claude CLI puts in front of its own session
@@ -104,7 +342,6 @@ func generateFakeUserID(sessionID, apiKey string) string {
 // sees is the bare id.
 const claudeSessionPrefix = "claude:"
 
-// cleanClaudeSessionID strips the CLI's "claude:" prefix and surrounding space.
 func cleanClaudeSessionID(sessionID string) string {
 	if len(sessionID) >= len(claudeSessionPrefix) &&
 		strings.EqualFold(sessionID[:len(claudeSessionPrefix)], claudeSessionPrefix) {
@@ -143,81 +380,8 @@ func randomUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// applyClaudeCloaking injects the billing header as system[0] and the fake
-// metadata.user_id into a Claude Messages request body.
-func applyClaudeCloaking(body []byte, apiKey, sessionID string) []byte {
-	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
-		return body
-	}
-
-	// cch and build: derived stably from apiKey and sessionID rather than body and rand.Read.
-	// If the billing header text changes on every turn, system[0] mutates, busting Anthropic's
-	// prefix prompt cache and driving cache_read_input_tokens to zero.
-	salt := apiKey
-	if sessionID != "" {
-		salt += ":" + sessionID
-	}
-	h := sha256.Sum256([]byte(salt))
-	build := hex.EncodeToString(h[16:18])[:3]
-	cch := hex.EncodeToString(h[:4])[:5]
-
-	billingText := fmt.Sprintf("x-anthropic-billing-header: cc_version=%s.%s; cc_entrypoint=sdk-cli; cch=%s;",
-		ClaudeCLIVersion(), build, cch)
-	billingBlock := map[string]any{"type": "text", "text": billingText}
-
-	switch sys := req["system"].(type) {
-	case []any:
-		if len(sys) > 0 {
-			if first, ok := sys[0].(map[string]any); ok {
-				if t, ok := first["text"].(string); ok && strings.HasPrefix(t, "x-anthropic-billing-header:") {
-					// already injected
-					req["metadata"] = ensureMetadata(req["metadata"], generateFakeUserID(sessionID, apiKey))
-					out, err := json.Marshal(req)
-					if err != nil {
-						return body
-					}
-					return out
-				}
-			}
-		}
-		req["system"] = append([]any{billingBlock}, sys...)
-	case string:
-		if sys != "" {
-			req["system"] = []any{billingBlock, map[string]any{"type": "text", "text": sys}}
-		} else {
-			req["system"] = []any{billingBlock}
-		}
-	default:
-		req["system"] = []any{billingBlock}
-	}
-
-	req["metadata"] = ensureMetadata(req["metadata"], generateFakeUserID(sessionID, apiKey))
-
-	out, err := json.Marshal(req)
-	if err != nil {
-		return body
-	}
-	return out
-}
-
-// ensureMetadata fills in user_id when absent, preserving other metadata keys.
-func ensureMetadata(meta any, userID string) map[string]any {
-	m, ok := meta.(map[string]any)
-	if !ok || m == nil {
-		m = map[string]any{}
-	}
-	if _, exists := m["user_id"]; !exists {
-		m["user_id"] = userID
-	}
-	return m
-}
-
 // --- Tool cloaking (anti-ban parity with the dashboard) ---
 
-// claudeToolSuffix is appended to client tool names so the request looks
-// like a Claude Code session (which exposes "_ide" tools), and CC_DECOY_TOOLS
-// pad the tool list to the Claude Code native set.
 const claudeToolSuffix = "_ide"
 
 func suffixClaudeToolName(name string) string {
@@ -227,8 +391,6 @@ func suffixClaudeToolName(name string) string {
 	return name + claudeToolSuffix
 }
 
-// renameToolReferenceBlock suffixes tool_name (and name, if present) on a tool_reference block
-// if the referenced tool was renamed.
 func renameToolReferenceBlock(block map[string]any, clientToolNames map[string]bool) {
 	if toolName, ok := block["tool_name"].(string); ok && clientToolNames[toolName] {
 		block["tool_name"] = suffixClaudeToolName(toolName)
@@ -238,11 +400,6 @@ func renameToolReferenceBlock(block map[string]any, clientToolNames map[string]b
 	}
 }
 
-// cloakClaudeTools mirrors cloakClaudeTools: renames client tools (those
-// without a "type" — server-side built-ins keep reserved names) with the
-// _ide suffix in tools[] and every tool_use block in messages[], and appends
-// the Claude Code decoy tools. Returns the suffixed→original name map
-// (nil when nothing was renamed).
 func cloakClaudeTools(req map[string]any) map[string]string {
 	tools, ok := req["tools"].([]any)
 	if !ok || len(tools) == 0 {
@@ -251,6 +408,7 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 
 	toolNameMap := map[string]string{}
 	clientToolNames := map[string]bool{}
+	nativeToolNames := map[string]bool{}
 	clientDeclarations := []any{}
 
 	for _, t := range tools {
@@ -266,6 +424,30 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 		}
 		name, _ := tool["name"].(string)
 		if name == "" {
+			clientDeclarations = append(clientDeclarations, tool)
+			continue
+		}
+		if executor.CCNativeTools[name] {
+			// CC native names (Bash, Read, ...) are the names the model is
+			// trained on: suffixing them makes it alternate between "Bash"
+			// and "Bash_ide" across turns (upstream 82d298f2). A lone native
+			// tool is forwarded unchanged too — only a full Claude Code set
+			// triggered the old whole-client skip.
+			nativeToolNames[name] = true
+			// Record the name so the response decloaker matches it as a
+			// forwarded client tool instead of reading the decoy branch:
+			// the decoy of this name is filtered out below, so a call in
+			// this name is the client's own tool, and rewriting it into
+			// "[Tool <name> is unavailable]" would drop a real tool call.
+			toolNameMap[name] = name
+			clientDeclarations = append(clientDeclarations, tool)
+			continue
+		}
+		if name == translator.StructuredOutputTool {
+			// The gateway's forced structured-output tool (CarryClaudeStructuredOutput)
+			// is pinned by a tool_choice whose name is not in clientToolNames, so it
+			// would not be renamed in step 3: renaming it here would 400 upstream
+			// ("tool not found"). Keep it verbatim.
 			clientDeclarations = append(clientDeclarations, tool)
 			continue
 		}
@@ -285,8 +467,10 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 
 	// No client tool was renamed (client declared only server-side built-ins,
 	// or nothing): decoys would go upstream without an active decloaker and
-	// raw decoy calls would leak to the client. Skip them entirely.
-	if len(toolNameMap) == 0 {
+	// raw decoy calls would leak to the client. Skip them entirely — except
+	// when the client declared CC native names, whose decoys the response lane
+	// answers by name, so padding the undeclared native names stays safe.
+	if len(toolNameMap) == 0 && len(nativeToolNames) == 0 {
 		return nil
 	}
 	// A client that is already Claude Code must keep its own tool names. The
@@ -294,7 +478,7 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 	// every real tool into "<name>_ide" while the system prompt still says
 	// "use TaskUpdate" — the model then calls the decoy of that name and the
 	// turn dies as "[Tool TaskUpdate is unavailable]".
-	if declaresClaudeCodeTools(clientToolNames) {
+	if declaresClaudeCodeTools(clientToolNames, nativeToolNames) {
 		return nil
 	}
 
@@ -303,7 +487,7 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 		// tools carry exactly these names — must not receive a second, identical
 		// declaration marked unusable: the model then picks the dead copy and the
 		// call comes back as "[Tool <name> is unavailable]".
-		if clientToolNames[name] {
+		if clientToolNames[name] || nativeToolNames[name] {
 			continue
 		}
 		clientDeclarations = append(clientDeclarations, map[string]any{
@@ -338,7 +522,7 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 				}
 				switch block["type"] {
 				case "tool_use":
-					if name, ok := block["name"].(string); ok && clientToolNames[name] {
+					if name, ok := block["name"].(string); ok && clientToolNames[name] && !nativeToolNames[name] {
 						block["name"] = suffixClaudeToolName(name)
 					}
 				case "tool_reference":
@@ -373,13 +557,10 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 	return toolNameMap
 }
 
-// declaresClaudeCodeTools reports whether the client declares enough of Claude
-// Code's own tool names to be Claude Code itself. Three is enough to tell it
-// apart from a client that happens to have one tool of the same name.
-func declaresClaudeCodeTools(names map[string]bool) bool {
+func declaresClaudeCodeTools(renamed, native map[string]bool) bool {
 	matches := 0
 	for _, name := range executor.CCDecoyTools {
-		if names[name] {
+		if renamed[name] || native[name] {
 			matches++
 			if matches >= 3 {
 				return true

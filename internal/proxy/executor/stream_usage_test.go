@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// codexCompletedUsage extracts the usage block a response.completed event
-// translates into.
 func codexCompletedUsage(t *testing.T, event string) map[string]any {
 	t.Helper()
 	out := ProcessCodexEvent(event, &CodexStreamState{}, "chatcmpl-x", 1)

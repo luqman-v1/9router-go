@@ -17,7 +17,7 @@ func tallyFirst(h *ChatHandler, models []string, comboName string, stickyLimit i
 		w = weights[0]
 	}
 	for i := 0; i < calls; i++ {
-		rotated := h.ApplyComboStrategy("round-robin", models, comboName, stickyLimit, w)
+		rotated := h.ApplyComboStrategy(context.Background(), "round-robin", models, comboName, stickyLimit, w)
 		head := rotated[0]
 		counts[head]++
 	}
@@ -46,9 +46,9 @@ func TestComboWeighted_DefaultEqualDistribution(t *testing.T) {
 
 	// 3. Sequential rotation matches legacy round-robin exactly
 	h.ResetComboState("legacy")
-	r1 := h.ApplyComboStrategy("round-robin", models, "legacy", 1)
-	r2 := h.ApplyComboStrategy("round-robin", models, "legacy", 1)
-	r3 := h.ApplyComboStrategy("round-robin", models, "legacy", 1)
+	r1 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "legacy", 1)
+	r2 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "legacy", 1)
+	r3 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "legacy", 1)
 	if !slices.Equal(r1, []string{"p/a", "p/b", "p/c"}) {
 		t.Errorf("r1 = %v, want [p/a p/b p/c]", r1)
 	}
@@ -104,7 +104,7 @@ func TestComboWeighted_ReturnsEveryModelOnce(t *testing.T) {
 	slices.Sort(expectedSorted)
 
 	for i := 0; i < 9; i++ {
-		rotated := h.ApplyComboStrategy("round-robin", models, "once-test", 1, weights)
+		rotated := h.ApplyComboStrategy(context.Background(), "round-robin", models, "once-test", 1, weights)
 		if len(rotated) != len(models) {
 			t.Fatalf("call %d: got length %d, want %d", i, len(rotated), len(models))
 		}
@@ -124,7 +124,7 @@ func TestComboWeighted_ZeroWeightSafeHandling(t *testing.T) {
 
 	h.ResetComboState("zero-test")
 	for i := 0; i < 10; i++ {
-		rotated := h.ApplyComboStrategy("round-robin", models, "zero-test", 1, weights)
+		rotated := h.ApplyComboStrategy(context.Background(), "round-robin", models, "zero-test", 1, weights)
 		// Zero-weight model p/b must never be the first candidate (head)
 		if rotated[0] == "p/b" {
 			t.Fatalf("call %d: zero-weight model p/b was selected as head: %v", i, rotated)
@@ -143,8 +143,8 @@ func TestComboWeighted_AllZeroFallback(t *testing.T) {
 	weights := map[string]int{"p/a": 0, "p/b": 0, "p/c": 0}
 
 	h.ResetComboState("all-zero")
-	r1 := h.ApplyComboStrategy("round-robin", models, "all-zero", 1, weights)
-	r2 := h.ApplyComboStrategy("round-robin", models, "all-zero", 1, weights)
+	r1 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "all-zero", 1, weights)
+	r2 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "all-zero", 1, weights)
 
 	if !slices.Equal(r1, models) {
 		t.Errorf("r1 = %v, want %v", r1, models)
@@ -163,7 +163,7 @@ func TestComboWeighted_StickyLimit(t *testing.T) {
 	h.ResetComboState("sticky-weighted")
 	var heads []string
 	for i := 0; i < 6; i++ {
-		rotated := h.ApplyComboStrategy("round-robin", models, "sticky-weighted", 2, weights)
+		rotated := h.ApplyComboStrategy(context.Background(), "round-robin", models, "sticky-weighted", 2, weights)
 		heads = append(heads, rotated[0])
 	}
 
@@ -185,9 +185,9 @@ func TestComboWeighted_MidTurnReuse(t *testing.T) {
 
 	h.ResetComboState("turn-test")
 	// Turn 1 start
-	r1 := h.applyComboStrategy("round-robin", models, "turn-test", 1, true, weights)
+	r1 := h.applyComboStrategy(context.Background(), "round-robin", models, "turn-test", 1, true, weights)
 	// Turn 1 mid-turn (e.g. tool execution)
-	r1Mid := h.applyComboStrategy("round-robin", models, "turn-test", 1, false, weights)
+	r1Mid := h.applyComboStrategy(context.Background(), "round-robin", models, "turn-test", 1, false, weights)
 	if !slices.Equal(r1, r1Mid) {
 		t.Errorf("mid-turn should reuse turn head: turn=%v, mid=%v", r1, r1Mid)
 	}
@@ -200,14 +200,14 @@ func TestComboWeighted_Reset(t *testing.T) {
 	weights := map[string]int{"p/a": 3, "p/b": 1}
 
 	// Advance
-	h.ApplyComboStrategy("round-robin", models, "reset-c", 1, weights)
-	h.ApplyComboStrategy("round-robin", models, "reset-c", 1, weights)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "reset-c", 1, weights)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "reset-c", 1, weights)
 
 	// Reset
 	h.ResetComboState("reset-c")
 
 	// Fresh call should start at initial state
-	fresh := h.ApplyComboStrategy("round-robin", models, "reset-c", 1, weights)
+	fresh := h.ApplyComboStrategy(context.Background(), "round-robin", models, "reset-c", 1, weights)
 	if fresh[0] != "p/a" {
 		t.Errorf("after reset: expected first model 'p/a', got %q", fresh[0])
 	}
@@ -234,7 +234,7 @@ func TestComboWeighted_JunkAndClampedValues(t *testing.T) {
 		t.Errorf("normal weight: got %d, want 1", norm["p/c"])
 	}
 
-	order := h.ApplyComboStrategy("round-robin", models, "junk-test", 1, weights)
+	order := h.ApplyComboStrategy(context.Background(), "round-robin", models, "junk-test", 1, weights)
 	if len(order) != 3 {
 		t.Errorf("expected 3 models in order, got %d", len(order))
 	}
@@ -256,7 +256,7 @@ func TestComboWeighted_CapacityAdapterPrepended(t *testing.T) {
 			list = withAdapter
 			own = comboModels
 		}
-		rotated := h.applyComboStrategyWithSeats("round-robin", list, "adapted", 1, true, own, weights)
+		rotated := h.applyComboStrategyWithSeats(context.Background(), "round-robin", list, "adapted", 1, true, own, weights)
 		counts[rotated[0]]++
 	}
 

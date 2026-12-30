@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/log"
 )
@@ -68,10 +69,6 @@ func NewViperWithFile(configFile string) *viper.Viper {
 	return v
 }
 
-// syncEnvFromViper populates environment variables that Go's runtime or
-// standard library (such as net/http's ProxyFromEnvironment) reads directly
-// from os.Getenv rather than from Viper. Values already present in the OS
-// environment take precedence.
 func syncEnvFromViper(v *viper.Viper) {
 	if v == nil {
 		return
@@ -83,6 +80,9 @@ func syncEnvFromViper(v *viper.Viper) {
 		"NO_PROXY", "no_proxy",
 		"STRICT_SSL",
 		"FORCE_FALLBACK_ON_ALL_UNAVAILABLE",
+		"MAX_JSON_BODY_SIZE_MB",
+		"FETCH_CONNECT_TIMEOUT_MS",
+		"MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS",
 	}
 	for _, key := range proxyKeys {
 		if os.Getenv(key) == "" {
@@ -147,9 +147,6 @@ func ResolveDataDir() string {
 	return ".9router"
 }
 
-// dataDirFromEnvFile reads DATA_DIR out of the .env next to the binary or in
-// the working directory. Viper owns the file format, so this reuses it rather
-// than hand-parsing KEY=VALUE and drifting from what the server accepted.
 func dataDirFromEnvFile() string {
 	for _, path := range envFileCandidates() {
 		if _, err := os.Stat(path); err != nil {
@@ -168,9 +165,6 @@ func dataDirFromEnvFile() string {
 	return ""
 }
 
-// envFileCandidates lists the .env locations the server itself reads: the one
-// in the working directory, then the one beside the executable so a daemon
-// started from another directory still finds the same config its CLI reports on.
 func envFileCandidates() []string {
 	candidates := []string{".env"}
 	if exe, err := os.Executable(); err == nil {
@@ -209,8 +203,14 @@ func LoadConfigFromViper(v *viper.Viper) *Config {
 		log.Warn("config", "create data dir failed", "dir", dataDir, "error", err)
 	}
 
-	// Database file: DB_PATH overrides default DATA_DIR/db/data.sqlite
-	dbPath := v.GetString("DB_PATH")
+	// DATABASE_URL selects the engine via its DSN prefix (postgres:// →
+	// PostgreSQL, anything else → SQLite; see db.detectEngine). It takes
+	// precedence over DB_PATH so deployments switch engines with one variable.
+	dbPath := strings.TrimSpace(v.GetString("DATABASE_URL"))
+	if dbPath == "" {
+		// Database file: DB_PATH overrides default DATA_DIR/db/data.sqlite
+		dbPath = v.GetString("DB_PATH")
+	}
 	if dbPath == "" {
 		dbPath = filepath.Join(dataDir, "db", "data.sqlite")
 	} else if fi, err := os.Stat(dbPath); err == nil && fi.IsDir() {
@@ -287,7 +287,7 @@ func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	}
 
 	generated := hex.EncodeToString(bytes)
-	if err := os.WriteFile(secretFile, []byte(generated), constants.FilePermKey); err != nil {
+	if err := atomicfile.WriteFile(secretFile, []byte(generated), constants.FilePermKey); err != nil {
 		log.Warn("config", "write JWT secret failed", "file", secretFile, "error", err)
 	}
 	return generated

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/config"
 )
 
@@ -102,28 +103,26 @@ func GenerateShortID() string {
 // An invalid custom id must never abort the enable — the operator asked for a
 // tunnel, not for a validation lecture.
 //
-// The `r` is drawn inside the field in the dashboard, so an operator who types
-// one anyway — or a client calling the API directly, which has no dashboard to
-// show it — gets `rajaja` stored, which serves
-// `https://rrajaja.abc-tunnel.us`: an address the worker does not route.
-//
-// Only a *single* leading `r` is removed, and only when what follows is long
-// enough to be a real id. `router` and `redfox` are legitimate shortIds that
-// happen to start with `r`, and trimming them would silently rename them to
-// `outer` and `edfox` — different tunnels, different public URLs, no error
-// anywhere to explain it. The length guard is what separates the two cases:
-// a typed prefix is followed by the id the operator actually chose, which is
-// at least shortIDMinLen long on its own.
+// A value that already validates is kept verbatim. `router`, `redfox` and
+// `r2d2` are real shortIds that happen to start with `r`; trimming them would
+// rename live tunnels and change the public URL with nothing to explain it.
+// Only a value that does NOT validate and begins with `r` has one leading `r`
+// removed, and the result is re-validated. The trade-off is stated rather than
+// hidden: a pasted doubled typed prefix (`rrajaja`) keeps its leading `r`, so
+// the URL is one character longer but still serves, where the old trim renamed
+// ids that were already valid.
 func ResolveShortID(custom string) string {
 	custom = strings.ToLower(strings.TrimSpace(custom))
-	// Trim the typed prefix, then keep trimming while the result still looks
-	// like a prefixed value: an operator who pasted `rrajaja` has typed the
-	// prefix twice, and one pass would leave `rajaja` — still wrong.
-	for len(custom) > shortIDMinLen && strings.HasPrefix(custom, "r") {
-		custom = custom[1:]
-	}
 	if custom != "" && ValidateShortID(custom) == nil {
 		return custom
+	}
+	// Strip one typed `r` prefix only from a value that does not validate on
+	// its own, then re-validate: the prefix is decoration the dashboard already
+	// renders, while a valid `r`-prefixed id is the tunnel's real name.
+	if strings.HasPrefix(custom, "r") {
+		if trimmed := strings.TrimPrefix(custom, "r"); trimmed != "" && ValidateShortID(trimmed) == nil {
+			return trimmed
+		}
 	}
 	return GenerateShortID()
 }
@@ -146,10 +145,6 @@ func LoadState() *State {
 	return &st
 }
 
-// previousURL and rotatedAt read the rotation fields off a state that may be
-// absent. A gateway that has never run a tunnel has no state file, and the
-// status handler still has to answer — a nil check at each call site is the
-// kind of thing that gets forgotten on the next field added.
 func (s *State) previousURL() string {
 	if s == nil {
 		return ""
@@ -194,8 +189,8 @@ func RecordTunnelURL(url string) error {
 	return SaveState(st)
 }
 
-// SaveState writes the identity atomically enough for this use: a truncated
-// state.json would only cost a re-register, never a broken tunnel.
+// SaveState replaces state.json through a temp file, so a crash mid-write keeps
+// the previous identity instead of leaving a truncated file behind.
 func SaveState(st *State) error {
 	if err := ensureTunnelDir(); err != nil {
 		return fmt.Errorf("tunnel.SaveState: create dir: %w", err)
@@ -204,7 +199,7 @@ func SaveState(st *State) error {
 	if err != nil {
 		return fmt.Errorf("tunnel.SaveState: marshal: %w", err)
 	}
-	if err := os.WriteFile(stateFilePath(), data, 0o600); err != nil {
+	if err := atomicfile.WriteFile(stateFilePath(), data, 0o600); err != nil {
 		return fmt.Errorf("tunnel.SaveState: write: %w", err)
 	}
 	return nil

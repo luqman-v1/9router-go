@@ -58,6 +58,24 @@ export function getVisibleProxyPoolSelection(pools: ProxyPool[], selectedIds: st
   return pools.filter((pool) => selected.has(pool.id)).map((pool) => pool.id)
 }
 
+/**
+ * Batch import dedupes on the normalized proxy URL, ignoring noProxy: imports
+ * always create with an empty list, and keying the existing side with its
+ * noProxy made any pool configured through the single-pool form invisible.
+ * Normalizing through `new URL` also matches the trailing slash
+ * `URL.toString()` appends, which the form's verbatim `trim()` lacks. The
+ * noProxy arg is folded into the unparseable fallback so both sides key
+ * symmetrically when nothing else identifies the pool.
+ */
+export function importDedupeKey(proxyUrl: string | null | undefined, noProxy?: string | null): string {
+  const raw = (proxyUrl || '').trim()
+  try {
+    return new URL(raw).toString()
+  } catch {
+    return `${raw}|||${(noProxy || '').trim()}`
+  }
+}
+
 export interface ProxyPoolSelectionChange {
   id: string
   anchorId?: string

@@ -51,8 +51,6 @@ func connectionPSD(t *testing.T, raw string) map[string]any {
 	return psd
 }
 
-// stubProbe counts outbound probe calls so a test can assert that saving
-// never reaches a business endpoint.
 func stubProbe(t *testing.T, status int, reply string) *int {
 	t.Helper()
 	calls := 0

@@ -1,6 +1,5 @@
 package main
 
-// wikiData is what the wiki template renders.
 type wikiData struct {
 	Page  *page
 	Pages []*page
@@ -17,17 +16,11 @@ type wikiData struct {
 	StableVersion string
 }
 
-// pageGroup is one sidebar section: its heading (empty for the first group, which
-// renders without one) and the pages under it, already sorted.
 type pageGroup struct {
 	Label string
 	Pages []*page
 }
 
-// groupBySection splits the ordered pages into sidebar sections. A page with no
-// section joins the first group — the one that renders without a heading — so a
-// page that forgets the field still shows up, and no stray unnamed heading
-// appears at the end of the list.
 func groupBySection(pages []*page) []pageGroup {
 	var groups []pageGroup
 	index := map[string]int{}
@@ -51,18 +44,6 @@ func groupBySection(pages []*page) []pageGroup {
 	return groups
 }
 
-// wikiTemplate is the chrome around a rendered wiki page: the same masthead and
-// stylesheet the project page uses, a sidebar built from every page, the article
-// itself, and the client-side search box.
-//
-// Paths are relative because the site is served from the /9router-go/ project
-// subpath, where a root-absolute /style.css would 404. The README is one level
-// up at index.html, so the wordmark points there.
-//
-// The search box is deliberately plain: it reads search-index.json, which the
-// generator writes next to these pages, and navigates to the matching page and
-// heading. No framework, no third-party request — the site stays on the
-// gateway's own origin, per the first-paint budget.
 const wikiTemplate = `<!doctype html>
 <html lang="en">
   <head>

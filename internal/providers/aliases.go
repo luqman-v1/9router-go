@@ -1,77 +1,98 @@
 package providers
 
+import (
+	"sort"
+	"strings"
+	"sync"
+)
+
 // ProviderAliasMap maps short aliases to canonical provider IDs.
 var ProviderAliasMap = map[string]string{
-	"b-ai":           "bai",
-	"agnes-ai":       "agnes",
-	"atria-asi":      "atria",
-	"dahl-inference": "dahl",
-	"thh":            "tokenharbor",
-	"th":             "tokenharbor",
-	"aai":            "assemblyai",
-	"ag":             "antigravity",
-	"ali":            "alicode",
-	"ali-tp":         "alitp-intl",
-	"alii":           "alicode-intl",
-	"alitp":          "alitp-intl",
-	"ant":            "anthropic",
-	"ark":            "volcengine-ark",
-	"az":             "azure",
-	"bb":             "blackbox",
-	"bfl":            "black-forest-labs",
-	"bpm":            "byteplus",
-	"brave":          "brave-search",
-	"br":             "bedrock",
-	"aws-bedrock":    "bedrock",
-	"brx":            "bedrock-xai",
-	"bedrock-grok":   "bedrock-xai",
-	"cb":             "cerebras",
-	"cbai":           "codebuddy-intl",
-	"cc":             "claude",
-	"cd":             "codebuddy-cn",
-	"cf":             "cloudflare-ai",
-	"ch":             "chutes",
-	"cl":             "cline",
-	"cmc":            "commandcode",
-	"cmc-goat":       "commandcode-goat",
-	"cp":             "clinepass",
-	"cu":             "cursor",
-	"cx":             "codex",
-	"dg":             "deepgram",
-	"ds":             "deepseek",
-	"ds-web":         "deepseek-web",
-	"sp":             "sumopod",
-	"el":             "elevenlabs",
-	"fal":            "fal-ai",
-	"fb":             "freebuff",
-	"fish":           "fish-audio",
-	"fl":             "featherless",
-	"fp":             "free-pi",
-	"freepi":         "free-pi",
-	"fw":             "fireworks",
-	"gb":             "grok-cli",
-	"gc":             "gemini-cli",
-	"gweb":           "gemini-web",
-	"gcli":           "grok-cli",
-	"gh":             "github",
-	"gl":             "gitlab",
-	"glmcn":          "glm-cn",
-	"gpse":           "google-pse",
-	"gq":             "groq",
-	"grok-build":     "grok-cli",
-	"gw":             "grok-web",
-	"uc":             "uc-web",
-	"veo-free":       "veoaifree-web",
-	"hf":             "huggingface",
-	"hyp":            "hyperbolic",
-	"if":             "iflow",
-	"jina":           "jina-ai",
-	"kc":             "kilocode",
-	"ki":             "kenari",
-	"km":             "kimi",
-	"kr":             "kiro",
-	"mimo":           "xiaomi-mimo",
-	"mm":             "minimax",
+	"orca":              "orcarouter",
+	"b-ai":              "bai",
+	"agnes-ai":          "agnes",
+	"atria-asi":         "atria",
+	"dahl-inference":    "dahl",
+	"thh":               "tokenharbor",
+	"th":                "tokenharbor",
+	"aai":               "assemblyai",
+	"au":                "autoclaw",
+	"ag":                "antigravity",
+	"agcpy":             "agy-acp",
+	"ocacp":             "opencode-acp",
+	"ali":               "alicode",
+	"ali-tp":            "alitp-intl",
+	"alii":              "alicode-intl",
+	"alitp":             "alitp-intl",
+	"qc":                "qwencloud",
+	"qctp":              "qwencloud",
+	"qwen-cloud":        "qwencloud",
+	"ant":               "anthropic",
+	"ark":               "volcengine-ark",
+	"az":                "azure",
+	"bb":                "blackbox",
+	"bfl":               "black-forest-labs",
+	"bpm":               "byteplus",
+	"brave":             "brave-search",
+	"br":                "bedrock",
+	"aws-bedrock":       "bedrock",
+	"brx":               "bedrock-xai",
+	"bedrock-grok":      "bedrock-xai",
+	"cb":                "cerebras",
+	"cbai":              "codebuddy-intl",
+	"cgt":               "chatgpt",
+	"chatgpt-plan":      "chatgpt",
+	"siwc":              "chatgpt",
+	"wb":                "workbuddy",
+	"work-buddy":        "workbuddy",
+	"tencent-workbuddy": "workbuddy",
+	"cc":                "claude",
+	"cd":                "codebuddy-cn",
+	"cf":                "cloudflare-ai",
+	"ch":                "chutes",
+	"cl":                "cline",
+	"cmc":               "commandcode",
+	"cmc-go":            "commandcode-go",
+	"cmc-goat":          "commandcode-goat",
+	"cp":                "clinepass",
+	"cu":                "cursor",
+	"cx":                "codex",
+	"dg":                "deepgram",
+	"ds":                "deepseek",
+	"ds-web":            "deepseek-web",
+	"sp":                "sumopod",
+	"el":                "elevenlabs",
+	"fal":               "fal-ai",
+	"fb":                "freebuff",
+	"fish":              "fish-audio",
+	"fl":                "featherless",
+	"fp":                "free-pi",
+	"freepi":            "free-pi",
+	"fw":                "fireworks",
+	"gb":                "grok-cli",
+	"gc":                "gemini-cli",
+	"gweb":              "gemini-web",
+	"gcli":              "grok-cli",
+	"gaip":              "google-ai-plan",
+	"gh":                "github",
+	"gl":                "gitlab",
+	"glmcn":             "glm-cn",
+	"gpse":              "google-pse",
+	"gq":                "groq",
+	"grok-build":        "grok-cli",
+	"gw":                "grok-web",
+	"uc":                "uc-web",
+	"veo-free":          "veoaifree-web",
+	"hf":                "huggingface",
+	"hyp":               "hyperbolic",
+	"if":                "iflow",
+	"jina":              "jina-ai",
+	"kc":                "kilocode",
+	"ki":                "kenari",
+	"km":                "kimi",
+	"kr":                "kiro",
+	"mimo":              "xiaomi-mimo",
+	"mm":                "minimax",
 	// MiniMax Code (mcode). Upstream publishes the China entry as "mm", which
 	// this table already carries for the API-key `minimax` provider and which
 	// therefore keeps resolving there; `mmc` is the unambiguous prefix for the
@@ -110,6 +131,7 @@ var ProviderAliasMap = map[string]string{
 	"pw":             "perplexity-web",
 	"qd":             "qoder",
 	"qdcn":           "qoder-cn",
+	"qdteam":         "qoder-team",
 	"runway":         "runwayml",
 	"stability":      "stability-ai",
 	"syn":            "synthetic",
@@ -138,6 +160,7 @@ var ProviderAliasMap = map[string]string{
 	// (open-sse/services/model.js:16-19). Verified against upstream:
 	// resolveProviderAlias("tr") === "tokenrouter".
 	"tr":       "tokenrouter",
+	"totu":     "totu-ai",
 	"marscode": "trae",
 	"voyage":   "voyage-ai",
 	"vx":       "vertex",
@@ -148,6 +171,7 @@ var ProviderAliasMap = map[string]string{
 	"atmo":     "atmorouter",
 	"rc":       "runcrate",
 	"hc":       "hcnsec",
+	"dr":       "deeprelay",
 }
 
 // ResolveAlias returns the canonical provider ID for an alias, or the alias itself if not found.
@@ -211,4 +235,52 @@ func GetProviderAlias(providerID string) string {
 		return alias
 	}
 	return providerID
+}
+
+var reservedPrefixesOnce = sync.OnceValue(func() map[string]struct{} {
+	reserved := make(map[string]struct{}, len(KnownProviders)+len(ProviderAliasMap))
+	for id := range KnownProviders {
+		reserved[id] = struct{}{}
+	}
+	for alias := range ProviderAliasMap {
+		reserved[alias] = struct{}{}
+	}
+	return reserved
+})
+
+// ReservedProviderPrefixes is every string a provider node may not claim as its
+// prefix, keyed by the lowercase name: canonical provider ids and their
+// resolution aliases.
+//
+// The dashboard needs this set on the client, not only on the server. A prefix
+// is the alias every model a node serves is published under, and model
+// resolution walks the aliases first, so a node claiming one shadows that
+// provider outright — every `gh/*` request answering from the wrong upstream
+// with no error anywhere. The create/update handlers therefore refuse such a
+// prefix (see providerNodePrefixConflict), and a client that suggests prefixes
+// from a name has to know which suggestions are refused: the provider catalog
+// is NOT a superset of this set, so guessing from it produces values the server
+// answers 409 for.
+//
+// Returned as a sorted slice because it is serialized to the dashboard; the
+// order keeps that payload stable between requests.
+func ReservedProviderPrefixes() []string {
+	reserved := reservedPrefixesOnce()
+	out := make([]string, 0, len(reserved))
+	for name := range reserved {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsReservedProviderPrefix reports whether a prefix belongs to a registry
+// provider or alias. The comparison is case-insensitive, matching the
+// conflict guard that uses this set.
+func IsReservedProviderPrefix(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	_, taken := reservedPrefixesOnce()[strings.ToLower(strings.TrimSpace(prefix))]
+	return taken
 }

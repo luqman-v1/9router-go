@@ -30,12 +30,25 @@ type Repo struct {
 	// Every jailbreak write stores nil to invalidate it. Like activePoolIDs
 	// it lives on the Repo because the answer belongs to one database.
 	jbRules atomic.Value // *jailbreakRuleset
+	// nodeSpend caches the incremental spend base of a custom provider node's
+	// lifetime token quota (ProviderTokenUsage). Like activePoolIDs it lives on
+	// the Repo: the base is only true for the database it was summed from, so
+	// two Repos over different handles must not share one. Map plus mutex
+	// rather than atomic.Value because a read updates the entry it found
+	// (watermark and total) instead of replacing a whole snapshot.
+	nodeSpendMu sync.Mutex
+	nodeSpend   map[string]nodeSpendEntry
 	// jbBuild serialises snapshot rebuilds so concurrent first requests after
 	// a write build it once.
 	jbBuild sync.Mutex
 	// settingsCache holds the parsed settings row. It lives on the Repo for
 	// the same reason activePoolIDs does: the answer belongs to one database.
 	settingsCache atomic.Pointer[cachedSettings]
+	// rawSettingsCache holds the same row parsed as the raw map the
+	// request-path helpers read one key from. It is keyed on the row's raw
+	// string exactly like settingsCache: those helpers used to pay a full
+	// json.Unmarshal of the row per request.
+	rawSettingsCache atomic.Pointer[cachedRawSettings]
 	// vault is the optional credential vault. It is stored rather than held by
 	// value so a key rotation can swap the live vault without touching any
 	// reader that already captured a *Repo. A nil value means "no vault", which
@@ -53,16 +66,46 @@ type Repo struct {
 	// boot path — so it runs once, like settingsCache.
 	budgetColsOnce sync.Once
 	budgetCols     bool
+	// extraBody caches every custom model's extraBody so the request path
+	// merges it without a query. Every customModels write bumps extraBodyGen,
+	// which retires the snapshot built under the older generation.
+	extraBody      atomic.Pointer[extraBodySnapshot]
+	extraBodyGen   atomic.Uint64
+	extraBodyBuild sync.Mutex
+	// keyUsage accumulates per-key request counts in memory and flushes them
+	// to apiKeys as one delta at most once per flush interval, instead of one
+	// UPDATE per request on the auth hot path. usedCount/lastUsedAt are
+	// dashboard bookkeeping, so a crash loses at most one interval of counts.
+	keyUsageMu sync.Mutex
+	keyUsage   map[string]*keyUsageDelta
+	// blockedIPs caches the blocked-IP set in-process. The gate that reads it
+	// runs on every request and the set changes only through BlockIP and
+	// UnblockIP, so reads are served from memory: a write in this process
+	// invalidates the set, and a TTL re-read keeps a second process on the
+	// same database converging (issue #2836).
+	blockedIPsMu sync.Mutex
+	blockedIPs   map[string]struct{}
+	blockedIPsAt time.Time
 }
 
-// cachedSettings is one parsed settings row and the row content it was
-// parsed from.
+type keyUsageDelta struct {
+	count      int
+	lastUsedAt string
+	lastFlush  time.Time
+}
+
+var apiKeyUsageFlushInterval = 5 * time.Second
+
 type cachedSettings struct {
 	raw   string
 	value *SettingsData
 }
 
-// nowUTC is the timestamp format every connection write stamps.
+type cachedRawSettings struct {
+	raw   string
+	value map[string]any
+}
+
 func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // NewRepo creates a new repository instance using the provided SQL database connection.
@@ -70,7 +113,17 @@ func NewRepo(db *sql.DB) *Repo {
 	return &Repo{db: db}
 }
 
-// RawDB returns the underlying *sql.DB connection for direct queries.
 func (r *Repo) RawDB() *sql.DB {
 	return r.db
+}
+
+func engineOf(db *sql.DB) Engine {
+	if global, err := GetConnection(); err == nil && global == db {
+		return CurrentEngine()
+	}
+	return engineOfHandle(db)
+}
+
+func (r *Repo) Engine() Engine {
+	return engineOf(r.db)
 }

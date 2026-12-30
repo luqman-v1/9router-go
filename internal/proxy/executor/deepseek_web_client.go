@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"9router/proxy/internal/constants"
@@ -60,9 +59,6 @@ const (
 	deepSeekPowAlgorithm = "DeepSeekHashV1"
 )
 
-// deepSeekTurn is the per-request state for one completion: where this
-// connection's endpoints are, which client dials them, and how closely the
-// request imitates the site's own client.
 type deepSeekTurn struct {
 	client    *http.Client
 	endpoints deepSeekEndpoints
@@ -82,9 +78,6 @@ type deepSeekTurn struct {
 	deviceID string
 }
 
-// newDeepSeekTurn resolves the endpoints for one connection's configured base
-// URL. A nil client falls back to the default, so the executor is usable
-// without one in tests and in the paths that pass nil.
 func newDeepSeekTurn(client *http.Client, baseURL string, stealth deepSeekStealth) deepSeekTurn {
 	if client == nil {
 		client = http.DefaultClient
@@ -97,14 +90,6 @@ func newDeepSeekTurn(client *http.Client, baseURL string, stealth deepSeekStealt
 	}
 }
 
-// withBrowserFingerprint attaches the transport and the credential the turn
-// dials the site with.
-//
-// The cookie is the site's own, not a fabricated one: the WAF reads it, and a
-// cookie the site never issued is a request the site does not recognise. A
-// turn with no cookie still works — the API's credential is the Bearer token
-// — but the browser's own request carries one, so the browser's own request
-// shape includes one.
 func (t deepSeekTurn) withBrowserFingerprint(cookie, deviceID string) deepSeekTurn {
 	t.cookie = cookie
 	t.deviceID = deviceID
@@ -123,20 +108,6 @@ func (t deepSeekTurn) withBrowserFingerprint(cookie, deviceID string) deepSeekTu
 	return t
 }
 
-// webHeaders is the fingerprint a chat call carries.
-//
-// The chat calls — the token exchange, the proof-of-work challenge, the
-// completion — are issued below the app's request interceptor, so they carry
-// no `x-client-*` block. See deepseek_web_headers.go for the capture this
-// comes from.
-//
-// With stealth off it is the minimal set this provider shipped with, so the
-// two modes are a real comparison rather than a different flavour of the
-// same thing.
-//
-// Accept-Encoding is deliberately absent from the plain set: Go's transport
-// manages compression itself, and setting the header suppresses transparent
-// gzip, leaving every response to be decoded by hand.
 func (t deepSeekTurn) webHeaders(extra map[string]string) map[string]string {
 	var headers map[string]string
 	if t.stealth.enabled {
@@ -147,12 +118,6 @@ func (t deepSeekTurn) webHeaders(extra map[string]string) map[string]string {
 	return t.withCookie(headers)
 }
 
-// withCookie puts the site's own cookie on a header set.
-//
-// On the browser stack the cookie jar writes the cookie, and the stack
-// deletes a hand-written one so the site's current value is the only one on
-// the wire. Over plain net/http there is no jar, so the configured cookie is
-// written here instead.
 func (t deepSeekTurn) withCookie(headers map[string]string) map[string]string {
 	if t.transport == nil && t.cookie != "" {
 		if _, ok := headers["cookie"]; !ok {
@@ -162,83 +127,12 @@ func (t deepSeekTurn) withCookie(headers map[string]string) map[string]string {
 	return headers
 }
 
-// deepSeekTokenCache memoizes userToken -> access token. Upstream keys the same
-// pair and expires the entry after an hour; a token is also dropped on any auth
-// failure so a rejected credential is never handed out twice.
-type deepSeekTokenCache struct {
-	mu    sync.RWMutex
-	items map[string]deepSeekTokenEntry
-}
-
-type deepSeekTokenEntry struct {
-	accessToken string
-	expiresAt   time.Time
-}
-
-// maxDeepSeekCachedTokens bounds the cache the way upstream's CACHE_MAX_SIZE
-// does, so a burst of one-off credentials cannot grow it without limit.
-const maxDeepSeekCachedTokens = 100
-
-var deepSeekTokens = &deepSeekTokenCache{items: make(map[string]deepSeekTokenEntry)}
-
-// get returns a cached, unexpired access token.
-func (c *deepSeekTokenCache) get(userToken string) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	entry, ok := c.items[userToken]
-	if !ok || !time.Now().Before(entry.expiresAt) {
-		return "", false
-	}
-	return entry.accessToken, true
-}
-
-// put stores an access token for one TTL, evicting the oldest entry first so a
-// bounded eviction never costs the caller a round trip.
-func (c *deepSeekTokenCache) put(userToken, accessToken string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, exists := c.items[userToken]; !exists && len(c.items) >= maxDeepSeekCachedTokens {
-		c.evictOldestLocked()
-	}
-	c.items[userToken] = deepSeekTokenEntry{
-		accessToken: accessToken,
-		expiresAt:   time.Now().Add(deepSeekAccessTokenTTL),
-	}
-}
-
-// drop removes one cached token. Called on an auth failure so the next attempt
-// re-exchanges the userToken instead of replaying a credential the upstream has
-// already rejected.
-func (c *deepSeekTokenCache) drop(userToken string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.items, userToken)
-}
-
-func (c *deepSeekTokenCache) evictOldestLocked() {
-	var oldestKey string
-	var oldestExpiry time.Time
-	for key, entry := range c.items {
-		if oldestKey == "" || entry.expiresAt.Before(oldestExpiry) {
-			oldestKey, oldestExpiry = key, entry.expiresAt
-		}
-	}
-	if oldestKey != "" {
-		delete(c.items, oldestKey)
-	}
-}
-
-// deepSeekEnvelope is chat.deepseek.com's response shape. Every call answers
-// {"code":0,"data":{...}} on success and {"code":<int>,"msg":"..."} on an
-// application-level failure — including an auth failure, which this API reports
-// as HTTP 200 with code 40003 rather than as a 401.
 type deepSeekEnvelope struct {
 	Code int            `json:"code"`
 	Msg  string         `json:"msg"`
 	Data jsontext.Value `json:"data"`
 }
 
-// deepSeekBizData is the payload once unwrapped from the envelope.
 type deepSeekBizData struct {
 	Token       string               `json:"token"`
 	ChatSession deepSeekChatSession  `json:"chat_session"`
@@ -330,10 +224,6 @@ func deepSeekUserToken(raw string) string {
 // user cannot get working.
 func DeepSeekUserToken(raw string) string { return deepSeekUserToken(raw) }
 
-// do sends one request to the chat.deepseek.com API and unwraps the envelope.
-//
-// Transport-level retries belong to the shared proxy layer, so this performs
-// exactly one attempt and classifies the outcome itself.
 func (t deepSeekTurn) do(ctx context.Context, method, url, bearer string, headers map[string]string, payload any) (jsontext.Value, error) {
 	var body []byte
 	if payload != nil {
@@ -378,12 +268,6 @@ func (t deepSeekTurn) do(ctx context.Context, method, url, bearer string, header
 	return envelope.Data, nil
 }
 
-// send issues one request and classifies a non-200 answer the way the shared
-// proxy layer does.
-//
-// The browser stack is used when there is one; otherwise the request goes
-// over Go's own transport, which the shared layer drives with its retry and
-// proxy-fallback rules.
 func (t deepSeekTurn) send(ctx context.Context, method, url string, body []byte, headers map[string]string) (*http.Response, error) {
 	if t.transport == nil {
 		return proxy.DoRequest(ctx, t.client, method, url, headers, body)
@@ -407,8 +291,6 @@ func (t deepSeekTurn) send(ctx context.Context, method, url string, body []byte,
 	}
 }
 
-// bizDataOf unwraps the data envelope's biz_data field, which this API nests
-// one level deeper than a plain payload.
 func deepSeekBizDataOf(data jsontext.Value) (*deepSeekBizData, error) {
 	var holder struct {
 		BizData *deepSeekBizData `json:"biz_data"`
@@ -427,8 +309,6 @@ func deepSeekBizDataOf(data jsontext.Value) (*deepSeekBizData, error) {
 	return &direct, nil
 }
 
-// acquireAccessToken exchanges a browser-login userToken for the short-lived
-// Bearer token the API calls authenticate with, memoized for an hour.
 func (t deepSeekTurn) acquireAccessToken(ctx context.Context, userToken string) (string, error) {
 	if cached, ok := deepSeekTokens.get(userToken); ok {
 		return cached, nil
@@ -492,19 +372,6 @@ func (t deepSeekTurn) deleteSession(ctx context.Context, accessToken, sessionID 
 	}
 }
 
-// attestationHeaders returns the client-attestation headers for a completion
-// call, or an empty map when stealth is off.
-//
-// The values are fetched through the turn itself rather than a bare client,
-// so they are collected over the same browser-fidelity transport the
-// completion will ride: the attestation hosts are part of the site's
-// anti-bot pipeline, and a value a Go TLS handshake collected is a value
-// that contradicts the Chrome handshake that presents it.
-//
-// The fetch is best effort by design: a cached value is used until its TTL
-// passes, a failed refresh falls back to the stale one, and a turn with no
-// value at all still goes out. Nothing about an attestation host being
-// unreachable should cost the caller an answer.
 func (t deepSeekTurn) attestationHeaders(ctx context.Context) map[string]string {
 	if !t.stealth.enabled {
 		return nil
@@ -512,8 +379,6 @@ func (t deepSeekTurn) attestationHeaders(ctx context.Context) map[string]string 
 	return deepSeekHif.headers(ctx, t)
 }
 
-// deepSeekPowResponse is the proof-of-work answer, base64-encoded into the
-// X-Ds-Pow-Response header of the completion call.
 type deepSeekPowResponse struct {
 	Algorithm  string `json:"algorithm"`
 	Challenge  string `json:"challenge"`
@@ -523,8 +388,6 @@ type deepSeekPowResponse struct {
 	TargetPath string `json:"target_path"`
 }
 
-// solveDeepSeekPow answers one challenge, bounded by deepSeekPoWTimeout so a
-// pathological difficulty cannot pin a request handler indefinitely.
 func solveDeepSeekPow(ctx context.Context, challenge deepSeekPowChallenge) (string, error) {
 	if challenge.Algorithm != deepSeekPowAlgorithm {
 		return "", fmt.Errorf("deepseek-web: unsupported pow algorithm %q", challenge.Algorithm)
@@ -595,12 +458,6 @@ type deepSeekCompletionRequest struct {
 	Preempt         bool     `json:"preempt"`
 }
 
-// completion performs one completion attempt against a session and returns the
-// still-open response body.
-//
-// Unlike do this hands back the response instead of unwrapping it: the
-// completion endpoint streams, so holding an open body is the only way to avoid
-// buffering a whole answer.
 func (t deepSeekTurn) completion(ctx context.Context, accessToken string, request deepSeekCompletionRequest) (*http.Response, error) {
 	powAnswer, err := t.requestPow(ctx, accessToken, request.ChatSessionID)
 	if err != nil {
@@ -643,8 +500,6 @@ func (t deepSeekTurn) completion(ctx context.Context, accessToken string, reques
 	return resp, nil
 }
 
-// isDeepSeekAuthError reports whether err is an authentication failure, whether
-// it arrived as an HTTP status or as DeepSeek's 200-with-code-40003 envelope.
 func isDeepSeekAuthError(err error) bool {
 	var apiErr *deepSeekAPIError
 	if errors.As(err, &apiErr) {

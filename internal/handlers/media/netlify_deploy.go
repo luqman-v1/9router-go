@@ -20,7 +20,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// POST /api/proxy-pools/netlify-deploy
 func (h *MediaHandler) HandleNetlifyDeploy(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -65,10 +64,6 @@ func (h *MediaHandler) HandleNetlifyDeploy(w http.ResponseWriter, r *http.Reques
 	handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"proxyPool": pool, "deployUrl": deployURL})
 }
 
-// netlifyErrorStatus maps a failure from the deploy flow onto the status the
-// dashboard renders. A transport fault or a failed poll is a gateway fault;
-// anything the API itself rejected keeps the status Netlify gave, because that
-// is what the user has to act on (a taken site name is a 409, not a 500).
 func netlifyErrorStatus(err error) int {
 	var apiErr *netlifyError
 	if errors.As(err, &apiErr) {

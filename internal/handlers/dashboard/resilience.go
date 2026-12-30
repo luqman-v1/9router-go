@@ -36,13 +36,6 @@ type SemaphoreStatResponse struct {
 	BlockedUntil   string `json:"blockedUntil,omitempty"`
 }
 
-// HandleGetResilience handles GET /api/resilience.
-//
-// Answers "is any provider being held back right now, and is any account
-// queuing?" — the question an operator asks when throughput drops and the
-// per-provider error rate looks normal. Without this the breaker is invisible:
-// requests simply fail with a 503 and nothing says the gateway stopped dialling
-// a provider on purpose.
 func (h *DashboardHandler) HandleGetResilience(w http.ResponseWriter, r *http.Request) {
 	resp := ResilienceStatusResponse{
 		Breakers:  []BreakerStatusResponse{},
@@ -69,10 +62,6 @@ func (h *DashboardHandler) HandleGetResilience(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// HandleResetResilience handles POST /api/resilience/reset.
-//
-// Closes every breaker and clears every gate. Used when an operator has fixed a
-// provider and does not want to wait out the reset timeout, and by tests.
 func (h *DashboardHandler) HandleResetResilience(w http.ResponseWriter, r *http.Request) {
 	if h.Resilience == nil {
 		handlerutil.WriteJSONError(w, http.StatusNotImplemented, "resilience layer not wired")
@@ -82,7 +71,4 @@ func (h *DashboardHandler) HandleResetResilience(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
-// ensure the resilience package stays a direct dependency of this handler: the
-// field below is what the two endpoints read, and a build that drops the import
-// should fail here rather than at the call site.
 var _ = resilience.DefaultController

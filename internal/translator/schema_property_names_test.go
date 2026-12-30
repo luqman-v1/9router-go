@@ -27,8 +27,6 @@ import (
 // against a future "simplify the recursion" refactor, which is precisely how the
 // upstream bug was introduced.
 
-// keywordNamedParams is the set of parameter names that double as schema
-// keywords the sanitizer strips.
 var keywordNamedParams = []string{
 	"title", "default", "const", "x-custom", "format", "pattern", "required",
 	"properties", "items", "enum", "example", "examples", "description",
@@ -135,8 +133,6 @@ func TestCleanParametersSchemaDoesNotConvertConstParameterToEnum(t *testing.T) {
 	}
 }
 
-// countPropertyNamed counts the parameters called name at any depth, treating
-// `properties` as a dictionary of parameter names rather than as a schema.
 func countPropertyNamed(t *testing.T, node any, name string) int {
 	t.Helper()
 

@@ -89,7 +89,6 @@ func TestRollupUsageHistoryBeforeDate_AggregatesAndPersists(t *testing.T) {
 	}
 }
 
-// seedLedgerRowFull inserts one usageHistory row with exact details.
 func seedLedgerRowFull(t *testing.T, repo *Repo, id int64, apiKey, provider, model, connID, endpoint string, prompt, compl int, cost float64, status, tokensJSON string, at time.Time) {
 	t.Helper()
 	ts := at.UTC().Truncate(time.Second).Format(time.RFC3339)

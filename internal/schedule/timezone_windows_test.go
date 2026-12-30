@@ -4,15 +4,6 @@ package schedule
 
 import "testing"
 
-// The registry read is the only source of a zone name on a Windows install,
-// and it records a Windows name ("SE Asia Standard Time" in Vietnam) that
-// time.LoadLocation cannot resolve. The translation through CLDR's
-// windowsZones.xml is what makes the answer usable.
-//
-// Without this test the bug is invisible on a Windows CI runner: the lookup
-// answered "" on every install, LocalTimezone() fell back to "UTC", and every
-// slot landed a whole offset away from the wall clock the operator set.
-
 // The registry value must translate into a zone the tzdata can load.
 //
 // The assertion is written so it holds on any Windows machine: a host whose

@@ -8,7 +8,11 @@
 
 **Never stop coding. Save 20-40% tokens with RTK + auto-fallback to FREE & cheap AI models.**
 
-**Connect Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw... to 40+ AI providers & 100+ models — no Node.js needed at runtime.**
+**Connect Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw... to 150+ AI providers & 1000+ models — no Node.js needed at runtime.**
+
+**9router-go is a self-hosted LLM gateway and AI router in one Go binary:** it listens on `http://localhost:20130/v1`, translates between OpenAI and Claude formats, and fails over across subscription, cheap and free providers.
+
+> **Provider and model counts are computed, not typed by hand:** `go run ./scripts/count-catalog` prints the current numbers straight from the catalog in `internal/providers`. Full documentation: [**9router-go Wiki**](https://luqman-v1.github.io/9router-go/) (`?q=` search on every page).
 
 [![CI](https://github.com/luqman-v1/9router-go/actions/workflows/ci.yml/badge.svg)](https://github.com/luqman-v1/9router-go/actions/workflows/ci.yml)
 [![Release](https://github.com/luqman-v1/9router-go/actions/workflows/release.yml/badge.svg)](https://github.com/luqman-v1/9router-go/actions/workflows/release.yml)
@@ -17,7 +21,7 @@
 [![GitHub All Releases](https://img.shields.io/github/downloads/luqman-v1/9router-go/total.svg)](https://github.com/luqman-v1/9router-go/releases)
 [![Telegram](https://img.shields.io/badge/Telegram-Join%20Group-26A5E1?logo=telegram&logoColor=white)](https://luqman-v1.github.io/9router-go/tg)
 
-[🚀 Quick Start](#-quick-start) • [💡 Features](#-key-features) • [⚙️ Setup](#-setup-guide) • [🔄 Share DB with 9Router](#-sharing-a-database-with-9router) • [🌐 Upstream](https://github.com/decolua/9router)
+[📚 Docs](https://luqman-v1.github.io/9router-go/) • [🚀 Quick Start](#-quick-start) • [💡 Features](#-key-features) • [⚙️ Setup](#-setup-guide) • [🔄 Share DB with 9Router](#-sharing-a-database-with-9router) • [🌐 Upstream](https://github.com/decolua/9router)
 
 </div>
 
@@ -114,8 +118,17 @@ irm https://raw.githubusercontent.com/luqman-v1/9router-go/main/install.ps1 | ie
 9router-go status         # is it running? (pid, dashboard, log)
 9router-go restart        # replace the running daemon
 9router-go logs -n 100    # tail the background log
+9router-go doctor         # why is it not reachable? port, pid, data dir, db
 9router-go stop           # stop it
 ```
+
+`doctor` is the diagnostic for a gateway that will not answer. `status` tells
+you whether a daemon is alive; `doctor` tells you *why* it is not, checking the
+resolved port, the pid claim, whether the listening socket belongs to the
+gateway or a foreign process, the data directory's writability, the database
+file, and a failed-bind marker in the run log. Each failing line names the
+platform command that fixes it (`netstat`/`taskkill` on Windows, `lsof`/`kill`
+elsewhere). `--port` diagnoses an address other than the one `PORT` resolves.
 
 The detached process records itself in `DATA_DIR/run/gateway.pid` and writes its
 output to `DATA_DIR/run/gateway.log`. A second `start` while one is running
@@ -139,11 +152,15 @@ leaves nothing behind: the stale pid file is cleaned on the next command.
 `install` picks the native backend for the host. systemd, launchd, and cron all
 install into the **user** scope and need no root; runit's `~/service` path too.
 Two exceptions: OpenRC is a system service and needs root (`service install`
-refuses without it — run with `sudo`, or pick `--backend cron`), and on Windows
-install registers a scheduled task via `schtasks`, which requires an
-Administrator console. The Windows task runs as the current user at logon, so it
-reads that user's data dir rather than `SYSTEM`'s. Force a backend with
-`--backend systemd|launchd|openrc|runit|cron`.
+refuses without it — run with `sudo`, or pick `--backend cron`), and Windows
+has two backends: `windows-run` (a `HKCU\...\Run` registry entry, installed
+from a non-elevated session with no admin rights) and `windows-task` (a
+`schtasks` scheduled task, which requires an Administrator console). A
+non-elevated session gets `windows-run` directly; an elevated one tries
+`windows-task` first and falls back to `windows-run` if `schtasks` fails.
+Both run as the current user at logon, so they read that user's data dir rather
+than `SYSTEM`'s. Force a backend with
+`--backend systemd|launchd|openrc|runit|cron|windows-run|windows-task`.
 
 **2. Connect a FREE provider (no signup needed):**
 
@@ -183,11 +200,20 @@ docker run -d --name 9router-go --restart unless-stopped \
 
 - 🖥️ Native Svelte 5 dashboard: providers, OAuth, combos, proxy pools, API keys, usage, quota, settings, plans, per-entry sidebar visibility
 - 💱 Cost display in USD, IDR, EUR and ten more currencies — editable rate table, dual display, one-click refresh from a public provider
-- 🔌 OpenAI Chat, Claude Messages, Gemini, Ollama-compatible, Responses, embeddings, media, search, web tools
+- 🔌 OpenAI Chat, Claude Messages, Gemini, Ollama-compatible, Responses, embeddings, media, search, web tools, rerank
 - 🔁 Combos with fallback, round-robin, sticky routing, fusion, capability-aware reordering
 - 👥 Per-provider executors, OAuth refresh, reactive 401 retry
 - 📡 Live usage + console-log SSE streams, stall detection
+- 🩺 Per-model circuit breakers: a model that keeps failing sits out its cooldown while the rest of its provider keeps serving — a provider outage never parks the whole model list, and one throttled account never parks a model the others serve fine. See the **Model Breakers** page, or [Advanced Features](wiki/advanced-features.html)
 - 💾 SQLite WAL persistence, outbound proxy support, self-update, MITM commands, Docker, cross-compilation
+- 💰 Per-key budget enforcement (USD + tokens, four periods, hard cutoff) and `/api/usage/export` — from [new-api](wiki/new-api-ports.md)
+- 🧪 Dashboard Playground: a streaming, multi-turn conversation through the engine's own dispatch, with no engine key — attributed to a picked key, budget and allowlist enforced, nothing persisted (inspired by [new-api](wiki/new-api-ports.md))
+- 📡 Uptime heartbeat (Push-Monitor / Uptime Kuma) — from [new-api](wiki/new-api-ports.md)
+- 🔀 Vertex `v1beta1` per-connection switch, and an optional HTTP/2 PING health check for idle upstream connections — from [new-api](wiki/new-api-ports.md)
+- 🚦 Rate ceilings per key — RPM/TPM/RPH/RPD/concurrency with a FIFO queue — plus a per-client-IP gate checked before every key window, so a caller holding or minting many keys cannot escape the host ceiling
+- 🧭 Connection strategies: failover, round-robin, sticky and **least-busy** (the key with the fewest turns in flight goes next), plus per-custom-provider capacity limits — RPM/TPM/concurrency, a FIFO queue timeout, a lifetime token quota and a contract expiry — and a sparse per-model capability override that leaves an untouched field on detection
+- 📅 Usage periods from one hour to sixty days **and month-to-date**, with the Claude and Codex seat tier and its lapse date in the quota tracker
+- ⏱️ Optional end-to-end request timeout (`totalRequestTimeoutMs`, off by default) to reclaim a hung upstream without cutting a slow reasoning stream
 
 For sequential combo routing, set **Model response timeout** in seconds (decimals
 such as `5.3` are fine) in the combo's Edit dialog, or from the compact field on the
@@ -273,14 +299,20 @@ separately and are never offered to a normal install:
   `9router-go update` falls back to — keeps pointing at the stable version.
 - Docker Hub tags them `exp` (`luqmenul/9router-go:exp`), never `latest`.
 
+One-line install of the newest experimental build (no Docker, no build):
+
 ```bash
-docker pull luqmenul/9router-go:exp
+curl -fsSL https://raw.githubusercontent.com/luqman-v1/9router-go/main/install.sh \
+  | VERSION=exp bash
+# CPU without AVX? add VARIANT=noavx, or use install-noavx.sh with VERSION=exp.
 ```
 
+`VERSION=exp` resolves the newest pre-release tag via the GitHub API, so the
+command keeps working as new experimental builds are published. Pin an exact
+tag (`VERSION=v1.9.17-exp.10`) if you need reproducibility.
+
 Opt in only if you want to help shake out bugs. `9router-go update` will not
-install one over a stable release — grab the asset for your platform from the
-[pre-releases page](https://github.com/luqman-v1/9router-go/releases) and
-replace the running binary with it.
+install one over a stable release.
 
 ### Build from source
 
@@ -350,6 +382,7 @@ For Claude Messages clients: `ANTHROPIC_BASE_URL=http://localhost:20130/v1`.
 | `HOST` / `BIND_ADDR` | all interfaces | Listener address |
 | `DATA_DIR` | `~/.9router` (`%APPDATA%/9router` on Windows) | Data root |
 | `DB_PATH` | `$DATA_DIR/db/data.sqlite` | SQLite file |
+| `DATABASE_URL` | unset | Database engine: a `postgres://` DSN selects PostgreSQL; anything else (or unset) is SQLite and `DB_PATH` applies. Takes precedence over `DB_PATH` |
 | `INITIAL_PASSWORD` | unset (fallback `123456` locally) | First dashboard password |
 | `RTK_ENABLED` | `true` | RTK input compression |
 | `CAVEMAN_ENABLED` / `PONYTAIL_ENABLED` | `false` | Style savers |
@@ -358,6 +391,7 @@ For Claude Messages clients: `ANTHROPIC_BASE_URL=http://localhost:20130/v1`.
 | `PPROF_ENABLED` | `false` | Expose `/debug/pprof/*` (keep off on untrusted networks) |
 | `TRUST_PROXY` / `TRUST_CLOUDFLARE` | unset | Trust forwarded client-IP headers |
 | `TRUSTED_PROXIES` | unset | CIDR list of the reverse proxies whose forwarded client-IP headers are trusted |
+| `MAX_JSON_BODY_SIZE_MB` | `10` | Request body ceiling for JSON APIs (`/v1/responses`, `/v1/chat/completions`, …), whole MiB from `1` to `1024`. Raise it (e.g. `64`) for long Codex / Claude Code sessions with images or large tool outputs; bodies are buffered in memory, so each in-flight request may hold up to this much. An invalid value fails startup. Media uploads keep their own `128` MiB ceiling unless this is higher |
 | `GEMINI_WEB_ROTATION` | `on` | Renew the Gemini Web session cookie in the background (see below) |
 
 #### Gemini Web session renewal
@@ -416,10 +450,15 @@ POST /v1/responses              Responses API
 POST /v1/embeddings             Embeddings
 POST /api/chat                  Ollama-compatible chat
 GET  /v1/models                 Model catalog
+GET  /v1/models/{id}            One model's detail
+GET  /v1beta/models             Gemini-native model list
+POST /v1beta/models/{model}     Gemini-native GenerateContent
 POST /v1/images/generations     Image generation
+POST /v1/images/edits           Image editing
 POST /v1/videos/generations     Video generation
 POST /v1/audio/speech           Text to speech
 POST /v1/audio/transcriptions   Speech to text
+POST /v1/audio/translations   Speech translation
 POST /v1/search                 Web search
 GET  /api/usage/stream          Live usage SSE
 GET  /health                    Liveness
@@ -461,14 +500,39 @@ Everyone whose commit landed in the repository is credited on the wiki's [**Owne
 Repository references:
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — routing, providers, runtime layout
-- [`DATABASE.md`](DATABASE.md) — SQLite schema & operator contract
+- [`DATABASE.md`](DATABASE.md) — SQLite/PostgreSQL schema & operator contract
 - [`ROADMAP.md`](ROADMAP.md) — proposals only, not current behavior
-- [`CHANGELOG.md`](CHANGELOG.md) — release history (Go **v1.9.15**, upstream baseline `decolua/9router`). Work merged since the last tag lives in [`.changes/`](.changes/) and is folded in at the next release; the dashboard's changelog modal shows both. Check what you are running with `9router-go version`.
+- [`CHANGELOG.md`](CHANGELOG.md) — release history (Go **v1.9.17**, upstream baseline `decolua/9router`). Work merged since the last tag lives in [`.changes/`](.changes/) and is folded in at the next release; the dashboard's changelog modal shows both. Check what you are running with `9router-go version`.
 - [`docs/TELEGRAM_RELEASE_NOTIFICATIONS.md`](docs/TELEGRAM_RELEASE_NOTIFICATIONS.md) — one-time setup for the release notice posted to Telegram
+
+## ❓ FAQ
+
+**What is 9router-go?**
+9router-go is a self-hosted LLM gateway and AI router in one Go binary: it listens on `http://localhost:20130/v1` and routes Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw and any OpenAI- or Anthropic-compatible tool across 150+ AI providers and 1000+ models, with automatic fallback from subscription to cheap to free models.
+
+**Is 9router-go free?**
+Yes — MIT licensed and self-hosted. You run one binary on your own machine or server.
+
+**Does 9router-go need Node.js?**
+No. One Go binary serves the proxy APIs and the embedded Svelte dashboard; the original 9Router needs a Node.js runtime.
+
+**Which tools work with 9router-go?**
+Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw, and any OpenAI- or Anthropic-compatible CLI. Point the tool at `http://localhost:20130/v1`.
+
+**How is 9router-go different from 9Router?**
+Same idea and the same SQLite database format (`DATA_DIR/db/data.sqlite`), minus the Node.js runtime: one binary, CGO-free, embedded dashboard.
+
+**How much can 9router-go save?**
+The RTK token saver auto-compresses `tool_result` content for 20–40% token savings, and auto-fallback keeps you coding when a quota or rate limit runs out.
+
+**Which platforms does 9router-go run on?**
+Linux, macOS, Windows, Raspberry Pi (linux-arm64) and Docker — plus a no-AVX build for older x86 CPUs.
 
 ## Credits
 
 - [9Router](https://github.com/decolua/9router) — original Next.js gateway & dashboard this Go port preserves compatibility with
+- [9Router Pro](https://github.com/giienew/9router-pro) — community edition; its per-model circuit breaker is ported here ([what was ported](wiki/advanced-features.html))
+- [arewedaks/9router-go](https://github.com/arewedaks/9router-go) · [mydisha/keirouter](https://github.com/mydisha/keirouter) — sources of the ported features listed in [Advanced Features](wiki/advanced-features.html)
 
 ## 📄 License
 

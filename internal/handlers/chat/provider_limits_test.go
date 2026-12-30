@@ -11,12 +11,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// Provider-scope enforcement, request side. These tests cover the properties the
-// plan promises and that nothing else can prove: a refusal is a failed attempt
-// rather than an ending, a request remembers which providers were full, a refusal
-// never parks a healthy account, and an unreadable policy fails open.
-
-// seedLimitedProviderNode inserts a custom provider node carrying a policy.
 func seedLimitedProviderNode(t *testing.T, repo *db.Repo, id string, limits db.ProviderLimits) {
 	t.Helper()
 	if _, err := repo.CreateProviderNode(id, "openai-compatible", id,
@@ -29,8 +23,6 @@ func seedLimitedProviderNode(t *testing.T, repo *db.Repo, id string, limits db.P
 	}
 }
 
-// newProviderLimitHandler builds a chat handler with a real repository and a real
-// limiter, because the enforcement under test is exactly the seam between them.
 func newProviderLimitHandler(t *testing.T) (*ChatHandler, *db.Repo) {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -178,7 +170,7 @@ func TestAcquireProviderAttempt_FailsOpenWhenThePolicyCannotBeRead(t *testing.T)
 func TestRecordProviderLimit_DebugTrailWithoutACooldown(t *testing.T) {
 	handler, repo := newProviderLimitHandler(t)
 	seedLimitedProviderNode(t, repo, "node-nara", db.ProviderLimits{RPM: 1})
-	if err := repo.CreateProviderConnectionFull("conn-nara", "node-nara", "apikey", "Nara",
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-nara", "node-nara", "apikey", "Nara",
 		nil, `{"apiKey":"sk-test-nara"}`); err != nil {
 		t.Fatalf("CreateProviderConnectionFull: %v", err)
 	}
@@ -207,8 +199,6 @@ func TestRecordProviderLimit_DebugTrailWithoutACooldown(t *testing.T) {
 	}
 }
 
-// seedNodeUsage inserts one usageHistory row attributed to a provider node, so a
-// lifetime quota has something to measure.
 func seedNodeUsage(t *testing.T, repo *db.Repo, nodeID string, tokens int) {
 	t.Helper()
 	if _, err := repo.RawDB().Exec(
@@ -336,7 +326,7 @@ func TestProviderNodeBlocked_FailsOpenWhenUsageCannotBeRead(t *testing.T) {
 // rather than an anonymous "no active connections".
 func TestGetBestConnection_SkipsAnUnusableNode(t *testing.T) {
 	handler, repo := newProviderLimitHandler(t)
-	if err := repo.CreateProviderConnectionFull("conn-nara", "node-nara", "apikey", "Nara",
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-nara", "node-nara", "apikey", "Nara",
 		nil, `{"apiKey":"sk-test-nara"}`); err != nil {
 		t.Fatalf("CreateProviderConnectionFull: %v", err)
 	}
@@ -379,7 +369,7 @@ func TestGetBestConnection_SkipsAnUnusableNode(t *testing.T) {
 // active connections for provider: <prefix>" and the real reason never surfaces.
 func TestResolveModel_UnusableNodeStillResolvesToTheNode(t *testing.T) {
 	handler, repo := newProviderLimitHandler(t)
-	if err := repo.CreateProviderConnectionFull("conn-nara", "node-nara", "apikey", "Nara",
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-nara", "node-nara", "apikey", "Nara",
 		new(1), `{"apiKey":"sk-nara"}`); err != nil {
 		t.Fatalf("CreateProviderConnectionFull: %v", err)
 	}
@@ -387,7 +377,7 @@ func TestResolveModel_UnusableNodeStillResolvesToTheNode(t *testing.T) {
 		ContractExpiresAt: time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339),
 	})
 
-	info, err := handler.resolveModel("node-nara/glm-5.3")
+	info, err := handler.resolveModel(context.Background(), "node-nara/glm-5.3")
 	if err != nil {
 		t.Fatalf("resolveModel: %v", err)
 	}

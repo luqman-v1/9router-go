@@ -11,7 +11,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// streamedChunk is the shape of one `data:` frame this executor emits.
 type streamedChunk struct {
 	Object  string `json:"object"`
 	Choices []struct {
@@ -47,7 +46,6 @@ func readStreamedChunks(t *testing.T, body string) []streamedChunk {
 	return chunks
 }
 
-// toolCallsOf returns the tool_calls array of a chunk, or nil.
 func toolCallsOf(chunk streamedChunk) []any {
 	calls, _ := chunk.Choices[0].Delta["tool_calls"].([]any)
 	return calls

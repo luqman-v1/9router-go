@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"net/http"
 	"testing"
 
@@ -29,7 +31,7 @@ func codexTierEnv(t *testing.T) (*Env, *Upstream) {
 
 	priority := 1
 	data := `{"apiKey":"sk-codex","baseUrl":"` + up.URL + `/responses"}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-codex", "codex", "apikey", "Codex Integration", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-codex", "codex", "apikey", "Codex Integration", &priority, data); err != nil {
 		t.Fatalf("create codex connection: %v", err)
 	}
 	return env, up
@@ -51,9 +53,6 @@ func sentBody(t *testing.T, up *Upstream) map[string]any {
 	return body
 }
 
-// assertResponsesShape checks the Chat→Responses conversion actually ran, so a
-// service_tier assertion below cannot be satisfied by a body that was relayed
-// as Chat Completions instead.
 func assertResponsesShape(t *testing.T, sent map[string]any) {
 	t.Helper()
 	if _, has := sent["input"]; !has {
@@ -256,7 +255,7 @@ func TestSiblingResponsesProviderKeepsFlex(t *testing.T) {
 
 	priority := 1
 	data := `{"apiKey":"sk-grok","baseUrl":"` + up.URL + `/responses"}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-grok", "grok-cli", "apikey", "Grok CLI", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-grok", "grok-cli", "apikey", "Grok CLI", &priority, data); err != nil {
 		t.Fatalf("create grok-cli connection: %v", err)
 	}
 

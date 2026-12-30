@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, type SystemVersionInfo } from '../api/client'
-  import { marked } from 'marked'
+  import { renderMarkdown } from '../lib/markdown'
   import { copyToClipboard } from '../lib/clipboard'
+  import { pushEscapeHandler } from '../lib/ui/escapeStack'
 
   let {
     isOpen = $bindable(false),
@@ -30,14 +31,6 @@
 
   const INSTALL_CMD = '9router-go update'
 
-  marked.setOptions({ gfm: true, breaks: true })
-
-  // marked.parse is synchronous unless `async` is set, so it returns a string
-  // and must not be chained with .then().
-  function toHtml(md: string): string {
-    return marked.parse(md, { async: false }) as string
-  }
-
   $effect(() => {
     const key = updateInfo?.latestVersion ?? ''
     if (!isOpen || notesForKey === key) return
@@ -45,7 +38,7 @@
     releaseNotesHtml = ''
     isLoadingChangelog = false
     if (updateInfo?.releaseNotes) {
-      releaseNotesHtml = toHtml(updateInfo.releaseNotes)
+      releaseNotesHtml = renderMarkdown(updateInfo.releaseNotes)
       return
     }
     isLoadingChangelog = true
@@ -53,7 +46,7 @@
       .getChangelog()
       .then((md) => {
         // Ignore a response that arrived after the version moved on.
-        if (md && notesForKey === key) releaseNotesHtml = toHtml(md)
+        if (md && notesForKey === key) releaseNotesHtml = renderMarkdown(md)
       })
       .catch(() => {})
       .finally(() => {
@@ -84,17 +77,15 @@
     isOpen = false
   }
 
-  // Close on Escape key & lock scroll
+  // Close on Escape key & lock scroll. The stack keeps Escape on the topmost
+  // dialog, so this one does not close over a dialog opened above it.
   $effect(() => {
     if (!isOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismiss()
-    }
-    window.addEventListener('keydown', handleKeyDown)
+    const releaseEscape = pushEscapeHandler(dismiss)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
-      window.removeEventListener('keydown', handleKeyDown)
+      releaseEscape()
       document.body.style.overflow = prevOverflow
       clearShutdownTimer()
     }

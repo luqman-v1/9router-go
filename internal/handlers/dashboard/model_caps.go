@@ -11,13 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// isModelFree evaluates whether a model is free by combining suffix heuristic
-// (IsFreeTierModel) and zero-cost pricing entries.
-//
-// Suffix precedence: a model explicitly identified with :free, /free, or -free
-// in the catalog or registry is treated as free, even if the generic vendor table
-// lists a fallback rate for the unadorned model name (e.g. deepseek-v4-flash-free).
-// Suffixes encoding thinking levels (e.g. "(high)") are stripped before evaluation.
 func isModelFree(provider, modelID string) bool {
 	cleanID := modelID
 	if parenIdx := strings.IndexByte(cleanID, '('); parenIdx != -1 {
@@ -87,9 +80,15 @@ func (h *DashboardHandler) HandleGetModelCaps(w http.ResponseWriter, r *http.Req
 
 	if custom := h.customModelCaps(provider, resolved, models); len(custom) > 0 {
 		for id, cEntry := range custom {
-			if _, exists := caps[id]; !exists {
+			existing, exists := caps[id]
+			if !exists {
 				caps[id] = cEntry
+				continue
 			}
+			// A declared cap for an id the catalog owns refines the entry:
+			// additive per capability, so a catalog true stays true and the
+			// operator's declaration only flips a false it positively claims.
+			caps[id] = mergeDeclaredCaps(existing, cEntry)
 		}
 	}
 
@@ -120,11 +119,6 @@ func (h *DashboardHandler) HandleGetModelCaps(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// customModelCaps builds the capability block for the custom models registered
-// on a provider. A provider node carrying only custom rows has no registry
-// catalog at all, so before this the endpoint answered caps: {} and the
-// dashboard never saw the models it had just been given — nor the limits they
-// declare.
 func (h *DashboardHandler) customModelCaps(provider, resolved string, staticModels []string) map[string]modelCaps {
 	if h.Repo == nil {
 		return nil
@@ -142,22 +136,28 @@ func (h *DashboardHandler) customModelCaps(provider, resolved string, staticMode
 		if cm == nil || !isLLMCustomModelType(cm.Type) || !slices.Contains(aliases, cm.ProviderAlias) {
 			continue
 		}
-		// Skip custom models whose ID is already owned by the static catalog
-		if slices.Contains(staticModels, cm.ID) {
-			continue
-		}
+		// A custom row for an id the static catalog owns is kept, not skipped:
+		// registering it is how an operator declares caps for their own
+		// endpoint, and the caller merges it additively into the catalog entry.
 		// The same publication /v1/models does. Without it the row's saved
 		// flags and limits never reach a capability lookup on this path.
 		publishCustomModelCaps(cm)
 		detail := providers.GetCapabilitiesDetailForModel(cm.ProviderAlias, cm.ID)
+		// The declared caps are OR-ed in here rather than left to the
+		// resolver: its layers only fill what is still unset, so a catalog
+		// row that positively says reasoning=false would swallow the
+		// operator's own declaration for this exact endpoint.
 		entry := modelCaps{
-			Vision:        detail.Vision,
-			Search:        detail.Search,
-			Reasoning:     detail.Reasoning,
-			Jailbreak:     detail.Jailbreak,
+			Vision:        detail.Vision || cm.Caps["vision"],
+			Search:        detail.Search || cm.Caps["search"],
+			Reasoning:     detail.Reasoning || cm.Caps["reasoning"],
+			Jailbreak:     detail.Jailbreak || cm.Caps["jailbreak"] || cm.Caps["uncensored"] || cm.Caps["unrestricted"],
 			ContextWindow: detail.ContextWindow,
 			MaxOutput:     detail.MaxOutput,
-			Free:          isModelFree(cm.ProviderAlias, cm.ID),
+			// A provider-owned free flag is the only way a free Qoder model
+			// can earn a badge: its opaque id carries no -free suffix and it
+			// has no price row, so the generic heuristic cannot see it.
+			Free: isModelFree(cm.ProviderAlias, cm.ID) || cm.Caps["free"],
 		}
 		if levels := providers.GetThinkingLevels(cm.ProviderAlias, cm.ID); levels != nil {
 			entry.ThinkingLevels = levels
@@ -167,10 +167,19 @@ func (h *DashboardHandler) customModelCaps(provider, resolved string, staticMode
 	return caps
 }
 
-// publishCustomModelCaps registers one custom model's saved block in the
-// capability registry under the provider alias the row is stored against — the
-// same publication /v1/models performs before it resolves a capability, so
-// this endpoint and the discovery list cannot disagree about the same row.
+func mergeDeclaredCaps(catalog, declared modelCaps) modelCaps {
+	out := catalog
+	out.Vision = catalog.Vision || declared.Vision
+	out.Search = catalog.Search || declared.Search
+	out.Reasoning = catalog.Reasoning || declared.Reasoning
+	out.Jailbreak = catalog.Jailbreak || declared.Jailbreak
+	out.Free = catalog.Free || declared.Free
+	if len(declared.ThinkingLevels) > 0 {
+		out.ThinkingLevels = declared.ThinkingLevels
+	}
+	return out
+}
+
 func publishCustomModelCaps(cm *db.CustomModel) {
 	var caps providers.Capabilities
 	for name, on := range cm.Caps {
@@ -198,8 +207,6 @@ func publishCustomModelCaps(cm *db.CustomModel) {
 	providers.SetCustomModelCaps(cm.ProviderAlias, cm.ID, caps)
 }
 
-// isLLMCustomModelType keeps image/audio/video custom rows out of a chat
-// capability map, matching how /v1/models decides what is an LLM entry.
 func isLLMCustomModelType(modelType string) bool {
 	switch modelType {
 	case "", "llm", "chat", "completion":

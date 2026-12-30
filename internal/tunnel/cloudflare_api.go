@@ -1,26 +1,17 @@
 package tunnel
 
 import (
-	"bytes"
 	"context"
-	json "encoding/json/v2"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
 	"9router/proxy/internal/log"
 )
 
-// cloudflareAPIBase is the Cloudflare REST API root. It is a variable rather
-// than a constant so a test can point it at a local server: provisioning is
-// only observable through the requests it makes, and asserting against the
-// live API would make the suite depend on a real Cloudflare account.
 var cloudflareAPIBase = "https://api.cloudflare.com/client/v4"
 
-// cfAPITimeout bounds each Cloudflare API call. Provisioning runs inside the
-// enable request, so a hanging call would hold the dashboard's spinner.
 const cfAPITimeout = 20 * time.Second
 
 // CloudflareOptions carries the credentials for auto-provisioning. The operator
@@ -37,17 +28,8 @@ type CloudflareOptions struct {
 	Hostname string
 }
 
-// cfClient is shared so repeated provisioning calls reuse connections.
 var cfClient = &http.Client{Timeout: cfAPITimeout}
 
-// cfEnvelope is Cloudflare's standard response wrapper. Every v4 endpoint
-// answers with this shape, so one decoder covers them all.
-//
-// Result is `any` rather than a raw byte slice: encoding/json/v2 decodes a
-// []byte field from a base64 *string*, not from raw JSON, so the two-step
-// "keep it raw, decode later" pattern does not carry over. Decoding into `any`
-// costs a map the callers would have built anyway and keeps the field names
-// intact.
 type cfEnvelope struct {
 	Success bool         `json:"success"`
 	Errors  []cfError    `json:"errors"`
@@ -55,8 +37,6 @@ type cfEnvelope struct {
 	Info    cfResultInfo `json:"result_info"`
 }
 
-// cfResultInfo carries pagination on list endpoints. It is decoded but unused
-// by the provisioning paths, which only ever need the first page.
 type cfResultInfo struct {
 	Page       int `json:"page"`
 	PerPage    int `json:"per_page"`
@@ -68,16 +48,12 @@ type cfError struct {
 	Message string `json:"message"`
 }
 
-// tunnelCredentials is what a freshly created remotely-managed tunnel returns.
-// The token is the connector credential: it is what `cloudflared tunnel run
-// --token` authenticates with, and it is shown to the operator once.
 type tunnelCredentials struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Token string `json:"token"`
 }
 
-// dnsRecord is a CNAME pointing the operator's hostname at the tunnel.
 type dnsRecord struct {
 	ID      string `json:"id"`
 	Type    string `json:"type"`
@@ -95,192 +71,6 @@ type dnsRecord struct {
 // is given. Handing it an envelope struct would make it decode an array into a
 // struct, which fails — so a caller that wants the raw payload needs this
 // variant instead.
-func cfRequestEnvelope(ctx context.Context, method, path, token string, body any) (cfEnvelope, error) {
-	var reader *bytes.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return cfEnvelope{}, fmt.Errorf("tunnel.cfRequestEnvelope: marshal: %w", err)
-		}
-		reader = bytes.NewReader(raw)
-	} else {
-		reader = bytes.NewReader(nil)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, cloudflareAPIBase+path, reader)
-	if err != nil {
-		return cfEnvelope{}, fmt.Errorf("tunnel.cfRequestEnvelope: build: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := cfClient.Do(req)
-	if err != nil {
-		return cfEnvelope{}, fmt.Errorf("tunnel.cfRequestEnvelope: %s %s: %w", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	var env cfEnvelope
-	if err := json.Unmarshal(readLimited(resp.Body), &env); err != nil {
-		return cfEnvelope{}, fmt.Errorf("tunnel.cfRequestEnvelope: decode %s %s: %w", method, path, err)
-	}
-	if !env.Success {
-		if len(env.Errors) > 0 {
-			return cfEnvelope{}, fmt.Errorf("cloudflare api %s %s: %s (code %d)", method, path, env.Errors[0].Message, env.Errors[0].Code)
-		}
-		return cfEnvelope{}, fmt.Errorf("cloudflare api %s %s: rejected without a reason", method, path)
-	}
-	return env, nil
-}
-
-func cfRequest(ctx context.Context, method, path, token string, body any, out any) error {
-	var reader *bytes.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("tunnel.cfRequest: marshal: %w", err)
-		}
-		reader = bytes.NewReader(raw)
-	} else {
-		reader = bytes.NewReader(nil)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, cloudflareAPIBase+path, reader)
-	if err != nil {
-		return fmt.Errorf("tunnel.cfRequest: build: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := cfClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("tunnel.cfRequest: %s %s: %w", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	raw := readLimited(resp.Body)
-
-	var env cfEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return fmt.Errorf("tunnel.cfRequest: decode %s %s: %w", method, path, err)
-	}
-	if !env.Success {
-		if len(env.Errors) > 0 {
-			return fmt.Errorf("cloudflare api %s %s: %s (code %d)", method, path, env.Errors[0].Message, env.Errors[0].Code)
-		}
-		return fmt.Errorf("cloudflare api %s %s: rejected without a reason", method, path)
-	}
-
-	// The envelope is decoded twice: once for the success flag and the error
-	// list, once for the caller's own type. A single pass cannot do both,
-	// because encoding/json/v2 has no RawMessage to hold the undecoded payload
-	// — a []byte field would be read as base64, not as JSON.
-	if out != nil && env.Result != nil {
-		resultJSON, err := json.Marshal(env.Result)
-		if err != nil {
-			return fmt.Errorf("tunnel.cfRequest: re-encode result of %s %s: %w", method, path, err)
-		}
-		if err := json.Unmarshal(resultJSON, out); err != nil {
-			return fmt.Errorf("tunnel.cfRequest: decode result of %s %s: %w", method, path, err)
-		}
-	}
-	return nil
-}
-
-// readLimited caps the response body so a misbehaving endpoint cannot exhaust
-// memory while the enable request is waiting on it.
-func readLimited(r interface{ Read([]byte) (int, error) }) []byte {
-	var buf bytes.Buffer
-	chunk := make([]byte, 32*1024)
-	for buf.Len() < 4*1024*1024 {
-		n, err := r.Read(chunk)
-		if n > 0 {
-			buf.Write(chunk[:n])
-		}
-		if err != nil {
-			break
-		}
-	}
-	return buf.Bytes()
-}
-
-// appendPage merges one page of results into the caller's slice pointer.
-//
-// The envelope's result arrives as `any`, so the page is re-encoded and decoded
-// into a fresh slice of the destination's element type, then appended. That
-// round trip is the cost of encoding/json/v2 having no RawMessage to hold an
-// undecoded payload; it happens once per page, on a path that already made a
-// network call.
-func appendPage(page any, out any) error {
-	if page == nil {
-		return nil
-	}
-	raw, err := json.Marshal(page)
-	if err != nil {
-		return fmt.Errorf("tunnel.appendPage: re-encode: %w", err)
-	}
-
-	// out is a pointer to a slice. Reflect on it so the page is appended to
-	// whatever is already there instead of replacing it.
-	dst := reflect.ValueOf(out)
-	if dst.Kind() != reflect.Pointer || dst.Elem().Kind() != reflect.Slice {
-		// Not a slice destination: decode directly, which covers the
-		// single-object case.
-		return json.Unmarshal(raw, out)
-	}
-
-	pageVal := reflect.New(dst.Elem().Type())
-	if err := json.Unmarshal(raw, pageVal.Interface()); err != nil {
-		return fmt.Errorf("tunnel.appendPage: decode page: %w", err)
-	}
-	dst.Elem().Set(reflect.AppendSlice(dst.Elem(), pageVal.Elem()))
-	return nil
-}
-
-// cfPageSize is the page size used for list lookups. Cloudflare's default is
-// 25, which silently truncates an account with more zones than that: the zone
-// the operator wants is on page 2 and the lookup reports it as missing.
-const cfPageSize = 100
-
-// cfMaxPages bounds the pagination walk. A malformed total_count must not turn
-// into an unbounded loop against a rate-limited API.
-const cfMaxPages = 100
-
-// listAllPages walks a paginated Cloudflare list endpoint and returns every
-// result. The envelope carries the total in result_info, so the loop stops when
-// it has collected that many rather than guessing from an empty page.
-func listAllPages(ctx context.Context, token, path string, out any) error {
-	sep := "?"
-	if strings.Contains(path, "?") {
-		sep = "&"
-	}
-	for page := 1; page <= cfMaxPages; page++ {
-		// The envelope is fetched on its own so the result payload stays
-		// undecoded for appendPage to merge. Handing cfRequest an envelope
-		// struct instead would make it decode an array into a struct.
-		paged := fmt.Sprintf("%s%spage=%d&per_page=%d", path, sep, page, cfPageSize)
-		env, err := cfRequestEnvelope(ctx, http.MethodGet, paged, token, nil)
-		if err != nil {
-			return err
-		}
-		if err := appendPage(env.Result, out); err != nil {
-			return err
-		}
-		// Stop once every reported item has been collected. An empty result
-		// also ends the walk, which covers a response with no total at all.
-		if env.Result == nil {
-			return nil
-		}
-		if env.Info.TotalCount > 0 && env.Info.Page*env.Info.PerPage >= env.Info.TotalCount {
-			return nil
-		}
-	}
-	return nil
-}
-
-// ResolveAccountID finds the account a token can act on. An explicit id is
-// preferred; otherwise the first reachable account is used, because asking the
-// operator for an id they have to look up is friction the API can remove.
 func ResolveAccountID(ctx context.Context, opts CloudflareOptions) (string, error) {
 	if id := strings.TrimSpace(opts.AccountID); id != "" {
 		return id, nil
@@ -412,13 +202,6 @@ func ProvisionNamedTunnel(ctx context.Context, opts CloudflareOptions, localPort
 	return creds.Token, creds.ID, nil
 }
 
-// findTunnelByName returns the id of a tunnel with this exact name, or "" when
-// none exists. Cloudflare has no get-by-name, so the account's tunnels are
-// listed and filtered.
-//
-// The list is walked page by page: an account with more than 25 tunnels would
-// otherwise have its older ones invisible, and the lookup would create a
-// duplicate of a tunnel that already exists.
 func findTunnelByName(ctx context.Context, token, accountID, name string) (string, error) {
 	var tunnels []struct {
 		ID      string `json:"id"`
@@ -437,9 +220,6 @@ func findTunnelByName(ctx context.Context, token, accountID, name string) (strin
 	return "", nil
 }
 
-// mintTunnelToken issues a fresh connector token for an existing tunnel. The
-// token is only returned at creation time, so re-using a tunnel means asking
-// for a new one.
 func mintTunnelToken(ctx context.Context, token, accountID, tunnelID string) (string, error) {
 	path := fmt.Sprintf("/accounts/%s/cfd_tunnel/%s/token", accountID, tunnelID)
 	var creds tunnelCredentials
@@ -449,9 +229,6 @@ func mintTunnelToken(ctx context.Context, token, accountID, tunnelID string) (st
 	return creds.Token, nil
 }
 
-// zoneNameByID reads back a zone's name. routeDNS needs the canonical spelling
-// to make the record name relative to it, and the operator's own input cannot
-// be trusted for that: they may have typed the hostname where the zone belongs.
 func zoneNameByID(ctx context.Context, token, zoneID string) (string, error) {
 	var zone struct {
 		ID   string `json:"id"`
@@ -467,7 +244,6 @@ func zoneNameByID(ctx context.Context, token, zoneID string) (string, error) {
 	return zone.Name, nil
 }
 
-// configureTunnelIngress declares the origin for a remotely-managed tunnel.
 func configureTunnelIngress(ctx context.Context, token, accountID, tunnelID, hostname string, localPort int) error {
 	path := fmt.Sprintf("/accounts/%s/cfd_tunnel/%s/configurations", accountID, tunnelID)
 	body := map[string]any{
@@ -526,12 +302,6 @@ func RepairTunnelIngress(ctx context.Context, opts CloudflareOptions, tunnelID s
 	return configureTunnelIngress(ctx, opts.APIToken, accountID, tunnelID, opts.Hostname, localPort)
 }
 
-// routeDNS creates the CNAME that sends the hostname to the tunnel.
-//
-// The record is upserted: an operator re-enabling a tunnel after a disable
-// would otherwise get a "record already exists" error and be stuck, because
-// the disable path deliberately leaves DNS alone so an existing deployment
-// keeps resolving.
 func routeDNS(ctx context.Context, opts CloudflareOptions, tunnelID string) error {
 	zoneID, err := ResolveZoneID(ctx, opts)
 	if err != nil {
@@ -592,9 +362,6 @@ func routeDNS(ctx context.Context, opts CloudflareOptions, tunnelID string) erro
 	}, nil)
 }
 
-// tunnelNameFromHostname derives a Cloudflare-safe tunnel name from a hostname.
-// Tunnel names allow lowercase letters, digits and hyphens, and a dot is not
-// one of them.
 func tunnelNameFromHostname(hostname string) string {
 	name := strings.ToLower(strings.TrimSpace(hostname))
 	name = strings.ReplaceAll(name, ".", "-")

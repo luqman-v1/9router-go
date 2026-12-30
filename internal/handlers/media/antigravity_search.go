@@ -153,11 +153,15 @@ func (h *MediaHandler) handleAntigravitySearch(w http.ResponseWriter, r *http.Re
 		limit = maxSearchMaxResults
 	}
 
+	pinned := modelInfo.ConnectionID
+	if pinned == "" {
+		pinned = imagePinnedConnectionID(r)
+	}
 	excludeIDs := []string{}
-	usePinned := modelInfo.ConnectionID != ""
+	usePinned := pinned != ""
 	var lastErr *searchUpstreamError
 	for {
-		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "antigravity", modelInfo.ConnectionID, excludeIDs, model)
+		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "antigravity", pinned, excludeIDs, model)
 		if err != nil || conn == nil {
 			if lastErr != nil {
 				return searchError(lastErr.Status, fmt.Sprintf("all antigravity accounts failed, last error: %s", lastErr.Message))
@@ -170,7 +174,7 @@ func (h *MediaHandler) handleAntigravitySearch(w http.ResponseWriter, r *http.Re
 			return nil
 		}
 		lastErr = attemptErr
-		if usePinned || !attemptErr.Retryable {
+		if usePinned || !attemptErr.Retryable || r.Context().Err() != nil {
 			return lastErr
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
@@ -182,7 +186,11 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
-		return searchError(http.StatusUnauthorized, fmt.Sprintf("no API key found for antigravity connection %s", conn.ID))
+		return &searchUpstreamError{
+			Status:    http.StatusUnauthorized,
+			Message:   fmt.Sprintf("no API key found for antigravity connection %s", conn.ID),
+			Retryable: true,
+		}
 	}
 
 	projectID := ""
@@ -251,7 +259,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
 	targetURL := fmt.Sprintf("%s/v1internal:generateContent", baseURL)
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
 	if err != nil {
 		return searchError(http.StatusInternalServerError, fmt.Sprintf("create antigravity search request: %v", err))
 	}
@@ -266,17 +274,17 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	}
 	upstreamStart := time.Now()
 	resp, err := client.Do(httpReq)
-	if err != nil {
+	if err != nil && r.Context().Err() == nil {
 		// Transport-level failure (proxy block, DNS, reset): retry once direct
 		// before giving up on this account. Never retry on a real upstream
 		// status — the direct client hits the same mock/sandbox and would
 		// mask the true error (e.g. 403 VALIDATION_REQUIRED became 200).
-		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
+		directReq, err2 := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
 		if err2 == nil {
 			directReq.Header = httpReq.Header.Clone()
 			if resp2, err3 := directHTTPClient.Do(directReq); err3 == nil {
 				if resp != nil {
-					resp.Body.Close()
+					_ = resp.Body.Close()
 				}
 				resp = resp2
 				err = nil
@@ -285,9 +293,9 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	}
 	upstreamLatencyMs := time.Since(upstreamStart).Milliseconds()
 	if err != nil {
-		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("antigravity search upstream request: %v", err), Retryable: true}
+		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("antigravity search upstream request: %v", err), Retryable: r.Context().Err() == nil}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -300,16 +308,15 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		// a request bug. Exclude it from rotation and try the next account.
 		backoff := 0
 		if h.Repo != nil {
-			backoff = h.Repo.GetConnectionBackoffLevel(conn.ID)
+			backoff = h.Repo.GetConnectionBackoffLevel(r.Context(), conn.ID)
 		}
-		classification := providers.ClassifyError(resp.StatusCode, errText, backoff)
+		classification := providers.ClassifyError(resp.StatusCode, errText, backoff, respBody)
 		if classification.ShouldFallback && h.Repo != nil && !handlerutil.IsProbeContext(r.Context()) {
-			lockModel := translator.NormalizeAntigravityModel(model)
+			// Upstream parity (ec669280): the lock is scoped to the search
+			// lane. Locking the seat's model instead parks gemini-2.5-flash
+			// on the connection, which takes antigravity chat offline.
 			cooldownSec := max(classification.CooldownMs/1000, 1)
-			_ = h.Repo.LockConnectionModel(conn.ID, lockModel, cooldownSec, classification.NewBackoffLevel)
-			if lockModel != model {
-				_ = h.Repo.LockConnectionModel(conn.ID, model, cooldownSec, classification.NewBackoffLevel)
-			}
+			_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, searchLockModel("antigravity"), cooldownSec, classification.NewBackoffLevel)
 			log.Warn("search", "antigravity account locked, trying next", "conn", conn.ID[:min(8, len(conn.ID))], "status", resp.StatusCode, "cooldown_s", cooldownSec)
 		}
 		return &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("antigravity search upstream returned %d: %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
@@ -497,8 +504,10 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		// Probes read production state; they never clear it (see
 		// tts_forward.go for the same reasoning on the failure path).
 		if !handlerutil.IsProbeContext(r.Context()) {
-			_ = h.Repo.UnlockConnectionModel(conn.ID, model)
-			_ = h.Repo.UnlockConnectionModel(conn.ID, translator.NormalizeAntigravityModel(model))
+			// The search-scoped lock, not the chat model: a served search
+			// proves the connection usable for search, and must not clear a
+			// chat-scoped cooldown another lane wrote.
+			_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, searchLockModel("antigravity"))
 		}
 	}
 	log.Info("request", "POST /v1/search", "provider", "antigravity", "model", model, "query", query, "results", len(results), "conn", conn.ID[:min(8, len(conn.ID))], "tokens", tokens)

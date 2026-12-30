@@ -43,8 +43,6 @@ var (
 	slugReplacer = strings.NewReplacer("&", " and ", "ß", "ss", "ẞ", "Ss", "ä", "ae", "Ä", "Ae", "ö", "oe", "Ö", "Oe", "ü", "ue", "Ü", "Ue", "Æ", "AE", "æ", "ae", "Ø", "O", "ø", "o", "Œ", "OE", "œ", "oe", "Ð", "D", "ð", "d", "Đ", "D", "đ", "d", "Þ", "TH", "þ", "th", "Ł", "L", "ł", "l", "ı", "i")
 )
 
-// commandcodeSlugify mirrors @sindresorhus/slugify defaults, as used by the
-// official CLI for x-project-slug: "/home/u/My Project" → "home-u-my-project".
 func commandcodeSlugify(v string) string {
 	v = norm.NFD.String(slugReplacer.Replace(v))
 	v = strings.Map(func(r rune) rune {
@@ -94,11 +92,6 @@ func commandcodeSessionKey(body []byte, headerSession, connectionID string) stri
 
 var commandcodeClaudeSessionRe = regexp.MustCompile(`(?i)_session_([0-9a-f][0-9a-f-]*)$`)
 
-// commandcodeBodySession reads the client's own session declaration out of the
-// request body (the body is OpenAI-shaped here; headers are handled by the
-// caller). Claude Code embeds its session in metadata.user_id, either as
-// "..._session_<uuid>" or as a JSON string; OpenAI-style clients may set
-// prompt_cache_key/session_id/conversation_id directly.
 func commandcodeBodySession(body []byte) string {
 	if len(body) == 0 {
 		return ""
@@ -170,8 +163,6 @@ func commandcodePrefixKey(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// commandcodeFlattenContent renders string content or a text/image block array
-// as plain text (Claude Messages and OpenAI chat shapes share enough of it).
 func commandcodeFlattenContent(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -196,10 +187,6 @@ func commandcodeFlattenContent(raw json.RawMessage) string {
 	return strings.Join(out, "\n")
 }
 
-// commandcodeSessionUUID derives a deterministic UUID-shaped id from the
-// client session so one conversation keeps one threadId (prefix cache
-// friendly). The session key comes from commandcodeSessionKey; an empty one
-// yields a random UUID as a last resort.
 func commandcodeSessionUUID(sessionID string) string {
 	if sessionID == "" {
 		return uuid.New().String()

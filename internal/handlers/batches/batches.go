@@ -2,6 +2,7 @@ package batches
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -28,7 +29,6 @@ type CreateBatchRequest struct {
 	Metadata         json.RawMessage `json:"metadata,omitempty"`
 }
 
-// HandleCreateBatch handles POST /v1/batches and POST /batches
 func (h *BatchHandler) HandleCreateBatch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -50,6 +50,14 @@ func (h *BatchHandler) HandleCreateBatch(w http.ResponseWriter, r *http.Request)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Missing required field: completion_window")
 		return
 	}
+	if _, err := h.repo.GetFile(ctx, req.InputFileID); err != nil {
+		if errors.Is(err, db.ErrFileNotFound) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "Invalid file_id: file not found")
+			return
+		}
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to validate input file: "+err.Error())
+		return
+	}
 
 	batch, err := h.repo.CreateBatch(ctx, req.InputFileID, req.Endpoint, req.CompletionWindow, req.Metadata)
 	if err != nil {
@@ -61,7 +69,6 @@ func (h *BatchHandler) HandleCreateBatch(w http.ResponseWriter, r *http.Request)
 	handlerutil.WriteJSON(w, http.StatusCreated, response)
 }
 
-// HandleListBatches handles GET /v1/batches and GET /batches
 func (h *BatchHandler) HandleListBatches(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -100,7 +107,6 @@ func (h *BatchHandler) HandleListBatches(w http.ResponseWriter, r *http.Request)
 	handlerutil.WriteJSON(w, http.StatusOK, response)
 }
 
-// HandleGetBatch handles GET /v1/batches/{batch_id} and GET /batches/{batch_id}
 func (h *BatchHandler) HandleGetBatch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -127,7 +133,6 @@ func (h *BatchHandler) HandleGetBatch(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, response)
 }
 
-// HandleCancelBatch handles POST /v1/batches/{batch_id}/cancel and POST /batches/{batch_id}/cancel
 func (h *BatchHandler) HandleCancelBatch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -142,7 +147,7 @@ func (h *BatchHandler) HandleCancelBatch(w http.ResponseWriter, r *http.Request)
 
 	err := h.repo.CancelBatch(ctx, batchID)
 	if err != nil {
-		if err.Error() == "CancelBatch: batch not found or not cancellable" {
+		if errors.Is(err, db.ErrBatchNotFound) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "Batch not found or not cancellable")
 			return
 		}

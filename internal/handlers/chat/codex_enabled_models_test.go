@@ -41,7 +41,6 @@ func codexConnData(id, dataKey string, enabled []string, baseURL string) string 
 	return string(d)
 }
 
-// seedCodexConn inserts a codex connection pinned to the given enabledModels.
 func seedCodexConn(t *testing.T, database *sql.DB, id, dataKey string, enabled []string, baseURL string) {
 	t.Helper()
 	if _, err := database.Exec(`INSERT INTO providerConnections
@@ -52,8 +51,6 @@ func seedCodexConn(t *testing.T, database *sql.DB, id, dataKey string, enabled [
 	}
 }
 
-// clearSeededConns drops the rows setupChatTestDB preloads so a test sees only
-// what it seeds itself.
 func clearSeededConns(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-1','conn-2')`); err != nil {
@@ -154,7 +151,7 @@ func TestPinnedConnectionIneligible_CodexEnabledModels(t *testing.T) {
 			h, cleanup := setupHandlerForForward(t)
 			defer cleanup()
 
-			ineligible, reason := h.pinnedConnectionIneligible(tt.conn, nil, codexLuna)
+			ineligible, reason := h.pinnedConnectionIneligible(context.Background(), tt.conn, nil, codexLuna)
 			if ineligible != tt.wantIneligible {
 				t.Fatalf("ineligible = %v (%s), want %v", ineligible, reason, tt.wantIneligible)
 			}
@@ -247,5 +244,32 @@ func TestGetBestConnection_CodexNoAccountHasModel(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), codexLuna) {
 		t.Errorf("error %q must name the unservable model", err)
+	}
+}
+
+// TestGetBestConnection_CodexEnabledModelsIgnoresSuffix pins the suffix split:
+// "gpt-6.3-astra(fast)" is the same model as "gpt-6.3-astra" with a service
+// tier override, so an account enabling the base model serves it. Matching the
+// raw name dropped the team account and landed the request on a free account
+// that answers 400 model_not_found.
+func TestGetBestConnection_CodexEnabledModelsIgnoresSuffix(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	clearSeededConns(t, database)
+	seedCodexConn(t, database, "conn-cx-base", "providerSpecificData", []string{codexAstra}, "")
+	h := NewChatHandler(db.NewRepo(database))
+	picked, _, err := h.getBestConnection("codex", "", nil, codexAstra+"(fast)")
+	if err != nil {
+		t.Fatalf("suffixed model must be served by the account enabling its base: %v", err)
+	}
+	if picked == nil || !codexAccountServesModel(picked, codexAstra+"(fast)") {
+		t.Fatalf("picked %v, want the account that enables %s", picked, codexAstra)
+	}
+	conn := &models.ProviderConnection{ID: "cx-1", Provider: "codex", Data: `{"providerSpecificData":{"enabledModels":["gpt-6.3-astra"]}}`}
+	if !codexAccountServesModel(conn, "gpt-6.3-astra(fast)") {
+		t.Error("suffix must not hide the base model from the account pin")
+	}
+	if codexAccountServesModel(conn, "gpt-6.2-sol(fast)") {
+		t.Error("a different base model must still be refused")
 	}
 }

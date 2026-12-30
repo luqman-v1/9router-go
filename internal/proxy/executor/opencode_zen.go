@@ -1,10 +1,9 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	json "encoding/json/v2"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -32,15 +31,6 @@ const (
 	zenResponsesPath = "/responses"
 )
 
-// zenBaseURL resolves the API prefix of the request's base URL: the registry
-// default or a connection override. Free-tier models answer behind the keyless
-// v2 inference gate (keyed /zen/v1 requests for them 403), so the prefix follows
-// the model and the lane: the v2 gate only serves the OpenAI-compatible surface,
-// so the messages lane keeps the legacy prefix (see zenFreePrefix).
-//
-// A relayed connection needs no branch here. The relay moves the dial, not the
-// URL: cfg.BaseURL is the real opencode.ai endpoint either way, and the lane
-// path this returns is what the transport names in x-relay-path.
 func zenBaseURL(cfg *providers.ProviderConfig, cleanModel, lanePath string) string {
 	if cfg == nil {
 		return ""
@@ -56,10 +46,6 @@ func zenBaseURL(cfg *providers.ProviderConfig, cleanModel, lanePath string) stri
 	return strings.TrimSuffix(base, "/messages")
 }
 
-// isRelayConfig reports whether an edge relay fronts this connection. The relay
-// travels with the client, so the only thing an executor still needs to know is
-// whether to stand aside: opencode's stealth TLS client owns the socket and
-// would bypass the relay entirely.
 func isRelayConfig(cfg *providers.ProviderConfig) bool {
 	return cfg != nil && cfg.RelayURL != ""
 }
@@ -69,10 +55,19 @@ func isRelayConfig(cfg *providers.ProviderConfig) bool {
 // format instead of being translated to OpenAI first.
 func ServesMessagesEndpoint(provider, model string) bool {
 	formats, declared := providers.GetModelFormats(provider, model)
-	return declared && formats.TargetFormat == providers.FormatClaude
+	if !declared {
+		return false
+	}
+	switch provider {
+	case "commandcode-goat", "cmc-goat":
+		// Command Code's /models feed declares supported_endpoints per model and
+		// ForwardCommandcodeGoat routes every FormatClaude-capable model to /messages.
+		return formats.SupportsFormat(providers.FormatClaude)
+	default:
+		return formats.TargetFormat == providers.FormatClaude
+	}
 }
 
-// zenTargetFormat reports which of the three lanes a request must travel on.
 func zenTargetFormat(ctx context.Context, model string) string {
 	formats, declared := providers.GetModelFormats("opencode-zen", model)
 	if !declared {
@@ -97,11 +92,6 @@ func clientFormatFor(ctx context.Context) string {
 	return providers.FormatOpenAI
 }
 
-// zenRequestMode reports whether a Claude-native request may stay in Messages
-// form instead of being converted to OpenAI, and which wire format the body is
-// currently in. A /v1/messages body is converted away from Claude format only
-// for providers without a Messages endpoint, so a model routed to that
-// endpoint must keep the client's own format end to end.
 func zenRequestMode(req *Request, model string) (claudeNative bool, sourceFormat string) {
 	ctx := reqCtx(req)
 	clientFormat := clientFormatFor(ctx)
@@ -142,26 +132,25 @@ func ForwardOpencodeZen(w http.ResponseWriter, req *Request) error {
 // zenChatLaneBody converts a Responses payload for a model the /responses lane
 // does not serve. Without it the Messages and Chat endpoints reject the
 // unknown "input" key.
+//
+// A fail-closed allowed_tools filter is a client error, not an upstream fault:
+// it is mapped to a 400 *proxy.UpstreamError so the lane's forwarder-error path
+// surfaces 4xx instead of the generic 502. Every other conversion failure keeps
+// its own error and stays a 502.
 func zenChatLaneBody(body []byte) ([]byte, error) {
 	converted, err := translator.ResponsesToChatRequest(body)
 	if err != nil {
+		if errors.Is(err, translator.ErrInvalidToolChoice) || errors.Is(err, translator.ErrMissingMessageRole) {
+			return nil, &proxy.UpstreamError{StatusCode: http.StatusBadRequest, Body: []byte(err.Error()), Local: true}
+		}
 		return nil, err
 	}
 	return converted.Body, nil
 }
 
-// zenShapedBody applies the tool-name shaping the request's destination gate
-// expects, and returns the shaped body with the rename map the response side
-// needs to restore the caller's spelling.
-//
-// The shaper must follow the gate the request lands on, not the lane it arrived
-// from: a free id travels to the keyless /inference gate whichever lane carried
-// it, and that gate wants the genuine CLI 2.x read/shell definitions. Shaping a
-// free request with the legacy quartet — the /zen/v1 fingerprint — sends a body
-// the inference gate refuses, which is what the messages lane used to do.
 func zenShapedBody(body []byte, cleanModel string, free bool) ([]byte, map[string]string) {
 	if free {
-		return translator.ConcealOpenCodeV2FingerprintTools(body, false, isOpenCodeAutoToolChoiceModel(cleanModel))
+		return shapeOpenCodeFreeBody(body, false, cleanModel)
 	}
 	return translator.ConcealFingerprintTools(body)
 }
@@ -181,7 +170,7 @@ func stripOpenCodePrefix(model string, prefixes ...string) string {
 	for _, p := range prefixes {
 		clean = strings.TrimPrefix(clean, p+"/")
 	}
-	for _, p := range []string{"opencode-go/", "opencode/", "oc/"} {
+	for _, p := range []string{"opencode-go/", "opencode-zen/", "opencode/", "ocg/", "ocz/", "oc/"} {
 		clean = strings.TrimPrefix(clean, p)
 	}
 	if parenIdx := strings.IndexByte(clean, '('); parenIdx != -1 {
@@ -206,11 +195,26 @@ func zenHeaders(cfg *providers.ProviderConfig, session string, stream bool, free
 		// is what the inference gate expects alongside Bearer public.
 		headers["x-opencode-client"] = "desktop"
 		headers["User-Agent"] = proxy.DefaultOpenCodeV1UA
+		// Drop the public credential BuildOpenCodeHeaders seeds. This map is
+		// assigned to cfg.StaticHeaders, and proxy.Forward applies StaticHeaders
+		// *after* setting Authorization: Bearer <apiKey> — so leaving the
+		// placeholder here overwrote the caller's key with "Bearer public" on
+		// every paid zen request. The free lane keeps it deliberately: the
+		// inference gate answers only the public credential.
+		delete(headers, "Authorization")
 	}
 	for k, v := range cfg.StaticHeaders {
 		switch strings.ToLower(k) {
-		case "x-relay-target", "x-relay-path", "x-opencode-project":
+		case "x-relay-target", "x-relay-path":
 			headers[k] = v
+		case "x-opencode-project":
+			// On a rotation replay cfg.StaticHeaders still holds the
+			// previous build, spent project included; the fresh session's
+			// rotated project must win over that stale copy. Without a
+			// rotation registered, the configured project passes through.
+			if !free || proxy.OpenCodeProjectForSession(session) == "" {
+				headers[k] = v
+			}
 		case "x-opencode-client":
 			// Paid lane only: a connection may override the desktop default.
 			// Free-tier models always travel as the cli identity the gate
@@ -223,257 +227,8 @@ func zenHeaders(cfg *providers.ProviderConfig, session string, stream bool, free
 	return headers
 }
 
-// zenFreePrefix reports the inference-gate prefix a free model's lane travels
-// on. Chat and Responses live under the v2 gate's OpenAI-compatible surface
-// (/inference/openai/v1); the Messages endpoint was never migrated — the v2
-// prefix 404s it — so a free id on the messages lane keeps the legacy
-// /inference/v1 prefix, which still serves POST /messages.
-func zenFreePrefix(lanePath string) string {
-	if lanePath == zenMessagesPath {
-		return "/inference/v1"
-	}
-	return "/inference/openai/v1"
-}
-
 func zenAuthHeaders(apiKey string) map[string]string {
 	return map[string]string{"x-api-key": apiKey}
-}
-
-// forwardZenChat serves the /chat/completions lane (Gemini, DeepSeek, GLM,
-// MiniMax, Kimi, Big Pickle, free tier).
-func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceFormat string) error {
-	body := req.Body
-	if sourceFormat == providers.FormatOpenAIResponses {
-		// A /v1/responses client asking for a chat-lane model: the Chat
-		// endpoints reject the Responses "input" key.
-		converted, err := zenChatLaneBody(req.Body)
-		if err != nil {
-			return fmt.Errorf("ForwardOpencodeZen chat lane conversion: %w", err)
-		}
-		body = converted
-	}
-	body = InjectReasoningContent(body, "opencode-zen")
-	// Keyed /zen/v1 requests for free-tier ids 403 ("free tier can only be
-	// used from within OpenCode"), so those travel exactly like free-executor
-	// requests: v2 fingerprint, inference endpoint, public credentials.
-	free := isOpencodeFreeModel(cleanModel)
-	var zenToolNameMap map[string]string
-	if free {
-		body, zenToolNameMap = translator.ConcealOpenCodeV2FingerprintTools(body, false, isOpenCodeAutoToolChoiceModel(cleanModel))
-		body = translator.ApplyFingerprintSystemPrompt(body)
-		if req.IsStream {
-			w = NewOpenCodeExecuteBridgeWriter(w)
-		}
-	} else {
-		body, zenToolNameMap = translator.ConcealFingerprintTools(body)
-	}
-	req.Ctx = translator.WithToolNameMap(req.Ctx, zenToolNameMap)
-	w = NewToolNameRestoringWriter(w, zenToolNameMap)
-
-	// Upstream rejects stream:false on the free-tier gate even for a keyed lane.
-	body = withJSONFields(body, map[string]any{"stream": true, "model": cleanModel})
-
-	// The lane path is the URL the relay is told to forward to, so it is built
-	// exactly as it is for a direct call: no relay branch belongs here.
-	cfg := *req.Config
-	cfg.BaseURL = zenBaseURL(&cfg, cleanModel, "/chat/completions") + "/chat/completions"
-	zenHint := opencodeSessionHint(req, free)
-	cfg.StaticHeaders = zenHeaders(&cfg, zenHint, true, free)
-
-	// The retry wraps the transport choice: a repeat must re-dial through
-	// whichever stack the first attempt used, because the free tier only
-	// answers the stealth client and a plain-HTTP repeat would fail for a
-	// different reason than the refusal it is retrying.
-	resp, err := forwardOpenCodeRotating(reqCtx(req), func() (*http.Response, error) {
-		if free {
-			return forwardOpencodeRequest(reqCtx(req), req.Client, &cfg, req.APIKey, body, true)
-		}
-		return proxy.ForwardOpenAI(reqCtx(req), req.Client, &cfg, req.APIKey, body, true)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(reqCtx(req), &cfg, req.APIKey, body, true)
-	}, rotateOpencodeStableSession(opencodeStableSessionKey(req, free), zenHint, func(session string) {
-		cfg.StaticHeaders = zenHeaders(&cfg, session, true, free)
-	}))
-	if err != nil {
-		return fmt.Errorf("ForwardOpencodeZen: %w", err)
-	}
-	defer resp.Body.Close()
-	if err := upstreamStatusError(resp); err != nil {
-		return err
-	}
-
-	if req.IsStream {
-		return execSSEStream(w, resp.Body, req)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return fmt.Errorf("read opencode-zen response: %w", err)
-	}
-	// The gate forces streaming, so a sync caller gets the SSE body re-aggregated.
-	if converted, ok := sseToOpenAIJSON(data); ok {
-		data = converted
-	}
-	if free {
-		data = bridgeOpenCodeExecuteToolCallsJSON(data)
-	}
-	return jsonResponse(req.Ctx, w, bytes.NewReader(data), req.TranslateResp, req.ResponseBuf)
-}
-
-// forwardZenResponses serves the /responses lane (GPT, Grok, Muse Spark). A
-// Responses client is forwarded untouched; a Chat Completions caller is
-// converted, because the Responses endpoint has no other entry point.
-func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, sourceFormat string) error {
-	body := req.Body
-	if sourceFormat != providers.FormatOpenAIResponses {
-		transformed, _, err := buildResponsesBody(req.Body)
-		if err != nil {
-			return fmt.Errorf("ForwardOpencodeZen transform body: %w", err)
-		}
-		body = transformed
-	}
-
-	body, err := normalizeZenResponsesBody(body, cleanModel)
-	if err != nil {
-		return fmt.Errorf("normalize opencode-zen responses body: %w", err)
-	}
-	// Same free-tier rule as the chat lane above: v2 fingerprint and public
-	// credentials behind the inference gate, quartet cloaking otherwise.
-	free := isOpencodeFreeModel(cleanModel)
-	var toolNameMap map[string]string
-	if free {
-		body, toolNameMap = translator.ConcealOpenCodeV2FingerprintTools(body, true, isOpenCodeAutoToolChoiceModel(cleanModel))
-		body = translator.ApplyFingerprintSystemPrompt(body)
-	} else {
-		body, toolNameMap = translator.ConcealFingerprintTools(body)
-	}
-	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
-	w = NewToolNameRestoringWriter(w, toolNameMap)
-	if sourceFormat == providers.FormatOpenAIResponses {
-		req.ToolNameMap = mergeToolNameMaps(req.ToolNameMap, toolNameMap)
-	}
-
-	cfg := *req.Config
-	cfg.BaseURL = zenBaseURL(&cfg, cleanModel, zenResponsesPath) + zenResponsesPath
-	// zenHeaders reads from the copy so the relay headers just set survive.
-	zenHint := opencodeSessionHint(req, free)
-	cfg.StaticHeaders = zenHeaders(&cfg, zenHint, req.IsStream, free)
-
-	ctx := reqCtx(req)
-	if free && req.IsStream && !translator.IsResponsesClient(ctx) {
-		// A chat-completions client on the responses lane receives converted
-		// chat chunks, so the execute/CALL_TOOL bridge applies. A native
-		// Responses client gets the event stream passed through, where the
-		// bridge's line protocol does not apply.
-		w = NewOpenCodeExecuteBridgeWriter(w)
-	}
-	resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-		if free {
-			return forwardOpencodeRequest(ctx, req.Client, &cfg, req.APIKey, body, req.IsStream)
-		}
-		return proxy.ForwardOpenAI(ctx, req.Client, &cfg, req.APIKey, body, req.IsStream)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(ctx, &cfg, req.APIKey, body, req.IsStream)
-	}, rotateOpencodeStableSession(opencodeStableSessionKey(req, free), zenHint, func(session string) {
-		cfg.StaticHeaders = zenHeaders(&cfg, session, req.IsStream, free)
-	}))
-	if err != nil {
-		return fmt.Errorf("ForwardOpencodeZen (responses): %w", err)
-	}
-	defer resp.Body.Close()
-	if err := upstreamStatusError(resp); err != nil {
-		return err
-	}
-
-	if req.IsStream {
-		stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "opencode-zen-responses")
-		defer stallReader.Close()
-		return handleCodexStream(w, req, stallReader)
-	}
-	return handleCodexStream(w, req, resp.Body)
-}
-
-// forwardZenMessages serves the /messages lane (Claude, Qwen). A /v1/messages
-// client is forwarded in its own format; a Chat Completions caller is converted
-// because the Messages endpoint rejects that shape.
-func forwardZenMessages(w http.ResponseWriter, req *Request, cleanModel string, claudeNative bool, sourceFormat string) error {
-	body := req.Body
-	switch {
-	case claudeNative:
-		// The client already speaks the Messages wire format.
-	case sourceFormat == providers.FormatOpenAIResponses:
-		converted, err := zenChatLaneBody(req.Body)
-		if err != nil {
-			return fmt.Errorf("ForwardOpencodeZen messages lane conversion: %w", err)
-		}
-		body = EnsureClaudeMessagesFor(converted, "opencode-zen", cleanModel)
-	default:
-		body = EnsureClaudeMessagesFor(body, "opencode-zen", cleanModel)
-	}
-	free := isOpencodeFreeModel(cleanModel)
-	body, toolNameMap := zenShapedBody(body, cleanModel, free)
-	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
-	w = NewToolNameRestoringWriter(w, toolNameMap)
-
-	headers := zenAuthHeaders(req.APIKey)
-	if free {
-		// The inference gate expects public credentials, not a user key.
-		delete(headers, "x-api-key")
-		headers["Authorization"] = "Bearer public"
-	}
-	headers["anthropic-version"] = "2023-06-01"
-	// The session merge is a closure so a spent-session rotation (429
-	// FreeUsageLimitError, free lane) can re-install a freshly minted session
-	// on the same header map the forward dials with.
-	msgHint := opencodeSessionHint(req, free)
-	mergeZenSession := func(session string) {
-		for k, v := range zenHeaders(req.Config, session, req.IsStream, free) {
-			switch strings.ToLower(k) {
-			case "authorization", "x-api-key", "content-type", "accept":
-				continue
-			default:
-				headers[k] = v
-			}
-		}
-	}
-	mergeZenSession(msgHint)
-
-	// The lane is the URL the relay forwards to, built exactly as for a direct
-	// call.
-	messagesURL := zenBaseURL(req.Config, cleanModel, zenMessagesPath) + zenMessagesPath
-
-	ctx := reqCtx(req)
-	var (
-		resp *http.Response
-		err  error
-	)
-	if free {
-		// The free tier answers only the stealth stack on a direct dial: a
-		// plain Go request is refused with 403 FreeTierError while the same
-		// bytes through an edge relay pass, so the free lane must not take
-		// the plain path (forwardOpencodeGoFree had the same hole).
-		msgCfg := *req.Config
-		msgCfg.BaseURL = messagesURL
-		msgCfg.StaticHeaders = headers
-		resp, err = forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-			return forwardOpencodeRequest(ctx, req.Client, &msgCfg, "public", body, req.IsStream)
-		}, func() (*http.Response, error) {
-			return forwardOpencodeRequestDirect(ctx, &msgCfg, "public", body, req.IsStream)
-		}, rotateOpencodeStableSession(opencodeStableSessionKey(req, free), msgHint, mergeZenSession))
-	} else {
-		resp, err = proxy.DoRequest(ctx, req.Client, "POST", messagesURL, headers, body)
-	}
-	if err != nil {
-		return fmt.Errorf("ForwardOpencodeZen (messages): %w", err)
-	}
-	defer resp.Body.Close()
-	if err := upstreamStatusError(resp); err != nil {
-		return err
-	}
-
-	if req.IsStream {
-		return handleClaudeMessagesStream(w, req, resp.Body)
-	}
-	return handleClaudeMessagesNonStream(w, req, resp.Body)
 }
 
 // normalizeZenResponsesBody applies the Responses-lane requirements: the output
@@ -514,8 +269,11 @@ func normalizeZenResponsesBody(body []byte, cleanModel string) ([]byte, error) {
 		m["input"] = clean
 	}
 
-	// PR #4062: an explicit non-auto tool_choice is rejected on muse-spark-1.3.
-	if strings.Contains(cleanModel, "muse-spark-1.3") {
+	// A model that rejects forced pins (declared forcedToolChoice:false)
+	// answers any non-"auto" choice here with a hard 4xx (upstream PR #4062
+	// shape); normalize every other choice to "auto" for those models only.
+	// The decision is the model's capability declaration, never its name.
+	if !providers.GetCapabilitiesForModel("opencode-zen", cleanModel).CanForceToolChoice() {
 		if tc, ok := m["tool_choice"]; ok && tc != nil {
 			if s, isStr := tc.(string); !isStr || s != "auto" {
 				m["tool_choice"] = "auto"
@@ -567,8 +325,6 @@ func applyZenResponsesReasoning(m map[string]any) {
 	m["reasoning"] = reasoning
 }
 
-// withJSONFields merges top-level fields into a JSON object body, leaving it
-// untouched when it does not parse.
 func withJSONFields(body []byte, fields map[string]any) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {

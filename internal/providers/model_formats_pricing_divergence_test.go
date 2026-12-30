@@ -8,24 +8,6 @@ import (
 	"9router/proxy/internal/pricing"
 )
 
-// Price and lane are two different questions that share a vocabulary, and
-// nothing used to force them to agree (#410):
-//
-//   - pricing.KnownFreeModels answers "what does this id cost" — an id there is
-//     billed at zero although it carries no "-free" suffix.
-//   - openCodeFreeTierModels answers "which gate serves this id" — an id there is
-//     forwarded to the keyless /inference/v1 gate instead of the keyed /zen/v1
-//     lane.
-//
-// An id may legitimately land in one and not the other, but only as a recorded
-// decision. openCodePricingDivergences is that record: every id whose two answers
-// disagree names which way it disagrees and why. The tests below fail when a new
-// id starts disagreeing silently, and when a recorded entry stops being true.
-//
-// The direction matters. big-pickle is billed at zero and served on the paid
-// lane; deepseek-v4-flash-free is the mirror — served keyless while the price
-// table still resolves a paid row. A record that only said "divergent" would
-// let one silently turn into the other, so both sides are stored.
 type divergence struct {
 	pricedFree bool   // pricing.IsFreeModel(id)
 	lanedFree  bool   // IsOpencodeFreeTierModel("opencode-zen", id)
@@ -53,12 +35,6 @@ var openCodePricingDivergences = map[string]divergence{
 	},
 }
 
-// declaresFree reports whether an id states its own free status in its name.
-// The suffix is not by itself an exemption from the price check: the lane rule
-// matches the suffix, but pricing is resolved independently, and a -free id can
-// still land on a paid row (deepseek-v4-flash-free does, via the deepseek-v*
-// glob). The tests below therefore exempt a -free id only when the price table
-// has no row for it at all.
 func declaresFree(id string) bool {
 	return strings.HasSuffix(strings.ToLower(id), "-free")
 }

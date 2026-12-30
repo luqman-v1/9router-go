@@ -19,8 +19,6 @@ import (
 // exist there. This side mirrors that: the media handler resolves the
 // connection's cookie and hands the turn to executor.GenerateGrokMedia.
 
-// handleGrokWebImage serves /v1/images/generations for grok-web's
-// grok-image model.
 func (h *MediaHandler) handleGrokWebImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt string `json:"prompt"`
@@ -62,9 +60,6 @@ func (h *MediaHandler) handleGrokWebImage(w http.ResponseWriter, r *http.Request
 	return nil
 }
 
-// handleGrokWebVideo serves /v1/videos/generations for grok-web's
-// grok-video model. One iteration only: video quota is ~1/day even on paid
-// tiers, so the lane never loops.
 func (h *MediaHandler) handleGrokWebVideo(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt  string  `json:"prompt"`
@@ -90,10 +85,6 @@ func (h *MediaHandler) handleGrokWebVideo(w http.ResponseWriter, r *http.Request
 	return writeUcMediaJSON(w, results[0].B64, results[0].Mime)
 }
 
-// grokCookie resolves an active grok-web connection and returns its pasted
-// Cookie header. The reference client handed to the generator is nil — a
-// proxy assignment is resolved per chat turn on that path; the media lanes
-// for the other web-cookie providers run the same way.
 func (h *MediaHandler) grokCookie(ctx context.Context) (string, *http.Client, error) {
 	conn, connData, err := h.ChatH.GetBestConnectionWithContext(ctx, "grok-web", "", nil, "")
 	if err != nil || connData == nil {

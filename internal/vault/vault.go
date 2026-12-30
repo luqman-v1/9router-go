@@ -1,27 +1,3 @@
-// Package vault implements envelope encryption for provider credentials.
-//
-// A random data-encryption key (DEK) encrypts the secret; the master key —
-// a KEK — encrypts the DEK. Rotating the master key therefore only re-wraps
-// the (small) wrapped-DEK column: no secret is decrypted and re-encrypted, and
-// ciphertext stays byte-identical.
-//
-// # Losing the master key
-//
-// Losing ROUTER_MASTER_KEY with no usable fallback makes every sealed
-// credential permanently unrecoverable. That is inherent to envelope
-// encryption without an external escrow, and the design keeps it recoverable
-// in the only case a local operator can actually fix:
-//
-//   - ROUTER_MASTER_KEY_PREVIOUS holds the retired key. Open accepts a DEK
-//     wrapped under either key, so a rotation can be reverted by moving the
-//     new key back into ROUTER_MASTER_KEY and the old one back into
-//     ROUTER_MASTER_KEY_PREVIOUS.
-//   - Rows are never rewritten by a failed decrypt: a hydration pass leaves
-//     that row's sealed columns and its plaintext data untouched and records
-//     the failure, so restoring the right key recovers them with no data loss.
-//
-// There is no recovery path when the key itself is gone. Back ROUTER_MASTER_KEY
-// up the same way as the database file it protects.
 package vault
 
 import (
@@ -112,13 +88,8 @@ func NewFromEnv() *Vault {
 	return v
 }
 
-// Enabled reports whether Seal actually encrypts.
 func (v *Vault) Enabled() bool { return v != nil && len(v.current) == KeySize }
 
-// Seal encrypts plaintext under a fresh random DEK and wraps that DEK under
-// the master key. Both return values are base64 text; the ciphertext decodes
-// to nonce || sealed. A fresh nonce and DEK per call make two Seals of the
-// same plaintext differ.
 func (v *Vault) Seal(plaintext string) (string, string, error) {
 	if !v.Enabled() {
 		return "", "", ErrDisabled
@@ -139,12 +110,6 @@ func (v *Vault) Seal(plaintext string) (string, string, error) {
 		base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// Open reverses Seal. It unwraps the DEK with the master key (falling back to
-// the retired one), then decrypts the ciphertext.
-//
-// An empty wrappedDEK means the row was never sealed, so the ciphertext comes
-// back unchanged. That is what keeps the read path a single code path: the
-// caller cannot tell a sealed row from a plaintext one without trying.
 func (v *Vault) Open(wrappedDEK, ciphertext string) (string, error) {
 	if wrappedDEK == "" {
 		return ciphertext, nil
@@ -169,10 +134,6 @@ func (v *Vault) Open(wrappedDEK, ciphertext string) (string, error) {
 	return string(plain), nil
 }
 
-// Rotate installs a new master key and retires the current one into the
-// previous slot, so a DEK wrapped under the old key stays openable. Callers
-// must re-wrap the stored DEKs separately; see Vault.Rewrap and
-// db.Repo.RewrapConnectionDEKs.
 func (v *Vault) Rotate(newMasterKey []byte) error {
 	if !v.Enabled() {
 		return ErrDisabled
@@ -187,9 +148,6 @@ func (v *Vault) Rotate(newMasterKey []byte) error {
 	return nil
 }
 
-// Rewrap re-encrypts an already-wrapped DEK under newMasterKey. The ciphertext
-// is untouched: rotating a KEK never re-encrypts a secret, which is the entire
-// reason this is envelope encryption rather than one-key-at-rest encryption.
 func (v *Vault) Rewrap(wrappedDEK string, newMasterKey []byte) (string, error) {
 	if !v.Enabled() {
 		return "", ErrDisabled
@@ -208,9 +166,6 @@ func (v *Vault) Rewrap(wrappedDEK string, newMasterKey []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(wrapped), nil
 }
 
-// unwrapDEK opens the wrapped DEK with the current master key, then the
-// retired one. A row sealed under an older key stays readable across a
-// rotation without a database rewrite.
 func (v *Vault) unwrapDEK(wrappedDEK string) ([]byte, error) {
 	raw, err := decodeBase64(wrappedDEK)
 	if err != nil {
@@ -228,7 +183,6 @@ func (v *Vault) unwrapDEK(wrappedDEK string) ([]byte, error) {
 	return nil, fmt.Errorf("vault.unwrapDEK: %w", ErrTampered)
 }
 
-// sealWith AES-256-GCM encrypts plaintext under key, returning nonce || sealed.
 func sealWith(key, plaintext []byte) ([]byte, error) {
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -241,7 +195,6 @@ func sealWith(key, plaintext []byte) ([]byte, error) {
 	return gcm.Seal(nonce, nonce, plaintext, nil), nil
 }
 
-// openWith reverses sealWith. A short or tampered input yields ErrTampered.
 func openWith(key, sealed []byte) ([]byte, error) {
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -296,8 +249,6 @@ func DecodeMasterKey(encoded string) ([]byte, error) {
 	return key, nil
 }
 
-// masterKeyFromEnv decodes one base64 32-byte key out of the environment. A
-// blank or absent variable is errNoMasterKey, not a decode failure.
 func masterKeyFromEnv(name string) ([]byte, error) {
 	raw, ok := lookupEnv(name)
 	if !ok {
@@ -313,8 +264,6 @@ func masterKeyFromEnv(name string) ([]byte, error) {
 	return key, nil
 }
 
-// lookupEnv reads an env var, treating blank as unset so an exported-but-empty
-// variable degrades the same as an absent one.
 func lookupEnv(name string) (string, bool) {
 	raw := strings.TrimSpace(os.Getenv(name))
 	return raw, raw != ""

@@ -17,13 +17,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// HandleGetApiKeys handles GET /api/keys.
-//
-// Issue #199 makes the secret readable again so the dashboard can reveal and
-// copy it, which reverses the F-6 contract. That reversal is scoped to
-// dashboard credentials: a caller holding only an engine client key — the
-// credential handed to Cursor or Claude Code — still gets the masked value, so
-// one leaked key cannot dump the whole key set.
 func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Request) {
 	keys, err := h.Repo.GetApiKeys()
 	if err != nil {
@@ -100,6 +93,8 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			"rateLimitRpm":         intOrZero(k.RateLimitRPM),
 			"rateLimitTpm":         intOrZero(k.RateLimitTPM),
 			"rateLimitConcurrency": intOrZero(k.RateLimitConcurrency),
+			"rateLimitRph":         intOrZero(k.RateLimitRPH),
+			"rateLimitRpd":         intOrZero(k.RateLimitRPD),
 			"tokenQuota":           intOrZero(k.TokenQuota),
 			"queueTimeoutMs":       intOrZero(k.QueueTimeoutMs),
 			// F-2 per-period budget. They travel with the row for the same
@@ -116,6 +111,16 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			// policy modal uses it to decide the spend read is worth paying,
 			// and the read endpoint then reports the plan-resolved ceiling.
 			"planId": stringOrEmpty(k.PlanID),
+			// The per-session caps (#2721) travel with the row for the same
+			// reason the period budget does: a capped session has to be
+			// distinguishable from an uncapped one at a glance.
+			"maxBudgetPerSession": k.MaxBudgetPerSession,
+			"maxIterations":       k.MaxIterations,
+			"requireSessionID":    k.RequireSessionID,
+			// The temporary top-up (#2723) travels with the row so the operator
+			// can see the raise in force and when it expires, and clear it.
+			"tempBudgetIncreaseMicros": k.TempBudgetIncreaseMicros,
+			"tempBudgetExpiry":         k.TempBudgetExpiry,
 			// The context ceiling of one request. 0 means the model's own
 			// window applies.
 			"contextLimit": intOrZero(k.ContextLimit),
@@ -123,6 +128,9 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			"lastUsedAt":   stringOrEmpty(k.LastUsedAt),
 			"usedCount":    intOrZero(k.UsedCount),
 			"metadata":     stringOrEmpty(k.Metadata),
+			// The operator-facing note (issue #2318) travels with the row so
+			// the endpoint table can show it without a second fetch.
+			"note": stringOrEmpty(k.Note),
 			// #365 The spend a tokenQuota is measured against. The dashboard
 			// renders it against the quota as a progress bar and offers a
 			// reset, so it has to travel with the row: without it every
@@ -134,10 +142,6 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 	handlerutil.WriteJSON(w, http.StatusOK, sanitized)
 }
 
-// apiKeySecretFor returns the stored secret to a dashboard credential and the
-// masked value to everyone else. Rows written before issue #199 hold only an
-// argon2id verifier, so their plaintext is unrecoverable and the caller gets an
-// empty string; the row falls back to its masked display in the UI.
 func apiKeySecretFor(k *models.APIKey, privileged bool) string {
 	if !privileged || db.IsHashedKeyRow(k) {
 		return ""
@@ -145,8 +149,6 @@ func apiKeySecretFor(k *models.APIKey, privileged bool) string {
 	return k.Key
 }
 
-// apiKeyDisplay returns the masked value for a key, falling back to masking
-// the plaintext on the fly for a row that never recorded one.
 func apiKeyDisplay(k *models.APIKey) string {
 	if k.KeyDisplay != nil && *k.KeyDisplay != "" {
 		return *k.KeyDisplay
@@ -154,17 +156,6 @@ func apiKeyDisplay(k *models.APIKey) string {
 	return maskClientKey(k.Key)
 }
 
-// maskClientKey shows the first/last few chars of a client key (dashboard
-// display only).
-//
-// The mask keeps the key's exact length. Collapsing the middle to a single
-// ellipsis told the reader two things it had no business knowing: that the key
-// was longer than twelve characters, and roughly how much longer. A mask whose
-// length tracks the thing it hides is not a mask — it is a length oracle.
-//
-// Keeping the count also means a revealed key and its mask occupy the same
-// width, so the row does not reflow when the operator presses reveal and the
-// buttons beside the value stay where they were.
 func maskClientKey(key string) string {
 	n := handlerutil.RuneCount(key)
 	if n <= 12 {
@@ -177,8 +168,6 @@ func maskClientKey(key string) string {
 		handlerutil.RuneSuffix(key, suffix)
 }
 
-// apiKeyIDs collects the non-empty ids of a key listing, for the single
-// batched allowlist read behind the list's `access` field.
 func apiKeyIDs(keys []*models.APIKey) []string {
 	ids := make([]string, 0, len(keys))
 	for _, k := range keys {
@@ -189,8 +178,6 @@ func apiKeyIDs(keys []*models.APIKey) []string {
 	return ids
 }
 
-// intOrZero unwraps an optional int column, treating NULL and 0 alike: both
-// mean "no limit configured".
 func intOrZero(v *int) int {
 	if v == nil {
 		return 0
@@ -198,7 +185,6 @@ func intOrZero(v *int) int {
 	return *v
 }
 
-// stringOrEmpty unwraps an optional text column, normalizing NULL to "".
 func stringOrEmpty(v *string) string {
 	if v == nil {
 		return ""
@@ -206,12 +192,6 @@ func stringOrEmpty(v *string) string {
 	return *v
 }
 
-// apiKeyQuotaResetAt was the reset stamp reader. The mark is a usageHistory row
-// id now (#365), and the list does not carry it: the dashboard's progress bar
-// needs the spend, and the reset action reads the mark from its own response.
-
-// HandleCreateApiKey handles POST /api/keys.
-// Creates new apiKey (generates uuid if empty, or key if empty sk-...).
 func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -234,6 +214,13 @@ func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Req
 		// use, in tokens. A separate axis from the quota, which bounds what
 		// the key may spend over its whole life.
 		ContextLimit *int `json:"contextLimit"`
+		// F-2 per-period budget at creation (issue #2724). Pointers so an
+		// omitted field falls to the configured default budget; an explicit
+		// 0 / "" is a deliberate "no budget", which the default must not
+		// override. Validated by the same rules the policy editor enforces
+		// (validateCreateKeyBudget in apikeys_policy.go).
+		LimitMicros  *int64  `json:"limitMicros"`
+		BudgetPeriod *string `json:"budgetPeriod"`
 	}
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
@@ -263,6 +250,10 @@ func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "contextLimit: "+err.Error())
 		return
 	}
+	if err := validateCreateKeyBudget(req.LimitMicros, req.BudgetPeriod); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	if req.ID == "" {
 		req.ID = uuid.New().String()
@@ -282,6 +273,8 @@ func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Req
 		KeyDisplay:   keikey.Mask(req.Key),
 		TokenQuota:   quota,
 		ContextLimit: contextLimit,
+		LimitMicros:  req.LimitMicros,
+		BudgetPeriod: req.BudgetPeriod,
 	}
 	if err := h.Repo.CreateApiKeyWithLimits(r.Context(), params); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
@@ -295,11 +288,6 @@ func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// HandleRotateApiKey handles POST /api/keys/{id}/rotate.
-//
-// Rotation mints a replacement secret in place: the row keeps its id, policy,
-// usage history and allowlist, so a leaked key can be replaced without
-// deleting the record.
 func (h *DashboardHandler) HandleRotateApiKey(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -333,13 +321,6 @@ func (h *DashboardHandler) HandleRotateApiKey(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// HandleResetApiKeyQuota handles POST /api/keys/{id}/reset-quota (#365).
-//
-// It gives an exhausted key a fresh token budget without deleting the usage
-// history behind it: the spend a quota is measured against is summed from the
-// reset stamp forward, so analytics keep every row while the limiter starts the
-// key at zero on its next request. The response carries the spend the key now
-// has, which is what the dashboard renders as an empty progress bar.
 func (h *DashboardHandler) HandleResetApiKeyQuota(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -384,8 +365,6 @@ func (h *DashboardHandler) HandleResetApiKeyQuota(w http.ResponseWriter, r *http
 	})
 }
 
-// HandleDeleteApiKey handles DELETE /api/keys/{id}.
-// Deletes client apiKey by ID.
 func (h *DashboardHandler) HandleDeleteApiKey(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -405,8 +384,6 @@ func (h *DashboardHandler) HandleDeleteApiKey(w http.ResponseWriter, r *http.Req
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
 
-// HandleToggleApiKey handles PUT /api/keys/{id}/toggle.
-// Toggles isActive flag of client apiKey or sets it to specified boolean if provided.
 func (h *DashboardHandler) HandleToggleApiKey(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {

@@ -78,9 +78,6 @@ func newGeminiWebFakeUpstream(t *testing.T) *geminiWebFakeUpstream {
 	}
 }
 
-// geminiWebRegistryLine renders one otAQ7b line in the wire shape the site uses:
-// a wrb.fr envelope whose payload is a 19-slot array with the model list at 15
-// and the tier flags at 16/17.
 func geminiWebRegistryLine(id, category, displayName string) string {
 	models := []any{[]any{id, category, "Fastest answers", []int{2, 140, 1}, nil, nil, nil, nil, nil, nil, nil, displayName, "Fastest answers"}}
 	payload := make([]any, 19)
@@ -171,9 +168,6 @@ func (f *geminiWebFakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// geminiWebFrameLine renders one StreamGenerate frame in the real wire shape: a
-// length line, then a wrb.fr envelope whose payload carries the answer *so far*
-// at candidate[1][0], plus the continuation fields when they are set.
 func geminiWebFrameLine(text string, done bool, servedModelID string) string {
 	candidate := make([]any, 9)
 	candidate[0] = "rc_test"
@@ -195,8 +189,6 @@ func geminiWebFrameLine(text string, done bool, servedModelID string) string {
 	return "177\n" + string(envelope) + "\n"
 }
 
-// geminiWebStreamFixture is a whole answer as the site streams it: the answer
-// grows across frames, the identity rides the first one, and `e` closes it.
 func geminiWebStreamFixture(answer string) string {
 	var sb strings.Builder
 	sb.WriteString(")]}'\n\n")
@@ -245,7 +237,6 @@ func geminiWebTestBody(t *testing.T, model string, content string, extra map[str
 	return encoded
 }
 
-// streamedChunk mirrors a chunk as a client reads it.
 type geminiWebChunk struct {
 	Created int64 `json:"created"`
 	Choices []struct {
@@ -1146,8 +1137,6 @@ func TestGeminiWebReportsTheReasoningChannel(t *testing.T) {
 	}
 }
 
-// geminiWebReasoningFixture streams an answer with a reasoning channel, which
-// the site sends at candidate[37].
 func geminiWebReasoningFixture(thoughts, answer string) string {
 	var sb strings.Builder
 	sb.WriteString(")]}'\n\n")
@@ -1296,8 +1285,6 @@ func TestGeminiWebSendsTheDeclaredToolsInThePrompt(t *testing.T) {
 
 var _ = time.Second
 
-// geminiWebFullRegistry is the model set a signed-in account reports: the
-// Flash-Lite an anonymous session is limited to, plus Flash, Pro and Argon.
 func geminiWebFullRegistry() []geminiWebModel {
 	return []geminiWebModel{
 		{ID: "cf41b0e0dd7d53e5", Category: "Flash-Lite", DisplayName: "3.5 Flash-Lite"},
@@ -1365,6 +1352,12 @@ func TestGeminiWebCatalogueNamesAllResolve(t *testing.T) {
 		t.Fatal("gemini-web publishes no models")
 	}
 	for _, name := range catalogued {
+		// An image-kind model (gemini-image, upstream kind image) is served by
+		// the image-generation lane, not the chat executor, so it carries no
+		// chat-registry entry — its catalog row is the image lane's.
+		if providers.ProviderModelKinds["gemini-web"][name] == "image" {
+			continue
+		}
 		if geminiWebResolveModel(registry, name) == nil {
 			t.Errorf("catalogued model %q matches no registry entry, so it can never be served", name)
 		}
@@ -1390,6 +1383,78 @@ func TestGeminiWebArgonCarriesItsThinkingLevel(t *testing.T) {
 			body := geminiWebRequestEnvelope{Model: "gemini-4-argon", ReasoningEffort: tt.effort}
 			if got := geminiWebThinkingLevel(body, nil); got != tt.want {
 				t.Errorf("effort %q mapped to %d, want %d", tt.effort, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestGeminiWebParseModelRegistryShortPayload pins that a registry payload
+// which stops at the model list does not panic. The length guard only promises
+// 16 elements, and the tier/capacity flags at indices 16 and 17 used to be
+// indexed directly, so a 16-element payload crashed the discovery path with
+// "index out of range [16] with length 16" (AGENTS.md §4.E).
+func TestGeminiWebParseModelRegistryShortPayload(t *testing.T) {
+	tests := []struct {
+		name    string
+		length  int
+		wantOK  bool
+		wantIDs []string
+	}{
+		{
+			name:    "exactly 16 elements has no flag slots and still yields the models",
+			length:  16,
+			wantOK:  true,
+			wantIDs: []string{"gemini-2.5-pro"},
+		},
+		{
+			name:    "17 elements has the tier flags but no capacity flags",
+			length:  17,
+			wantOK:  true,
+			wantIDs: []string{"gemini-2.5-pro"},
+		},
+		{
+			name:    "18 elements carries both flag lists",
+			length:  18,
+			wantOK:  true,
+			wantIDs: []string{"gemini-2.5-pro"},
+		},
+		{
+			name:    "15 elements is below the guard and is rejected",
+			length:  15,
+			wantOK:  false,
+			wantIDs: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			arr := make([]any, tt.length)
+			for i := range arr {
+				arr[i] = float64(0)
+			}
+			// Slot 15 holds the model list; 16 and 17 hold the flag lists.
+			if tt.length > 15 {
+				arr[15] = []any{[]any{"gemini-2.5-pro"}}
+			}
+			if tt.length > 16 {
+				arr[16] = []any{float64(1)}
+			}
+			if tt.length > 17 {
+				arr[17] = []any{float64(2)}
+			}
+
+			models, _, _, ok := geminiWebParseModelRegistry(arr)
+			if ok != tt.wantOK {
+				t.Fatalf("geminiWebParseModelRegistry() ok = %v, want %v", ok, tt.wantOK)
+			}
+			if !tt.wantOK {
+				return
+			}
+			if len(models) != len(tt.wantIDs) {
+				t.Fatalf("geminiWebParseModelRegistry() returned %d models, want %d", len(models), len(tt.wantIDs))
+			}
+			if got := models[0].ID; got != tt.wantIDs[0] {
+				t.Errorf("models[0].ID = %q, want %q", got, tt.wantIDs[0])
 			}
 		})
 	}

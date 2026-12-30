@@ -13,17 +13,24 @@ import (
 
 	"go.uber.org/fx"
 
+	"9router/proxy/internal/acp/agy"
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/chat"
+	"9router/proxy/internal/handlers/dashboard"
 	"9router/proxy/internal/headroom"
+	"9router/proxy/internal/healthz"
+	"9router/proxy/internal/minimaxcheckin"
+	"9router/proxy/internal/outboundproxy"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/proxy/oauth"
+	"9router/proxy/internal/qodercheckin"
 	"9router/proxy/internal/schedule"
 	"9router/proxy/internal/shutdown"
 	"9router/proxy/internal/updater"
 	"9router/proxy/internal/uptime"
+	"9router/proxy/internal/webhook"
 )
 
 // ServerModule provides *http.Server and manages its lifecycle and background tasks.
@@ -58,9 +65,6 @@ type ServerParams struct {
 	ChatHandler *chat.ChatHandler `optional:"true"`
 }
 
-// Server timeouts are fixed rather than configurable on purpose: the values
-// below bound how long one client can hold one connection, so making them
-// tunable would put a Slowloris knob in reach of anyone who edits .env.
 const (
 	// serverReadHeaderTimeout caps how long a client may take to finish
 	// sending request headers. Same value as the OAuth callback listener in
@@ -112,11 +116,39 @@ func ProvideServer(p ServerParams) *http.Server {
 			}
 			updater.StartBackgroundCheck(shutdown.Context(), autoUpdate)
 			log.Printf("[config] auto-update enabled=%v", autoUpdate)
+			// The global outbound proxy (#3120): applied once at boot here,
+			// and re-applied by the settings-restore handler after an import,
+			// so a proxy configured in settings governs OAuth token
+			// exchanges, usage fetchers and probes without a restart.
+			if rawSettings, sErr := p.Repo.GetSettingsRaw(); sErr == nil {
+				outboundproxy.Apply(rawSettings)
+			}
 
 			catalogPath := filepath.Join(filepath.Dir(p.Config.DatabasePath), "model-catalog.json")
 			providers.StartBackgroundCatalogSync(shutdown.Context(), nil, catalogPath)
+			// Per-model capability overrides: the same install pattern as the
+			// synced catalog, because internal/providers must stay DB-free.
+			// Until this runs, capability resolution is detection alone.
+			installModelCapsOverrideLoader(p.Repo)
+			// The preset library's auto-sync: one pass shortly after boot, then
+			// hourly, over the GitHub collections the operator follows. It is
+			// one worker per process, shared by the endpoints and this loop, so
+			// a "Sync now" press and the periodic pass cannot overlap.
+			dashboard.StartJailbreakSync(p.Repo, shutdown.Context())
 			oauth.StartBackgroundRefresh(shutdown.Context(), p.Repo)
+			// Claim Qoder daily credits on boot and every 30 minutes.
+			startQoderCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
+			// Claim MiniMax Code daily check-in credits on the same cadence.
+			startMiniMaxCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
+			// AutoClaw has no background loop by design: its daily claim is
+			// operator-triggered from the Quota Tracker (POST
+			// /api/autoclaw/checkins/{connectionId}), so no client polling
+			// pattern a WAF could flag as bot traffic accumulates here.
 			db.StartRetentionLoop(shutdown.Context(), p.Repo, db.DefaultRequestDetailRetention)
+			// Daily live-catalog refresh: /v1/models never fetches, so this is
+			// what keeps the persisted catalogs current (dashboard sync button
+			// is the other, on-demand entry point).
+			chat.StartBackgroundLiveCatalogRefresh(shutdown.Context(), p.Repo)
 			// The Gemini Web session cookie is renewed by the site every few
 			// minutes, and the renewed value is what keeps a signed-in
 			// account reaching the models it pays for. Without this loop the
@@ -124,13 +156,48 @@ func ProvideServer(p ServerParams) *http.Server {
 			executor.StartGeminiWebRotation(shutdown.Context(), p.Repo)
 			startAutoPingScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
 			startModelHealthScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
+			// Keep /v1/models warm before the first client and every 4 minutes
+			// after; a cold live feed on a slow upstream used to put 3-24s on
+			// that first request.
+			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
+			startCLIVersionRefresh(shutdown.Context())
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
+			// Outbound webhook notifications (issues #2665, #2684) resolve
+			// their config through this source under the package's own 30 s
+			// cache, so a settings save takes effect without a restart.
+			webhook.SetSource(func() *db.SettingsData {
+				s, err := p.Repo.GetSettings()
+				if err != nil {
+					return nil
+				}
+				return s
+			})
 			startHeadroomOnBoot(p.Repo, config.ResolveDataDir())
+			// The local health surface: a stall recorder that keeps /health
+			// honest, and a sweep over this machine's own provider nodes.
+			healthz.StartStallRecorder(shutdown.Context())
+			healthz.StartNodeSweep(shutdown.Context(), p.Repo)
+			// The expose tunnels are supervised for the life of the process:
+			// an enabled tunnel resumes on boot and recovers after sleep, a
+			// network change, or cloudflared exiting. The gates read the
+			// settings row per tick, so a dashboard toggle needs no call here.
+			startTunnelWatchdog(shutdown.Context(), p.Repo)
+			// free-pi's ad creatives are fetched in the background so the
+			// banner is already there when a connection page is opened. This
+			// warms the cache only — the impression is still fired by the
+			// render event, never by this loop.
+			dashboard.StartFreePiAdPrefetch(shutdown.Context(), p.Repo)
 			// The tamper-evident audit trail: one writer goroutine, a bounded
 			// queue, and the retention sweeper when a window is configured.
 			// It is started here rather than in a provider because it must run
 			// before the server accepts traffic but after the database is up.
 			stopAudit = startAuditTrail(p.Repo)
+			// One full database snapshot per calendar day while the operator
+			// leaves auto-backup on (it is on by default). Runs as the first
+			// background job registry entry (issue #2708): the registry's
+			// immediate boot tick keeps the boot-pass behavior, and every run is
+			// visible under GET /api/jobs with its last-run status.
+			dashboard.StartJobRegistry(shutdown.Context(), p.Repo)
 
 			log.Printf("9router-go Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 
@@ -165,6 +232,11 @@ func ProvideServer(p ServerParams) *http.Server {
 			} else {
 				log.Println("Server stopped gracefully")
 			}
+			// Close the agy-acp warm pool after requests have drained: this
+			// kills idle worker processes and clears their on-disk credential
+			// files. The child process would be reaped by the OS on exit, but
+			// the token files would otherwise be left on disk.
+			agy.DefaultPool().Close()
 			// Responses are all done by now, so every usage write they enqueued
 			// is in the queue: drain it so the last turns are not billed into
 			// nothing by the exit.
@@ -203,34 +275,21 @@ func startAutoPingScheduler(ctx context.Context, repo *db.Repo, chatH *chat.Chat
 	if repo == nil || chatH == nil {
 		return
 	}
-
 	sched := schedule.NewScheduler(
 		schedule.ConfigSourceFromSettings(func() (map[string]any, error) {
 			return repo.GetSettingsRaw()
 		}),
 		schedule.PingFuncFromChat(chatH),
 	)
+	// Opt-in reactive auto-ping ("On reset"): the scheduler decides when a
+	// connection is due from the quota window it observes; the adapter reads
+	// that window through the connection's own scoped client.
+	sched.Reactive = dashboard.NewDashboardReactiveDeps(chatH)
 
 	go sched.Run(ctx)
 	log.Println("[autoping] scheduler started")
 }
 
-// startUptimeHeartbeat starts the Uptime Kuma push loop.
-//
-// The loop ticks on the operator's configured interval and pushes a heartbeat
-// to the push URL saved in settings, so a monitor learns the gateway is down
-// from the missing heartbeat rather than an operator learning it from a CLI
-// tool that stopped answering.
-//
-// The configuration is read from the settings row on EVERY tick, never cached,
-// so a URL saved in the dashboard takes effect on the next heartbeat without a
-// restart. A tick with no configuration is a no-op rather than an error: an
-// operator who never set a push URL must not produce a failure log a minute.
-//
-// The loop is bound to the shutdown context, so it stops with the other
-// background loops. A failed push is logged and dropped — the monitor marks
-// the gateway down when the next push does not arrive either, and retrying
-// inside the tick would stall the loop on a monitor that is already gone.
 func startUptimeHeartbeat(ctx context.Context, repo *db.Repo) {
 	if repo == nil {
 		return
@@ -259,9 +318,34 @@ func startUptimeHeartbeat(ctx context.Context, repo *db.Repo) {
 	log.Println("[uptime] heartbeat loop started")
 }
 
-// startHeadroomOnBoot launches the local Headroom proxy sidecar if enabled in settings.
-// The proxy is spawned detached (proc.Detached, tracked via PID file) so it persists
-// across server restarts independently and is deliberately not cancelled by server shutdown.
+func startQoderCheckin(ctx context.Context, repo *db.Repo, dataDir string) {
+	if repo == nil {
+		return
+	}
+	ledger := filepath.Join(dataDir, "qoder-checkin.json")
+	checker, err := qodercheckin.NewChecker(ledger, nil)
+	if err != nil {
+		log.Printf("[qoder-checkin] init failed: %v", err)
+		return
+	}
+	loop := qodercheckin.NewLoop(checker, qodercheckin.ConfigFromRepo(repo), qodercheckin.RepoAccounts(repo))
+	go loop.Run(ctx)
+}
+
+func startMiniMaxCheckin(ctx context.Context, repo *db.Repo, dataDir string) {
+	if repo == nil {
+		return
+	}
+	ledger, err := minimaxcheckin.NewLedger(filepath.Join(dataDir, "minimax-checkin.json"))
+	if err != nil {
+		log.Printf("[minimax-checkin] init failed: %v", err)
+		return
+	}
+	checker := &dashboard.DashboardHandler{Repo: repo}
+	loop := minimaxcheckin.NewLoop(checker, minimaxcheckin.ConfigFromRepo(repo), minimaxcheckin.RepoAccounts(repo), ledger)
+	go loop.Run(ctx)
+}
+
 func startHeadroomOnBoot(repo *db.Repo, dataDir string) {
 	if repo == nil {
 		return

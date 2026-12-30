@@ -10,20 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// An edge relay pool is a transport, not a rewrite.
-//
-// It used to be applied by rewriting BaseURL to the relay host and stamping
-// x-relay-target / x-relay-path into StaticHeaders. That made relay support a
-// per-provider convention: every executor that built its own request had to
-// re-apply it by hand, and the ones that did not leaked the operator's real IP
-// or sent a provider path to the relay's root (trae, zed, windsurf, embeddings).
-//
-// The contract now: BaseURL stays the real provider endpoint, RelayURL names the
-// relay, and the connection's client moves the dial. These tests pin that split.
-
-// newRelayPool inserts a pool and returns its id. The chat test schema has no
-// proxyPools table, so the helper creates it: relay routing is the subject here,
-// not schema bootstrap.
 func newRelayPool(t *testing.T, database *sql.DB, proxyURL, poolType string) string {
 	t.Helper()
 	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS proxyPools (

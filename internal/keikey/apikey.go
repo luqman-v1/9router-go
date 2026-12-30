@@ -1,9 +1,3 @@
-// Package keikey hashes, verifies and masks client API keys.
-//
-// Keys are never stored in plaintext: the apiKeys table keeps an argon2id
-// verifier (keyHash), a SHA-256 index for O(1) lookup (lookupHash) and a
-// masked display value (keyDisplay). Legacy rows created before F-6 still
-// hold the plaintext in `key` and are self-healed on first successful auth.
 package keikey
 
 import (
@@ -34,7 +28,6 @@ const (
 	Argon2KeyLength = 32
 )
 
-// maskPrefixLen / maskSuffixLen control the masked display value.
 const (
 	maskPrefixLen = 4 // "sk-a"
 	maskSuffixLen = 4 // "wxyz"
@@ -109,8 +102,6 @@ func Mask(plaintext string) string {
 		handlerutil.RuneSuffix(plaintext, maskSuffixLen)
 }
 
-// decodeVerifier parses a PHC argon2id string. ok is false for anything
-// malformed; the returned values are zero when ok is false.
 func decodeVerifier(encoded string) (memory uint32, iterations uint32, parallelism uint8, salt, want []byte, ok bool) {
 	parts := strings.Split(encoded, "$")
 	// "", "argon2id", "v=19", "m=..,t=..,p=..", salt, key

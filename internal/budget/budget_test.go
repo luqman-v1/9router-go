@@ -229,8 +229,6 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// limitsReset derives the ResetAt the decide() call is expected to carry, so
-// the table above does not repeat it per case.
 func limitsReset(t *testing.T, period Period) time.Time {
 	t.Helper()
 	now := time.Date(2026, 11, 4, 14, 30, 0, 0, time.UTC)

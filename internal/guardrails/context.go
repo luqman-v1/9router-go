@@ -4,15 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+
+	"9router/proxy/internal/handlerutil"
 )
 
-// policyCtxKey carries the resolved response policy on the request context.
-//
-// The executors are shared by every provider and every API key, so a policy
-// cannot live in their signatures — it would have to be threaded through every
-// call site, and each of them would be a place to forget. The context is
-// already the one thing a request carries into all of them, so the resolved
-// policy travels on it and each response path reads it where it writes.
 type policyCtxKey struct{}
 
 // Policy is the response policy governing one request, together with the audit
@@ -21,9 +16,11 @@ type Policy struct {
 	Engine *Engine
 	Audit  Audit
 	Target Target
+	// MaskAllow lists the values the inbound tap masked for this request, so
+	// the response tap restores them instead of masking them again (#2189).
+	MaskAllow map[string]struct{}
 }
 
-// disabledCtxKey carries the global kill-switch.
 type disabledCtxKey struct{}
 
 // WithSwitch records the global kill-switch on the context so every tap
@@ -71,8 +68,6 @@ func PolicyFrom(ctx context.Context) *Policy {
 // patterns an install runs.
 var ErrBlocked = errors.New(BlockedMessage)
 
-// AuditDecision records one decision against the request's policy. A policy
-// without a sink still enforces; it just leaves no trail.
 func (p *Policy) AuditDecision(d *Decision) {
 	if p == nil || p.Audit == nil || d == nil {
 		return
@@ -86,22 +81,38 @@ func (p *Policy) AuditDecision(d *Decision) {
 // so a block here is still able to become a real status code. It returns the
 // body to relay, unchanged when no policy applies.
 func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
-	if !SwitchFrom(ctx).Enabled() {
+	if !SwitchFrom(ctx).Enabled(ctx) {
 		return body, nil
 	}
 	p := PolicyFrom(ctx)
-	if p == nil || !p.Engine.Enabled() || len(body) == 0 {
-		return body, nil
+	out := body
+	if p != nil && p.Engine.Enabled() && len(body) != 0 {
+		filtered, decision := ScanResponseBodyRestore(p.Engine, body, p.MaskAllow, MaskRestoreFor(handlerutil.GetSessionID(ctx)))
+		// A decision that found anything is reported, not only one that
+		// rewrote or refused: log_only and warn exist to record what they saw, so
+		// skipping the sink for them is the one outcome those actions cannot
+		// have. An engine that found nothing returns allow with no findings, so
+		// the guard is the same "did anything happen" test the audit needs.
+		if len(decision.Findings) > 0 {
+			p.AuditDecision(decision)
+		}
+		if decision.Blocked() {
+			return nil, ErrBlocked
+		}
+		out = filtered
 	}
-	filtered, decision := ScanResponseBody(p.Engine, body)
-	if !decision.WasMutated() && !decision.Blocked() {
-		return filtered, nil
+	// The request's response_format json_schema (#2719) is judged here too:
+	// it rides its own context key, so it is armed by the request alone and
+	// runs for installs with no policy at all.
+	if rs := ResponseSchemaFrom(ctx); rs != nil && len(out) != 0 {
+		if d := rs.checkBody(ctx, p, out); d != nil {
+			reportSchemaDecision(p, rs, d)
+			if d.Blocked() {
+				return nil, ErrBlocked
+			}
+		}
 	}
-	p.AuditDecision(decision)
-	if decision.Blocked() {
-		return nil, ErrBlocked
-	}
-	return filtered, nil
+	return out, nil
 }
 
 // ApplyOutbound is the writer-level tap for a streamed response.
@@ -112,12 +123,27 @@ func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
 // un-sent. So the stream is filtered frame by frame, with a window of context
 // held back so a value straddling a frame boundary is still caught.
 func ApplyOutbound(ctx context.Context, w http.ResponseWriter, format StreamFormat) *Outbound {
-	if !SwitchFrom(ctx).Enabled() {
+	if !SwitchFrom(ctx).Enabled(ctx) {
 		return nil
 	}
 	p := PolicyFrom(ctx)
 	if p == nil || !p.Engine.Enabled() {
 		return nil
 	}
-	return NewOutboundFor(w, p.Engine, p.Audit, format)
+	// The tap reports the decisions it takes, so it reports them for the
+	// target the policy was resolved for. Outbound's own Target is empty —
+	// it knows the wire format, not the key or the model — and an audit row
+	// written with it cannot say which request the finding belonged to.
+	out := NewOutboundFor(w, p.Engine, func(d Decision, _ Target) { p.AuditDecision(&d) }, format, p.MaskAllow)
+	if out != nil {
+		// The request's response_format json_schema (#2719) is judged when
+		// the stream ends: the text is accumulated as the frames arrive and
+		// validated once nothing can extend it.
+		out.schema = ResponseSchemaFrom(ctx)
+		if restore := MaskRestoreFor(handlerutil.GetSessionID(ctx)); len(restore) > 0 {
+			out.restore = restore
+			out.maskAllow = allowUnion(out.maskAllow, restoreValues(restore))
+		}
+	}
+	return out
 }

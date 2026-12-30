@@ -67,8 +67,6 @@ func IsAntigravityClientProfile(v any) bool {
 	}
 }
 
-// String returns the stored form of the profile. Callers that carry it as a
-// plain string (settings JSON, quota tracker) use this rather than a cast.
 func (p AntigravityClientProfile) String() string { return string(p) }
 
 // AntigravityUserAgentFor returns the User-Agent header for the given profile.

@@ -40,8 +40,6 @@ const (
 	powDeadlineCheckInterval = 1024
 )
 
-// powRoundConstants is the FIPS 202 KECCAK-p[1600] iota table. DeepSeekHashV1
-// applies the last powRounds entries (indices 1..23).
 var powRoundConstants = [24]uint64{
 	0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
 	0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
@@ -51,8 +49,6 @@ var powRoundConstants = [24]uint64{
 	0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
 }
 
-// powRotationOffsets indexes the rho step by x+5*y, matching FIPS 202 state
-// coordinates.
 var powRotationOffsets = [25]uint{
 	0, 1, 62, 28, 27,
 	36, 44, 6, 55, 20,
@@ -61,11 +57,8 @@ var powRotationOffsets = [25]uint{
 	18, 2, 61, 56, 14,
 }
 
-// powState is the 25-lane KECCAK state.
 type powState [25]uint64
 
-// rotl64 is Keccak's rho step. The offsets arrive as uint because that is how
-// FIPS 202 tables them; a shift count above 63 is never in the table.
 func rotl64(v uint64, n uint) uint64 {
 	if n == 0 {
 		return v
@@ -73,7 +66,6 @@ func rotl64(v uint64, n uint) uint64 {
 	return v<<n | v>>(64-n)
 }
 
-// keccakP1600 applies the final powRounds rounds of KECCAK-p[1600, 24] to a.
 func keccakP1600(a *powState) {
 	// Rho and pi write into a copy so chi reads the pre-rho/pi lanes, which is
 	// what the FIPS 202 round definition requires.
@@ -108,12 +100,10 @@ func keccakP1600(a *powState) {
 	}
 }
 
-// xorByte folds one byte into the state at block position pos.
 func (s *powState) xorByte(pos int, b byte) {
 	s[pos/8] ^= uint64(b) << (8 * uint(pos%8))
 }
 
-// digest extracts the 32 output bytes, little-endian within each lane.
 func (s *powState) digest() [powDigestBytes]byte {
 	var out [powDigestBytes]byte
 	for lane := range powDigestBytes / 8 {
@@ -122,8 +112,6 @@ func (s *powState) digest() [powDigestBytes]byte {
 	return out
 }
 
-// absorbBlocks folds every whole rate-sized block of data into state and
-// returns the offset of the first unabsorbed byte.
 func absorbBlocks(state *powState, data []byte) int {
 	offset := 0
 	for offset+powRateBytes <= len(data) {
@@ -136,18 +124,12 @@ func absorbBlocks(state *powState, data []byte) int {
 	return offset
 }
 
-// padAndPermute applies SHA-3's pad10*1 to the tail starting at tailPos, then
-// permutes. tailPos is always below powRateBytes.
 func padAndPermute(state *powState, tailPos int) {
 	state.xorByte(tailPos, powDomainSuffix)
 	state.xorByte(powRateBytes-1, 0x80)
 	keccakP1600(state)
 }
 
-// deepSeekHashV1 is DeepSeekHashV1 over an arbitrary input. The nonce search
-// below never calls it — it is the reference implementation the search is
-// cross-checked against, and it is what proves the incremental folding in
-// findDeepSeekPowNonce agrees with a straight-from-the-sponge digest.
 func deepSeekHashV1(input []byte) [powDigestBytes]byte {
 	var state powState
 	offset := absorbBlocks(&state, input)
@@ -159,8 +141,6 @@ func deepSeekHashV1(input []byte) [powDigestBytes]byte {
 	return state.digest()
 }
 
-// deepSeekHashV1Hex is deepSeekHashV1 rendered as lowercase hex, the form
-// both the challenge and the X-Ds-Pow-Response payload use.
 func deepSeekHashV1Hex(input string) string {
 	sum := deepSeekHashV1([]byte(input))
 	return hex.EncodeToString(sum[:])
@@ -241,8 +221,6 @@ func findDeepSeekPowNonceWithContext(ctx context.Context, prefix, challenge stri
 	return -1, nil
 }
 
-// digestMatches compares the state's 32 output bytes against target without
-// materialising a digest.
 func digestMatches(state *powState, target []byte) bool {
 	for lane := range powDigestBytes / 8 {
 		if state[lane] != binary.LittleEndian.Uint64(target[lane*8:]) {

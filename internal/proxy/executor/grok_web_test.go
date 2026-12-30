@@ -11,9 +11,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// grokTestEnv aims the executor at a fake conversations/new endpoint through
-// the plain doer, so the whole turn — headers, payload, NDJSON handling — is
-// exercised without the browser-fingerprint TLS stack.
 func grokTestEnv(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	site := httptest.NewServer(handler)

@@ -282,8 +282,8 @@ func TestForwardOpencode(t *testing.T) {
 		if r.Header.Get("x-opencode-client") != "cli" {
 			t.Errorf("expected cli client header, got %s", r.Header.Get("x-opencode-client"))
 		}
-		if r.Header.Get("x-opencode-project") != "global" {
-			t.Errorf("expected x-opencode-project global like upstream, got %s", r.Header.Get("x-opencode-project"))
+		if got := r.Header.Get("x-opencode-project"); got == "" || got == "global" {
+			t.Errorf("expected a derived per-installation x-opencode-project, got %s", got)
 		}
 		if !strings.HasPrefix(r.Header.Get("x-opencode-session"), "ses_") {
 			t.Errorf("expected ses_ prefix on x-opencode-session, got %s", r.Header.Get("x-opencode-session"))
@@ -395,8 +395,8 @@ func TestForwardOpencode_HarnessBodyIsCanonicalizedForTheGate(t *testing.T) {
 		t.Fatal("upstream received no body")
 	}
 	tools, _ := sent["tools"].([]any)
-	if len(tools) != 12 {
-		t.Fatalf("want exactly the 12 genuine built-ins declared, got %d: %s", len(tools), sentRaw)
+	if len(tools) != 14 {
+		t.Fatalf("want the 2 caller tools plus the 12 built-in placeholders, got %d: %s", len(tools), sentRaw)
 	}
 	names := map[string]bool{}
 	for _, tool := range tools {
@@ -415,21 +415,31 @@ func TestForwardOpencode_HarnessBodyIsCanonicalizedForTheGate(t *testing.T) {
 	}
 	for _, want := range []string{"edit", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"} {
 		if !names[want] {
-			t.Errorf("genuine tool %q missing from the gate request: %s", want, sentRaw)
+			t.Errorf("builtin placeholder %q missing from the gate request: %s", want, sentRaw)
 		}
 	}
-	for _, banned := range []string{"Read", "Task"} {
-		if names[banned] {
-			t.Errorf("caller tool %q must not travel as a declaration: %s", banned, sentRaw)
+	// Caller tools travel under f1/f2 aliases on the free lane (#3023: the
+	// gate 429s on declared original name pairs); the restoring writer maps
+	// them back to Read/Task for the client. Original names must not leak.
+	for _, alias := range []string{"f1", "f2"} {
+		if !names[alias] {
+			t.Errorf("caller alias %q missing from the gate request: %s", alias, sentRaw)
 		}
 	}
-	// Caller tools survive as prompt text instead of declarations.
+	for _, leaked := range []string{"Read", "Task"} {
+		if names[leaked] {
+			t.Errorf("original caller name %q leaked into the gate request: %s", leaked, sentRaw)
+		}
+	}
 	system, _ := sent["messages"].([]any)[0].(map[string]any)["content"].(string)
-	if !strings.Contains(system, `"name":"Read"`) || !strings.Contains(system, `"name":"Task"`) {
-		t.Errorf("caller tools not described in the system text: %s", sentRaw)
-	}
 	if !strings.HasPrefix(system, "You are an AI agent running in OpenCode") {
 		t.Errorf("system does not start with the harness preamble: %s", sentRaw)
+	}
+	if strings.Contains(system, "# Code Mode") {
+		t.Errorf("Code Mode section must be stripped: %s", sentRaw)
+	}
+	if !strings.Contains(system, "inert placeholders") {
+		t.Errorf("direct-call note missing from the system text: %s", sentRaw)
 	}
 	// A forced choice naming a caller tool cannot travel; the intent does.
 	if sent["tool_choice"] != "required" {
@@ -646,6 +656,10 @@ func TestIsOpencodeResponsesModel(t *testing.T) {
 		{"muse-spark-1.3-contributor-free(xhigh)", true},
 		{"muse-spark-1.4-contributor-free", true},
 		{"muse-spark-2.0-contributor-free", true},
+		{"muse-ember-1.1-free", true},
+		{"muse-ember-1.0", true},
+		{"muse-ember-9.9-free", true},
+		{"muse-wonder-1.0", true},
 		{"jev-1.13-free", false},
 		{"space-bunny-free", false},
 		{"big-pickle", false},

@@ -21,7 +21,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// netlifyCall records one request the fake Netlify API received.
 type netlifyCall struct {
 	method string
 	path   string
@@ -31,12 +30,6 @@ type netlifyCall struct {
 	body   []byte
 }
 
-// netlifyFake is an httptest stand-in for api.netlify.com. Handlers register
-// responses per "METHOD /path"; anything unmatched fails the test loudly,
-// because a silent miss would let the digest-deploy flow look like it worked.
-// The mutex guards calls and routes: the handler runs on the server's
-// goroutine while the test reads the recorder after the response returns, and
-// without it `go test -race` reports a data race rather than a failure.
 type netlifyFake struct {
 	mu     sync.Mutex
 	srv    *httptest.Server
@@ -71,8 +64,6 @@ func newNetlifyFake(t *testing.T) *netlifyFake {
 	return f
 }
 
-// useNetlifyFake points the relay helpers at the fake and shrinks the poll wait.
-// Restored by cleanup, so no test can leak the override into another.
 func useNetlifyFake(t *testing.T, f *netlifyFake) {
 	t.Helper()
 	oldAPI, oldInterval, oldAttempts := netlifyAPI, netlifyPollInterval, netlifyPollAttempts
@@ -87,8 +78,6 @@ func useNetlifyFake(t *testing.T, f *netlifyFake) {
 	})
 }
 
-// newNetlifyRepo builds a repo over the real core schema so the deploy handler
-// inserts a pool through the same path production uses.
 func newNetlifyRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "data.sqlite"))
@@ -101,8 +90,6 @@ func newNetlifyRepo(t *testing.T) *db.Repo {
 	}
 	return db.NewRepo(conn)
 }
-
-// ─── Bundle shape ───────────────────────────────────────────────────────
 
 // TestNetlifyRelayBundleIsLambdaCompatibleCJS pins the two syntaxes a
 // digest-deployed function cannot accept. Netlify runs no build step for a
@@ -213,8 +200,6 @@ func TestBuildRelayURL(t *testing.T) {
 	}
 }
 
-// ─── Site-name sanitisation ─────────────────────────────────────────────
-
 // TestSanitizeNetlifySiteName pins the sanitiser, because a Netlify site name
 // becomes a DNS subdomain: an underscore or an uppercase letter in the operator's
 // input makes Netlify answer 422 with a message that reads like a quota problem
@@ -251,8 +236,6 @@ func TestSanitizeNetlifySiteNameFallsBackToRandom(t *testing.T) {
 		}
 	}
 }
-
-// ─── Digest-deploy flow against the fake Netlify API ────────────────────
 
 // TestNetlifyDeployRelayRoundTrip drives the whole flow against a fake API and
 // pins the exact request sequence. The order is the contract Netlify's digest
@@ -559,10 +542,6 @@ func TestNetlifyDeployRelaySurfacesUploadFailure(t *testing.T) {
 	}
 }
 
-// ─── HTTP handler ───────────────────────────────────────────────────────
-
-// newNetlifyDeployServer mounts the handler on a real router and returns the
-// recorder-backed request helper plus the repo it writes through.
 func newNetlifyDeployServer(t *testing.T) (*db.Repo, func(body string) *httptest.ResponseRecorder) {
 	t.Helper()
 	repo := newNetlifyRepo(t)
@@ -728,8 +707,6 @@ func TestNetlifyErrorStatusFallsBackToGatewayFault(t *testing.T) {
 	}
 }
 
-// writeJSON renders a fake API response. The payloads are literals in these
-// tests, so a marshal failure is a test bug rather than a runtime condition.
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -740,8 +717,6 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Write(raw)
 }
 
-// fakeHandlerClient is the bounded client the handler tests run against, so a
-// request to the real Netlify API fails fast instead of hanging the suite.
 func fakeHandlerClient() *http.Client {
 	return &http.Client{Timeout: 5 * time.Second}
 }

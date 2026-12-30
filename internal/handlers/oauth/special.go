@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -15,28 +17,41 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/proxy/cursorsession"
 
 	_ "modernc.org/sqlite"
 )
 
-// ---------- cursor: import + auto-import from local state.vscdb ----------
-
 var cursorUUIDPattern = regexp.MustCompile(`^[a-f0-9-]{32,}$`)
 
-// HandleCursorImport validates pasted Cursor token + machine ID and stores it.
-// POST /api/oauth/cursor/import
 func (h *OAuthHandler) HandleCursorImport(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		AccessToken string `json:"accessToken"`
-		MachineID   string `json:"machineId"`
-		Name        string `json:"name"`
+		AccessToken  string `json:"accessToken"`
+		MachineID    string `json:"machineId"`
+		RefreshToken string `json:"refreshToken"`
+		DpopJwk      any    `json:"dpopJwk"`
+		Name         string `json:"name"`
 	}
 	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
 		_ = json.Unmarshal(raw, &body)
 	}
 	token, machineID := strings.TrimSpace(body.AccessToken), strings.TrimSpace(body.MachineID)
+	refreshToken := strings.TrimSpace(body.RefreshToken)
 	if token == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "access token is required")
+		return
+	}
+	// A still-encrypted Cursor secret can only 401 as a bearer: refuse it
+	// with upstream's message instead of storing it (decolua/9router
+	// 0518d09, CursorService token validation).
+	if cursorsession.IsEncryptedSecret(token) || cursorsession.IsEncryptedSecret(refreshToken) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"This Cursor login is encrypted at rest. Auto-import decrypts the Cursor Safe Storage keychain item; pasting the database value will not work.")
+		return
+	}
+	if refreshToken != "" && !strings.HasPrefix(refreshToken, cursorsession.SessionRefreshPrefix) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"Cursor refresh token must be a session_rt_ token")
 		return
 	}
 	if machineID == "" {
@@ -49,6 +64,16 @@ func (h *OAuthHandler) HandleCursorImport(w http.ResponseWriter, r *http.Request
 	}
 	if !cursorUUIDPattern.MatchString(strings.ReplaceAll(strings.ToLower(machineID), "-", "")) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid machine ID format: expected UUID format")
+		return
+	}
+	dpopJWKJSON, dpopErr := cursorDpopJWKJSON(body.DpopJwk)
+	if dpopErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, dpopErr.Error())
+		return
+	}
+	if refreshToken != "" && dpopJWKJSON == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"Cursor session refresh needs the DPoP key bound to the refresh token")
 		return
 	}
 	email := extractEmailFromJWT(token)
@@ -64,17 +89,98 @@ func (h *OAuthHandler) HandleCursorImport(w http.ResponseWriter, r *http.Request
 	if email != "" {
 		dataMap["email"] = email
 	}
-	dataMap["providerSpecificData"] = map[string]any{"machineId": machineID, "authMethod": "imported"}
+	if refreshToken != "" {
+		dataMap["refreshToken"] = refreshToken
+	}
+	if expiresAt := cursorsession.TokenExpiresAtRFC3339(token); expiresAt != "" {
+		dataMap["expiresAt"] = expiresAt
+	}
+	psd := map[string]any{"machineId": machineID, "authMethod": "imported"}
+	if dpopJWKJSON != "" {
+		psd["dpopJwk"] = dpopJWKJSON
+	}
+	// The lane's needs-refresh check reads the same fields the refresher
+	// does, so the refresh token rides providerSpecificData as a mirror.
+	if refreshToken != "" {
+		psd["refreshToken"] = refreshToken
+	}
+	dataMap["providerSpecificData"] = psd
 	h.saveSpecialConnection(w, "cursor", connID, name, email, dataMap, nil)
 }
 
-// HandleCursorAutoImport reads the local Cursor IDE state.vscdb (server host only).
-// GET /api/oauth/cursor/auto-import
+func cursorDpopJWKJSON(raw any) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	var m map[string]any
+	if s, ok := raw.(string); ok {
+		if strings.TrimSpace(s) == "" {
+			return "", nil
+		}
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			return "", fmt.Errorf("cursor DPoP key must be a P-256 private JWK")
+		}
+	}
+	if m == nil {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return "", fmt.Errorf("cursor DPoP key must be a P-256 private JWK")
+		}
+		if err := json.Unmarshal(encoded, &m); err != nil {
+			return "", fmt.Errorf("cursor DPoP key must be a P-256 private JWK")
+		}
+	}
+	encoded, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("cursor DPoP key must be a P-256 private JWK")
+	}
+	if _, ok := cursorsession.DPoPJWKFromMaterial(m); !ok {
+		return "", fmt.Errorf("cursor DPoP key must be a P-256 private JWK")
+	}
+	return string(encoded), nil
+}
+
 func (h *OAuthHandler) HandleCursorAutoImport(w http.ResponseWriter, r *http.Request) {
-	token, machineID, err := readCursorStateDB()
+	token, machineID, refreshToken, dpopKey, err := readCursorStateDB()
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("auto-import failed: %v", err))
 		return
+	}
+	// Cursor 3.34 seals the IDE login with Electron safeStorage: reveal it
+	// on the Mac that holds the keychain item (upstream revealCursorSession,
+	// decolua/9router 0518d09).
+	if cursorsession.IsEncryptedSecret(token) || cursorsession.IsEncryptedSecret(refreshToken) {
+		if runtime.GOOS != "darwin" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest,
+				"This Cursor login is encrypted at rest. Decrypt it on the Mac that holds the Cursor Safe Storage keychain item.")
+			return
+		}
+		password, perr := readCursorSafeStoragePassword(r.Context())
+		if perr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("auto-import failed: %v", perr))
+			return
+		}
+		token, err = cursorsession.DecryptSafeStorage(token, password)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("auto-import failed: %v", err))
+			return
+		}
+		if cursorsession.IsEncryptedSecret(refreshToken) {
+			refreshToken, err = cursorsession.DecryptSafeStorage(refreshToken, password)
+			if err != nil {
+				handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("auto-import failed: %v", err))
+				return
+			}
+		}
+	}
+	dpopJWKJSON := ""
+	if dpopKey != "" {
+		encoded, jerr := cursorDpopJWKJSON(dpopKey)
+		if jerr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("auto-import failed: %v", jerr))
+			return
+		}
+		dpopJWKJSON = encoded
 	}
 	email := extractEmailFromJWT(token)
 	name := "Cursor"
@@ -86,8 +192,36 @@ func (h *OAuthHandler) HandleCursorAutoImport(w http.ResponseWriter, r *http.Req
 	if email != "" {
 		dataMap["email"] = email
 	}
-	dataMap["providerSpecificData"] = map[string]any{"machineId": machineID, "authMethod": "imported"}
+	if refreshToken != "" {
+		dataMap["refreshToken"] = refreshToken
+	}
+	if expiresAt := cursorsession.TokenExpiresAtRFC3339(token); expiresAt != "" {
+		dataMap["expiresAt"] = expiresAt
+	}
+	psd := map[string]any{"machineId": machineID, "authMethod": "imported"}
+	if dpopJWKJSON != "" {
+		psd["dpopJwk"] = dpopJWKJSON
+	}
+	if refreshToken != "" {
+		psd["refreshToken"] = refreshToken
+	}
+	dataMap["providerSpecificData"] = psd
 	h.saveSpecialConnection(w, "cursor", connID, name, email, dataMap, map[string]any{"machineId": machineID})
+}
+
+// readCursorSafeStoragePassword reads the Cursor Safe Storage keychain
+// password on macOS (upstream readCursorSafeStoragePassword).
+func readCursorSafeStoragePassword(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "security", "find-generic-password",
+		"-s", "Cursor Safe Storage", "-a", "Cursor", "-w").Output()
+	if err != nil {
+		return "", fmt.Errorf("read the Cursor Safe Storage keychain item: %w", err)
+	}
+	password := strings.TrimSpace(string(out))
+	if password == "" {
+		return "", fmt.Errorf("cursor Safe Storage keychain item is empty")
+	}
+	return password, nil
 }
 
 func cursorStatePaths() []string {
@@ -113,7 +247,7 @@ func cursorStatePaths() []string {
 	}
 }
 
-func readCursorStateDB() (token, machineID string, err error) {
+func readCursorStateDB() (token, machineID, refreshToken, dpopKey string, err error) {
 	var lastErr string
 	for _, p := range cursorStatePaths() {
 		if _, serr := os.Stat(p); serr != nil {
@@ -126,7 +260,10 @@ func readCursorStateDB() (token, machineID string, err error) {
 			continue
 		}
 		got := map[string]string{}
-		for _, k := range []string{"cursorAuth/accessToken", "cursorAuth/token", "storage.serviceMachineId", "storage.machineId", "telemetry.machineId"} {
+		for _, k := range []string{
+			"cursorAuth/accessToken", "cursorAuth/token", "cursorAuth/refreshToken",
+			"cursorAuth/dpopKey", "storage.serviceMachineId", "storage.machineId", "telemetry.machineId",
+		} {
 			var v string
 			if qerr := db.QueryRow("SELECT value FROM itemTable WHERE key = ?", k).Scan(&v); qerr == nil && v != "" {
 				got[k] = v
@@ -134,16 +271,16 @@ func readCursorStateDB() (token, machineID string, err error) {
 		}
 		db.Close()
 		token = firstNonEmpty(got["cursorAuth/accessToken"], got["cursorAuth/token"])
+		refreshToken = got["cursorAuth/refreshToken"]
+		dpopKey = got["cursorAuth/dpopKey"]
 		machineID = firstNonEmpty(got["storage.serviceMachineId"], got["storage.machineId"], got["telemetry.machineId"])
 		if token != "" && machineID != "" {
-			return token, machineID, nil
+			return token, machineID, refreshToken, dpopKey, nil
 		}
 		lastErr = "token or machineId missing in " + p
 	}
-	return "", "", fmt.Errorf("%s (is Cursor IDE installed and logged in on this host?)", lastErr)
+	return "", "", "", "", fmt.Errorf("%s (is Cursor IDE installed and logged in on this host?)", lastErr)
 }
-
-// ---------- kimchi: browser-token flow ----------
 
 var (
 	kimchiAppBase  = "https://app.kimchi.dev"
@@ -151,8 +288,6 @@ var (
 	kimchiUserInfo = "https://app.kimchi.dev/api/v1/me"
 )
 
-// HandleKimchiAuthorize returns the kimchi.dev cli-auth URL.
-// GET /api/oauth/kimchi/authorize
 func (h *OAuthHandler) HandleKimchiAuthorize(w http.ResponseWriter, r *http.Request) {
 	redirectURI := callbackRedirectURI(r)
 	state := r.URL.Query().Get("state")
@@ -167,8 +302,6 @@ func (h *OAuthHandler) HandleKimchiAuthorize(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleKimchiExchange validates the pasted browser token and stores it.
-// POST /api/oauth/kimchi/exchange
 func (h *OAuthHandler) HandleKimchiExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code string `json:"code"`
@@ -239,10 +372,6 @@ func (h *OAuthHandler) HandleKimchiExchange(w http.ResponseWriter, r *http.Reque
 	h.saveSpecialConnection(w, "kimchi", connID, name, email, dataMap, nil)
 }
 
-// ---------- gitlab PAT ----------
-
-// HandleGitlabPAT verifies a Personal Access Token and stores it.
-// POST /api/oauth/gitlab/pat
 func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token   string `json:"token"`
@@ -261,8 +390,15 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimSuffix(strings.TrimSpace(body.BaseURL), "/")
 	if base == "" {
 		base = "https://gitlab.com"
+	} else if !validRedirectURI(base) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
+		return
 	}
-	ureq, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	ureq, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
+		return
+	}
 	ureq.Header.Set("Accept", "application/json")
 	ureq.Header.Set("Private-Token", token)
 	uresp, err := (&http.Client{Timeout: 15 * time.Second}).Do(ureq)
@@ -302,16 +438,12 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	h.saveSpecialConnection(w, "gitlab", connID, name, email, dataMap, nil)
 }
 
-// ---------- iflow cookie ----------
-
 var iflowCookieHeaders = map[string]string{
 	"Accept": "application/json, text/plain, */*", "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 	"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
 	"Connection": "keep-alive",
 }
 
-// HandleIflowCookie exchanges a platform.iflow.cn BXAuth cookie for an API key.
-// POST /api/oauth/iflow/cookie
 func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Cookie string `json:"cookie"`
@@ -413,29 +545,15 @@ func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request)
 	h.saveSpecialConnection(w, "iflow", connID, name, email, dataMap, nil)
 }
 
-// saveSpecialConnection upserts an oauth-family connection and writes the standard response.
 func (h *OAuthHandler) saveSpecialConnection(w http.ResponseWriter, provider, connID, name, email string, dataMap map[string]any, _ map[string]any) {
-	now := currentTimestamp()
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
-	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(dataBytes), now, connID)
-		} else {
-			_, err = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
-				connID, provider, name, string(dataBytes), now, now)
-		}
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
-			return
-		}
+	if err := h.upsertSealedConnection(context.Background(), connID, provider, "oauth", name, dataBytes); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true, "status": "authorized", "id": connID, "connectionId": connID,

@@ -79,8 +79,6 @@ func defaults() Config {
 	}
 }
 
-// rawConfig decodes each field loosely so a wrong JSON type is reported as a
-// validation message rather than as an opaque decode failure.
 type rawConfig struct {
 	Method          jsontext.Value `json:"method"`
 	AuthType        jsontext.Value `json:"authType"`
@@ -119,8 +117,6 @@ func Normalize(raw []byte, endpoint string) (Config, error) {
 	return cfg, nil
 }
 
-// Marshal encodes the config the way it is stored in the node data blob and
-// copied into connection providerSpecificData.
 func (c Config) Marshal() jsontext.Value {
 	out, _ := json.Marshal(c, json.Deterministic(true))
 	return out
@@ -140,8 +136,6 @@ func validateEndpoint(endpoint string) error {
 	return nil
 }
 
-// overlayString replaces dst when the field is present. A present field of
-// the wrong type is stored as an impossible value so the enum checks reject it.
 func overlayString(v jsontext.Value, dst *string) error {
 	if len(v) == 0 {
 		return nil

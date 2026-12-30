@@ -1,6 +1,7 @@
 package handlerutil
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -280,6 +281,23 @@ func TestSetAuthHeader_defaultScheme(t *testing.T) {
 }
 
 func TestExtractSessionID(t *testing.T) {
+	t.Run("Command Code header takes priority over agent headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("commandcode-session-id", "explicit-session")
+		req.Header.Set("x-claude-code-session-id", "agent-session")
+		if got := ExtractSessionID(req); got != "explicit-session" {
+			t.Errorf("session ID = %q, want explicit-session", got)
+		}
+	})
+	for _, header := range []string{"x-deepseek-harness-session-id", "agent-session-id"} {
+		t.Run(header, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.Header.Set(header, "agent-session")
+			if got := ExtractSessionID(req); got != "agent-session" {
+				t.Errorf("session ID = %q, want agent-session", got)
+			}
+		})
+	}
 	t.Run("extracts x-claude-code-session-id with priority", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
 		req.Header.Set("x-claude-code-session-id", "cc-session-123")
@@ -382,5 +400,23 @@ func TestContextHelpers_SessionAndBeta(t *testing.T) {
 	}
 	if got := GetClientAnthropicBeta(nil); got != "" {
 		t.Errorf("nil context GetClientAnthropicBeta = %q, want empty", got)
+	}
+
+	// Anthropic Version
+	ctxWithVersion := WithClientAnthropicVersion(t.Context(), "2024-11-05")
+	if got := GetClientAnthropicVersion(ctxWithVersion); got != "2024-11-05" {
+		t.Errorf("GetClientAnthropicVersion = %q, want 2024-11-05", got)
+	}
+	var nilCtx context.Context
+	if got := GetClientAnthropicVersion(nilCtx); got != "" {
+		t.Errorf("nil context GetClientAnthropicVersion = %q, want empty", got)
+	}
+	// Empty string is not stored
+	ctxEmpty := WithClientAnthropicVersion(t.Context(), "")
+	if ctxEmpty != t.Context() {
+		t.Error("WithClientAnthropicVersion with empty value must return ctx unchanged")
+	}
+	if got := GetClientAnthropicVersion(ctxEmpty); got != "" {
+		t.Errorf("empty version GetClientAnthropicVersion = %q, want empty", got)
 	}
 }

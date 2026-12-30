@@ -2,10 +2,6 @@ package translator
 
 import "testing"
 
-// Ollama's native response shape is the one place cached tokens are published
-// under a provider-specific key. Without reading it, every Ollama turn records
-// a cache hit rate of zero and the cache analytics under-report savings.
-
 // TestParseOllamaUsage covers the counters as Ollama publishes them: prompt_eval
 // and eval counts, plus prompt_eval_cached_count as the cache-read subset.
 func TestParseOllamaUsage(t *testing.T) {

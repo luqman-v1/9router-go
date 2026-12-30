@@ -26,14 +26,6 @@ import (
 	"9router/proxy/internal/updater"
 )
 
-// The whole package shares ONE application instance, started by TestMain and
-// stopped when the run ends. That is not a convenience: app.DatabaseModule
-// goes through db.InitGlobalDatabase, a process-wide sync.Once, and its fx
-// OnStop hook closes the connection for good. A second boot in the same binary
-// would therefore reuse a closed handle, and app.ServerModule's OnStop also
-// cancels the process-global shutdown context the background workers share.
-// Booting per test would make every boot after the first a lie.
-
 const testAPIKey = "sk-bootfx-integration-key"
 
 var (
@@ -54,7 +46,6 @@ var (
 	teardownFailures []string
 )
 
-// chatCompletionJSON is the canned OpenAI reply from the fake provider.
 const chatCompletionJSON = `{
   "id": "chatcmpl-bootfx",
   "object": "chat.completion",
@@ -207,9 +198,6 @@ func lastUpstreamModel() string {
 	return upstreamModel
 }
 
-// freePort reserves and releases a port so the server can bind it. The window
-// between Close and ListenAndServe is small and unavoidable: ProvideServer
-// creates its own listener rather than accepting one.
 func freePort() (int, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -222,7 +210,6 @@ func freePort() (int, error) {
 	return port, nil
 }
 
-// waitForHealth polls GET /health until the listener answers.
 func waitForHealth(timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 2 * time.Second}
@@ -244,9 +231,6 @@ func waitForHealth(timeout time.Duration) error {
 	return fmt.Errorf("no healthy response within %s: %w", timeout, lastErr)
 }
 
-// portReleased reports whether the port can be bound again within timeout. The
-// grace period covers the in-flight keep-alive connections the shutdown hook
-// refuses first.
 func portReleased(port int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {

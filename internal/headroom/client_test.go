@@ -596,13 +596,6 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 	})
 }
 
-// --- Skip guards -----------------------------------------------------------
-//
-// The proxy these guards talk to is a separate process that a caller may or may
-// not have running. Every assertion below is written as "the request never left
-// this process": a tripwire server fails the test if it is reached, so a guard
-// that silently stopped working shows up as a request, not as a missing log line.
-
 func tripwireServer(t *testing.T) (*httptest.Server, *int32) {
 	t.Helper()
 	var hits int32

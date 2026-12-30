@@ -16,7 +16,6 @@ import (
 const copilotContextOverflowMsgPrefix = "Your input exceeds the context window of this model."
 const ContextLengthExceededCode = "context_length_exceeded"
 
-// copilotMessagesPath is the Claude Messages endpoint on the Copilot inference host.
 const copilotMessagesPath = "/v1/messages"
 
 // ForwardGithub handles GitHub Copilot requests, normalizing Copilot context overflow
@@ -111,8 +110,6 @@ func IsCopilotResponsesModel(provider, model string) bool {
 	return false
 }
 
-// copilotModelSlug strips an optional provider prefix and any "(level)" thinking
-// suffix from a Copilot model id, leaving the wire id.
 func copilotModelSlug(model string) string {
 	if _, after, ok := strings.Cut(model, "/"); ok {
 		model = after
@@ -123,8 +120,6 @@ func copilotModelSlug(model string) string {
 	return model
 }
 
-// copilotGPT5Minor parses the minor number out of "gpt-5.<minor>..."; returns -1
-// when it cannot be parsed.
 func copilotGPT5Minor(lower string) int {
 	rest := strings.TrimPrefix(lower, "gpt-5.")
 	var n int
@@ -146,8 +141,6 @@ func IsCopilotResponsesModelSlug(model string) bool {
 	return IsCopilotResponsesModel("github", model)
 }
 
-// forwardGithubOpenAI is the original GitHub Copilot behaviour: forward through the
-// shared OpenAI-compat path and normalize Copilot context-overflow errors.
 func forwardGithubOpenAI(w http.ResponseWriter, req *Request) error {
 	err := ForwardOpenAI(w, req)
 	if err == nil {
@@ -203,8 +196,6 @@ func ForwardGithubClaudeMessages(w http.ResponseWriter, req *Request, model stri
 	return handleClaudeMessagesNonStream(w, req, resp.Body)
 }
 
-// githubModel returns the model id carried by the request, preferring the
-// resolved ModelName and falling back to the body's "model" field.
 func githubModel(req *Request) (string, bool) {
 	if req.ModelName != "" {
 		return req.ModelName, true
@@ -218,8 +209,6 @@ func githubModel(req *Request) (string, bool) {
 	return "", false
 }
 
-// isClaudeModel reports whether a model id names an Anthropic Claude model,
-// tolerating an optional provider prefix (e.g. "github/claude-3-7-sonnet").
 func isClaudeModel(model string) bool {
 	base := model
 	if _, after, ok := strings.Cut(base, "/"); ok {

@@ -7,7 +7,8 @@
     Wand2,
     X
   } from 'lucide-svelte'
-  import type { Combo } from '../../api/client'
+  import type { Combo, ProviderConnection, ProviderNode } from '../../api/client'
+  import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import Card from '../../lib/ui/Card.svelte'
   import ComboActionsMenu from './ComboActionsMenu.svelte'
   import {
@@ -15,6 +16,7 @@
     BUDGET_WINDOW_HELP,
     budgetWindowMsToMinutes,
     comboStrategyOptions,
+    displayModelInCombo,
     effectiveComboStrategy,
     getComboModels,
     hasReasoning,
@@ -66,6 +68,10 @@
     } | null
     isSelected?: boolean
     onToggleSelect?: (combo: Combo) => void
+    /** Provider nodes used to resolve a custom node's display prefix on badges. */
+    providerNodes?: ProviderNode[]
+    /** Connections used to show an account-pinned member by its account name. */
+    connections?: ProviderConnection[]
   }
 
   let {
@@ -92,7 +98,13 @@
     testData = null,
     isSelected = false,
     onToggleSelect,
+    providerNodes = [],
+    connections = [],
   }: Props = $props()
+
+  let connectionLabels = $derived(
+    connections.map((c) => ({ id: c.id, label: formatEmailLabel(c.name || c.email || c.id, $emailPrivacy) })),
+  )
 
   let expandedModels = $state(false)
   let modelsList = $derived(getComboModels(combo))
@@ -169,6 +181,15 @@
   // ranking the strategy exists to perform — the same reason it is hidden for
   // smart. The backend exempts both for the same reason.
   let isCascade = $derived(effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'cascade')
+  // Tokenmaxxing and expiry-first rank by quota, so the stored order is not a
+  // fallback chain for them either — the backend exempts both.
+  let isTokenmaxxing = $derived(
+    effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'tokenmaxxing'
+  )
+  let isExpiryFirst = $derived(
+    effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'expiry-first'
+  )
+
   let routerModel = $derived(strategyInfo.routerModel || '')
   let policyLabel = $derived(smartPolicyLabel(strategyInfo))
   let strategyOptions = $derived(comboStrategyOptions(globalStrategy))
@@ -223,7 +244,7 @@
                     {res.ok ? 'check_circle' : 'cancel'}
                   </span>
                 {/if}
-                <span>{model}</span>
+                <span>{displayModelInCombo(model, providerNodes, connectionLabels)}</span>
                 {#if res?.ok}
                   <span class="text-[10px] opacity-75 font-sans font-normal">{res.latencyMs}ms</span>
                 {/if}
@@ -318,9 +339,9 @@
     </div>
 
     <!-- Actions: Strategy selector + Copy/Edit/Delete -->
-    <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
+    <div class="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:shrink-0">
       <!-- Strategy dropdown -->
-      <div class="w-full sm:w-[200px]">
+      <div class="min-w-0 flex-1 sm:w-[200px]">
         <select
           value={currentStrategy}
           onchange={(e) => onSetStrategy(combo, e.currentTarget.value)}
@@ -330,10 +351,31 @@
             <option value={strategy.value}>{strategy.label}</option>
           {/each}
         </select>
+      </div>
+
+      <!-- Actions menu: Test/Copy/Edit/Delete merged into one overflow menu -->
+      <ComboActionsMenu
+        {combo}
+        {copiedId}
+        {isTesting}
+        hasModels={modelsList.length > 0}
+        {onTest}
+        {onCopy}
+        {onEdit}
+        {onDelete}
+      />
+    </div>
+  </div>
+  <details class="group mt-3 border-t border-border-subtle pt-2">
+    <summary class="min-h-9 w-fit cursor-pointer rounded-md py-2 pr-2 text-xs font-medium text-text-muted hover:text-text-main">
+      Advanced routing
+    </summary>
+    <div class="grid gap-3 py-2 sm:grid-cols-2">
         <!-- Respect stored order: skip the rotation and walk the list as it
-             was arranged. Hidden for the smart and cascade strategies, which
-             order the models themselves and would ignore the flag anyway. -->
-        {#if !isSmart && !isCascade}
+             was arranged. Hidden for the strategies that rank the models
+             themselves (smart, cascade, tokenmaxxing, expiry-first) and would
+             ignore the flag anyway. -->
+        {#if !isSmart && !isCascade && !isTokenmaxxing && !isExpiryFirst}
           <label
             class="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[10px] text-text-muted hover:text-text-main select-none"
             title="Skip the rotation strategy and try models in the order shown. A request that needs vision still floats a capable model to the front."
@@ -456,19 +498,6 @@
             <span>tokens</span>
           </label>
         {/if}
-      </div>
-
-      <!-- Actions menu: Test/Copy/Edit/Delete merged into one overflow menu -->
-      <ComboActionsMenu
-        {combo}
-        {copiedId}
-        {isTesting}
-        hasModels={modelsList.length > 0}
-        {onTest}
-        {onCopy}
-        {onEdit}
-        {onDelete}
-      />
     </div>
-  </div>
+  </details>
 </Card>

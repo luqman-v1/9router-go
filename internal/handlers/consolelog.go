@@ -2,9 +2,12 @@ package handlers
 
 import (
 	json "encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/handlerutil"
@@ -13,8 +16,6 @@ import (
 	"9router/proxy/internal/tracing"
 )
 
-// consolePingInterval matches the Next dashboard's 25s keepalive so proxies
-// that idle-out connections keep the SSE stream alive.
 const consolePingInterval = 25 * time.Second
 
 // HandleConsoleLogsGet returns the buffered console log entries (translator
@@ -45,6 +46,55 @@ func HandleDebugTraces(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
+}
+
+// HandleConsoleLogsExport downloads the buffered console entries as one JSON
+// document. The buffer is the dashboard's live view (consoleMaxLines deep), so
+// the export is a snapshot of what the console page shows rather than the whole
+// app log file — the tail endpoint covers that. The response is an attachment
+// so a browser saves it instead of rendering it.
+func HandleConsoleLogsExport(w http.ResponseWriter, r *http.Request) {
+	entries := log.ConsoleEntries()
+	stamp := time.Now().UTC().Format("2006-01-02")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="9router-console-logs-%s.json"`, stamp))
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"success": true,
+		"count":   len(entries),
+		"logs":    entries,
+	})
+}
+
+// HandleConsoleLogsTail returns the end of the app log file, bounded by ?limit=
+// (default 500, max 2000). It reads from the end in doubling windows, so a
+// large file costs only the bytes the answer needs. A missing file reads as an
+// empty tail rather than an error: the operator asked what is there, and the
+// answer is nothing.
+func HandleConsoleLogsTail(w http.ResponseWriter, r *http.Request) {
+	limit := 500
+	if q := r.URL.Query().Get("limit"); q != "" {
+		if v, err := strconv.Atoi(q); err == nil && v > 0 {
+			limit = min(v, 2000)
+		}
+	}
+	path := log.AppLogFilePath()
+	lines, err := log.TailFileLines(path, limit)
+	if err != nil {
+		// Only a read failure lands here; a missing file was handled by the
+		// empty tail above.
+		if os.IsNotExist(err) {
+			lines = nil
+		} else {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to read the app log file")
+			return
+		}
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"success": true,
+		"path":    path,
+		"count":   len(lines),
+		"lines":   lines,
+	})
 }
 
 // HandleConsoleLogsDelete clears the buffered console logs.
@@ -93,6 +143,31 @@ func HandleConsoleLogsLevelPut(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func consoleProviderFilter(r *http.Request) func(log.ConsoleEntry) bool {
+	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	if provider == "" {
+		return func(log.ConsoleEntry) bool { return true }
+	}
+	jsonPair := `"provider":"` + provider + `"`
+	textPrefix := "provider=" + provider
+	return func(e log.ConsoleEntry) bool {
+		if strings.Contains(e.Line, jsonPair) {
+			return true
+		}
+		for i := 0; ; {
+			j := strings.Index(e.Line[i:], textPrefix)
+			if j < 0 {
+				return false
+			}
+			end := i + j + len(textPrefix)
+			if end == len(e.Line) || e.Line[end] == ' ' {
+				return true
+			}
+			i = end
+		}
+	}
+}
+
 // HandleConsoleLogsStream streams live console output over SSE. On connect it
 // sends the buffered entries as an "init" event, then one "line" event per
 // captured entry as they arrive and a "clear" event on buffer clear, with a
@@ -124,8 +199,16 @@ func HandleConsoleLogsStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Buffered entries first.
-	if buffered := log.ConsoleEntries(); len(buffered) > 0 {
-		if !send(map[string]any{"type": "init", "entries": buffered}) {
+	matches := consoleProviderFilter(r)
+	buffered := log.ConsoleEntries()
+	filtered := make([]log.ConsoleEntry, 0, len(buffered))
+	for _, e := range buffered {
+		if matches(e) {
+			filtered = append(filtered, e)
+		}
+	}
+	if len(filtered) > 0 {
+		if !send(map[string]any{"type": "init", "entries": filtered}) {
 			return
 		}
 	}
@@ -156,6 +239,9 @@ func HandleConsoleLogsStream(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			default:
+				if !matches(ev.Entry()) {
+					continue
+				}
 				if !send(map[string]any{"type": "line", "entry": ev.Entry()}) {
 					return
 				}

@@ -25,7 +25,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # contents: write lets the build commit a regenerated wiki/team.md back to
+  # main when the contributors list moved. The push carries GITHUB_TOKEN, which
+  # by design does not re-trigger workflows, so this cannot loop.
+  contents: write
 
 concurrency:
   group: pages-${{ github.ref }}
@@ -35,19 +38,47 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # The generator is the site. Running its tests here means a bad rewrite of
       # a relative README link fails the deploy instead of publishing a page of
       # 404s.
       - name: Test site generator
         run: go test ./tools/sitegen/...
+
+      # The contributors page is data, not prose. Regenerate it from the GitHub
+      # API before the site builds, so the deployed roster is the current one
+      # rather than the last time someone remembered to refresh it. The
+      # GITHUB_TOKEN here is what makes this reliable: unauthenticated, the API
+      # allows 60 requests an hour per IP, which a shared runner can exhaust;
+      # authenticated, the whole regeneration costs about thirty.
+      - name: Regenerate contributors page
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: go run ./tools/sitegen -gen-team
+
+      # Bookkeeping, not the deploy: the run above already built the fresh
+      # roster into the site. Committing the regenerated page keeps the
+      # checkout's wiki/team.md — what a local build, a fork, and the drift
+      # tests read — from falling behind the deployed one. No diff, no commit.
+      - name: Commit regenerated contributors page
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if git diff --quiet wiki/team.md; then
+            echo "team.md already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wiki/team.md
+          git commit -m "wiki: refresh the contributors roster"
+          if ! git push; then
+            echo "::warning::could not push wiki/team.md to the protected main branch; the deployed roster is still current"
+          fi
 
       - name: Generate site
         run: go run ./tools/sitegen -out _site
@@ -200,22 +231,22 @@ jobs:
           # the prose but loses the grid would still build, and would quietly
           # stop crediting people.
           if [ -f _site/team.html ]; then
+            # The card count moves as people contribute, so the assertions pin
+            # the internal consistency, not a frozen roster: one link and one
+            # avatar per card, exactly one owner.
             cards=$(grep -o 'class="contrib-card' _site/team.html | wc -l)
-            [ "$cards" -eq 24 ] || {
-              echo "::error::team page has $cards contributor cards, want 24 (owner + 23)"
+            [ "$cards" -gt 0 ] || {
+              echo "::error::team page has no contributor cards"
               exit 1
             }
-            # Exactly one owner card: a second one would make the owner ambiguous.
             owners=$(grep -o 'contrib-card owner' _site/team.html | wc -l)
             [ "$owners" -eq 1 ] || {
               echo "::error::team page has $owners owner cards, want exactly 1"
               exit 1
             }
-            # Every card needs a link to the person's GitHub profile — the page's
-            # whole point is that the username is real and clickable.
             links=$(grep -o 'href="https://github.com/[a-zA-Z0-9-]*"' _site/team.html | wc -l)
-            [ "$links" -eq 24 ] || {
-              echo "::error::team page has $links GitHub profile links, want 24"
+            [ "$links" -eq "$cards" ] || {
+              echo "::error::team page has $links GitHub profile links for $cards cards"
               exit 1
             }
             # Avatars are the first external assets the wiki loads, so they must
@@ -230,10 +261,10 @@ jobs:
           fi
           echo "wiki ok: $count pages, search index present, no dead links, anchors valid, no before-shots, nav disclosure on every page, $tables tables wrapped, $imgs images lazy and sized, 4 sidebar sections on every page"
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
         id: pages
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
@@ -249,4 +280,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

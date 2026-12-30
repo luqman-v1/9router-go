@@ -175,7 +175,6 @@ func TestMiddlewareIsolationBetweenKeys(t *testing.T) {
 	<-doneA
 }
 
-// keyName returns a distinct key id for index i.
 func keyName(i int) string {
 	return "key-" + strconv.Itoa(i)
 }

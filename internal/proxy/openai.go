@@ -2,17 +2,24 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/providers"
 )
 
-// ForwardOpenAI sends an OpenAI-format request to the provider endpoint.
-func ForwardOpenAI(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey string, body []byte, isStream bool) (*http.Response, error) {
+// ForwardOpenAIHeaders assembles the header set ForwardOpenAI sends to a
+// provider: the auth header, the registry's static headers, the accept and
+// user-agent defaults, the operator's Custom Header overrides and the
+// identity pin a streamed answer needs. Exported for the Claude Code wire
+// lane, which owns its TLS transport but must present exactly the same
+// headers as the shared path, only written in a different order.
+func ForwardOpenAIHeaders(cfg *providers.ProviderConfig, apiKey string, isStream bool) map[string]string {
 	headers := map[string]string{}
 	if !cfg.NoAuth {
 		switch cfg.AuthScheme {
@@ -51,7 +58,32 @@ func ForwardOpenAI(ctx context.Context, client *http.Client, cfg *providers.Prov
 	if isStream && !hasHeaderFold(headers, "Accept-Encoding") {
 		headers["Accept-Encoding"] = "identity"
 	}
-	resp, err := DoRequest(ctx, client, "POST", cfg.BaseURL, headers, body)
+	return headers
+}
+
+// ForwardOpenAI sends an OpenAI-format request to the provider endpoint.
+func ForwardOpenAI(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey string, body []byte, isStream bool) (*http.Response, error) {
+	resp, err := SendGzipAware(ctx, client, cfg.BaseURL, ForwardOpenAIHeaders(cfg, apiKey, isStream), body, func(c context.Context, sendHeaders map[string]string, sendBody []byte) (*http.Response, error) {
+		return doPreparedRequest(c, client, http.MethodPost, cfg.BaseURL, sendHeaders, sendBody)
+	})
+	// Capture any header-carried quota (issue #2137) before the result
+	// branches: success returns resp, and a non-200 arrives as an
+	// UpstreamError carrying the same headers — the daily-quota 429 is
+	// exactly the response whose reading matters most. Capture never
+	// fails the request; Parse ignores absent and malformed values.
+	if names := cfg.QuotaHeaders; names.Enabled() {
+		if connID := headerquota.ConnectionIDFromContext(ctx); connID != "" {
+			switch {
+			case resp != nil:
+				headerquota.Capture(connID, resp.Header, names)
+			case err != nil:
+				var ue *UpstreamError
+				if errors.As(err, &ue) {
+					headerquota.Capture(connID, ue.Header, names)
+				}
+			}
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("forward to %s: %w", cfg.BaseURL, err)
 	}
@@ -88,7 +120,6 @@ func BuildURL(base, path string) string {
 	return fmt.Sprintf("%s/%s", base, path)
 }
 
-// hasHeaderFold reports whether headers already carries key under any casing.
 func hasHeaderFold(headers map[string]string, key string) bool {
 	for k := range headers {
 		if strings.EqualFold(k, key) {

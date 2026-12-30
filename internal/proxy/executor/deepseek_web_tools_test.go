@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// The tool-call wire shape is exactly what the live site produced when asked to
-// call a tool: the answer arrives topicless, then one character at a time
-// through APPEND operations on a negative fragment slot.
 func toolCallEvents(call string) []string {
 	events := []string{
 		fmt.Sprintf(`{"v":{"response":{"message_id":2,"thinking_enabled":false,"fragments":[`+
@@ -32,7 +29,6 @@ func toolCallEvents(call string) []string {
 	return events
 }
 
-// answerEvents is the topicless + APPEND shape for ordinary prose.
 func answerEvents(text string) []string {
 	events := []string{
 		fmt.Sprintf(`{"v":{"response":{"thinking_enabled":false,"fragments":[`+
@@ -46,10 +42,6 @@ func answerEvents(text string) []string {
 	return events
 }
 
-// The proof-of-work fixture has to publish a challenge the executor's own
-// solver can satisfy, or the turn fails before it reaches the answer. These
-// three values are one such triple: the digest is DeepSeekHashV1 of
-// "<salt>_<expire>_0", which nonce 0 satisfies.
 const (
 	solvableSalt      = "1122334455667788"
 	solvableExpire    = int64(1778891543095)
@@ -246,9 +238,6 @@ func (t *rewriteTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// joinContentDeltas concatenates the content deltas of a chat.completion.chunk
-// stream, so a test can assert on the whole answer rather than on one fragment
-// of it.
 func joinContentDeltas(body string) string {
 	var b strings.Builder
 	for _, line := range strings.Split(body, "\n") {

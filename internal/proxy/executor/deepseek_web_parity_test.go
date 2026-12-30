@@ -12,8 +12,6 @@ import (
 	"testing"
 )
 
-// --- citation format -------------------------------------------------------
-
 func citationAccumulator(model string, cites ...deepSeekSearchResult) *deepSeekStreamAccumulator {
 	a := newDeepSeekStreamAccumulator(model)
 	a.cites = cites
@@ -122,8 +120,6 @@ func TestDeepSeekCleanTokenStripsTransport(t *testing.T) {
 	}
 }
 
-// --- prompt: markdown images ----------------------------------------------
-
 // TestDeepSeekPromptStripsMarkdownImages pins messagesToPrompt's
 // `replace(/!\[.*?\]\(.*?\)/g, "")`: the format has no image slot, and a model
 // reading the syntax as content answers about the alt text.
@@ -156,8 +152,6 @@ func TestDeepSeekTranscriptPromptStripsMarkdownImages(t *testing.T) {
 		t.Fatalf("the transcript was lost:\n%s", prompt)
 	}
 }
-
-// --- nonce binding ---------------------------------------------------------
 
 func bindingTools() []deepSeekToolSpec {
 	var tool deepSeekToolSpec
@@ -285,8 +279,6 @@ func TestDeepSeekDSMLArgumentsAreSchemaValidated(t *testing.T) {
 		t.Fatalf("a DSML call violating its schema produced %d calls", len(calls))
 	}
 }
-
-// --- malformed-envelope detection + repair ---------------------------------
 
 // TestDeepSeekMalformedMarkupDetection pins hasMalformedDeepSeekToolMarkup:
 // raw DSML and bare <tool> wrappers are the shapes the repair retry answers to.
@@ -477,8 +469,6 @@ func TestDeepSeekStrayToolTagsDoNotLeak(t *testing.T) {
 		t.Fatalf("the wrapper shell leaked as content: %q", preamble)
 	}
 }
-
-// --- prompt binding --------------------------------------------------------
 
 // TestDeepSeekRenderToolsCarriesNonceBinding pins the prompt half of the
 // contract: the rendered schema carries `_nonce` as a const required property

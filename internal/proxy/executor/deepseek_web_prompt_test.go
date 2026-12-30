@@ -71,7 +71,6 @@ func TestDeepSeekClampPrompt(t *testing.T) {
 	})
 }
 
-// itoa avoids importing strconv for one test-side counter.
 func itoa(i int) string {
 	if i == 0 {
 		return "0"

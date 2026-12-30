@@ -60,7 +60,6 @@ const (
 	breakerHalfOpen
 )
 
-// connState is the per-connection admission state.
 type connState struct {
 	mu                sync.Mutex
 	sem               chan struct{} // buffered; capacity = concurrency limit
@@ -134,7 +133,6 @@ func Allow(connID string) (wait time.Duration, allowed bool) {
 	return defaultInstance().Allow(connID)
 }
 
-// Allow is the method form.
 func (l *Limiter) Allow(connID string) (wait time.Duration, allowed bool) {
 	l.mu.Lock()
 	s := l.getOrCreate(connID)
@@ -186,7 +184,6 @@ func Acquire(ctx context.Context, connID string) (release func(), err error) {
 	return defaultInstance().Acquire(ctx, connID)
 }
 
-// Acquire is the method form.
 func (l *Limiter) Acquire(ctx context.Context, connID string) (release func(), err error) {
 	l.mu.Lock()
 	s := l.getOrCreate(connID)
@@ -277,9 +274,6 @@ func (l *Limiter) Close(connID string) {
 	l.mu.Unlock()
 }
 
-// getOrCreate returns the state for connID, creating it on first use. Callers
-// hold l.mu. When the registry is at capacity it evicts the least recently
-// active entry so the map cannot grow without bound.
 func (l *Limiter) getOrCreate(connID string) *connState {
 	if s, ok := l.conns[connID]; ok {
 		return s
@@ -351,7 +345,6 @@ func containsTOSViolation(body []byte) bool {
 	return containsFolded(body, "tos_violation") || containsFolded(body, "TOS_VIOLATION")
 }
 
-// containsFolded reports whether body contains sub, case-insensitively.
 func containsFolded(body []byte, sub string) bool {
 	subLen := len(sub)
 	if subLen == 0 {

@@ -2,8 +2,6 @@ package proxy
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -12,6 +10,7 @@ import (
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy/kiroidentity"
 )
 
 func setAuth(headers map[string]string, cfg *providers.ProviderConfig, apiKey string) {
@@ -173,7 +172,7 @@ func ForwardKiro(ctx context.Context, client *http.Client, cfg *providers.Provid
 		if effectiveArn := providers.KiroEffectiveProfileARN(authMethod, strings.TrimSpace(rawProfileArn)); effectiveArn != "" {
 			headers["x-amzn-codewhisperer-profile-arn"] = effectiveArn
 		}
-		if tokenType := kiroTokenType(psd); tokenType != "" {
+		if tokenType := providers.KiroTokenType(authMethod); tokenType != "" {
 			headers["TokenType"] = tokenType
 		}
 		setAuth(headers, cfg, apiKey)
@@ -199,55 +198,30 @@ func ForwardKiro(ctx context.Context, client *http.Client, cfg *providers.Provid
 	return nil, lastErr
 }
 
+// Kiro SDK identity constants alias the shared kiroidentity package so every
+// Kiro HTTP call presents the same client-version floor. KiroIDEVersion stays
+// exported for existing callers and tests.
 const (
-	KiroRuntimeSDKVersion = "1.0.0"
-	KiroIDEVersion        = "1.4.121"
-	KiroAgentOS           = "windows"
-	KiroAgentOSVersion    = "10.0.26200"
-	KiroNodeVersion       = "22.21.1"
+	KiroRuntimeSDKVersion = kiroidentity.SDKVersion
+	KiroIDEVersion        = kiroidentity.IDEVersion
+	KiroAgentOS           = kiroidentity.AgentOS
+	KiroAgentOSVersion    = kiroidentity.AgentOSVersion
+	KiroNodeVersion       = kiroidentity.NodeVersion
 )
 
 func resolveKiroMachineID(psd map[string]any, accessToken string) string {
-	seed := ""
-	if psd != nil {
-		if s, _ := psd["clientId"].(string); strings.TrimSpace(s) != "" {
-			seed = strings.TrimSpace(s)
-		} else if s, _ := psd["profileArn"].(string); strings.TrimSpace(s) != "" {
-			seed = strings.TrimSpace(s)
-		}
-	}
-	if seed == "" && strings.TrimSpace(accessToken) != "" {
-		seed = strings.TrimSpace(accessToken)
-	}
-	if seed == "" {
-		seed = "kiro-anonymous"
-	}
-	sum := sha256.Sum256([]byte(seed))
-	return hex.EncodeToString(sum[:])
+	return resolveKiroMachineIDWithRefresh(psd, "", accessToken)
+}
+
+// resolveKiroMachineIDWithRefresh extends the legacy helper with the refresh
+// token seed (upstream precedence: clientId > refreshToken > profileArn >
+// apiKey > accessToken). Existing callers keep the original signature.
+func resolveKiroMachineIDWithRefresh(psd map[string]any, refreshToken, accessToken string) string {
+	return kiroidentity.MachineID(kiroidentity.Seed(psd, refreshToken, accessToken))
 }
 
 func kiroServiceUserAgent(psd map[string]any, accessToken string) (string, string) {
-	machineID := resolveKiroMachineID(psd, accessToken)
-	ua := fmt.Sprintf(
-		"aws-sdk-js/%s ua/2.1 os/%s#%s lang/js md/nodejs#%s api/codewhispererstreaming#%s m/E KiroIDE-%s-%s",
-		KiroRuntimeSDKVersion, KiroAgentOS, KiroAgentOSVersion, KiroNodeVersion, KiroRuntimeSDKVersion, KiroIDEVersion, machineID,
-	)
-	amzUA := fmt.Sprintf("aws-sdk-js/%s KiroIDE-%s-%s", KiroRuntimeSDKVersion, KiroIDEVersion, machineID)
-	return ua, amzUA
-}
-
-// kiroTokenType mirrors upstream buildHeaders: API-key connections announce
-// TokenType=API_KEY, enterprise IdP tokens EXTERNAL_IDP, everything else sends
-// no TokenType at all.
-func kiroTokenType(psd map[string]any) string {
-	switch authMethod, _ := psd["authMethod"].(string); authMethod {
-	case "api_key":
-		return "API_KEY"
-	case "external_idp":
-		return "EXTERNAL_IDP"
-	default:
-		return ""
-	}
+	return kiroidentity.Headers(kiroidentity.Seed(psd, "", accessToken), "streaming")
 }
 
 // kiroEndpointFallbackStatus is upstream KIRO_ENDPOINT_FALLBACK_STATUSES: an
@@ -259,17 +233,12 @@ func kiroEndpointFallbackStatus(status int) bool {
 		status == http.StatusNotFound
 }
 
-// kiroServiceRegions limits regionalization to regions that AWS service host
-// serves. The q.* set is shared with the live catalog so the two cannot drift.
 var kiroServiceRegions = map[string]map[string]bool{
 	"q":             providers.KiroQServiceRegions,
 	"runtime":       {"us-east-1": true, "eu-central-1": true},
 	"codewhisperer": {"us-east-1": true},
 }
 
-// kiroEndpoints returns the ordered gateway list: Amazon surfaces first (q.*
-// before the legacy codewhisperer host), then the Kiro IDE gateway, with the
-// AWS hosts regionalized to the account's own region if served.
 func kiroEndpoints(cfg *providers.ProviderConfig, psd map[string]any) []string {
 	region, _ := psd["region"].(string)
 	region = strings.TrimSpace(region)
@@ -397,7 +366,7 @@ func ForwardCommandcode(ctx context.Context, client *http.Client, cfg *providers
 	headers := map[string]string{
 		"Content-Type":           "application/json",
 		"Authorization":          "Bearer " + apiKey,
-		"x-command-code-version": "1.88.0",
+		"x-command-code-version": "1.88.5",
 		"x-cli-environment":      "production",
 		"Accept":                 "text/event-stream",
 	}

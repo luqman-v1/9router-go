@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// Responses input/output item types used by the request direction. The
-// streaming-response types live in responses_state.go.
 const (
 	responsesItemFunctionCallOutput   = "function_call_output"
 	responsesItemCustomToolCallOutput = "custom_tool_call_output"
@@ -88,6 +86,12 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 		return &ResponsesRequestResult{Body: body}, nil
 	}
 
+	// An input item with no role is malformed for every upstream, so it is
+	// refused here rather than bridged as an empty role the provider rejects.
+	if err := rejectResponsesMissingRole(rawInput); err != nil {
+		return nil, err
+	}
+
 	conv := newResponsesRequestConv()
 	if instructions, ok := envelope[responsesEnvelopeKeyInstructions]; ok && instructions != "" {
 		conv.messages = append(conv.messages, map[string]any{
@@ -101,6 +105,16 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 	conv.flushToolResults()
 
 	conv.applyTools(envelope)
+	// Narrow the declared tools to the allowed_tools subset before the body is
+	// rewritten, so the choice and the tools list agree. Fails closed (4xx) when
+	// the filter admits nothing.
+	if err := applyAllowedToolsFilter(envelope); err != nil {
+		return nil, err
+	}
+	// A pin on a hosted tool ({"type":"web_search"}) has no Chat equivalent:
+	// the declaration was dropped above, so relax the pin to "auto" instead
+	// of forwarding a choice the Chat wire cannot express.
+	relaxHostedToolChoice(envelope)
 	stripResponsesOnlyFields(envelope)
 
 	envelope["messages"] = conv.messages
@@ -118,9 +132,6 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 	}, nil
 }
 
-// normalizeResponsesInput coerces the many shapes `input` may take into an item
-// list. It returns nil when the value is neither a string nor an array, which
-// leaves the original body in place.
 func normalizeResponsesInput(raw any) ([]ResponsesInputItem, error) {
 	switch input := raw.(type) {
 	case string:

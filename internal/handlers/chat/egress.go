@@ -28,9 +28,6 @@ type Egress struct {
 	Target string
 }
 
-// LogValue returns the short form for a log line: the pool's name when it has
-// one, else its id, else the target, else "direct". It lands on every usage row,
-// so it stays short.
 func (e Egress) LogValue() string {
 	switch {
 	case e.PoolName != "":
@@ -44,25 +41,12 @@ func (e Egress) LogValue() string {
 	}
 }
 
-// logLabel collapses a pool name or proxy URL to a single line. The value is
-// operator-supplied and lands in every usage log, so a newline inside a pool
-// name would otherwise forge extra log entries — the log is the audit trail for
-// "which egress served this request".
 func logLabel(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool {
 		return r == '\n' || r == '\r' || r == '\t'
 	}), " ")
 }
 
-// resolveEgress reports how a request will leave the host, from data already
-// resolved for it — no extra pool lookup on the hot path.
-//
-// A relay is read off ProviderConfig.RelayURL, where the config records the
-// pool that fronts the connection. A plain HTTP proxy is invisible there, so it
-// comes from the connection's own proxy fields instead.
-//
-// The pool name comes from ConnectionData.ResolvedProxyPool, filled in by the
-// client resolver while it was already reading the pool for the transport.
 func resolveEgress(connData *ConnectionData, cfg *providers.ProviderConfig) Egress {
 	poolID, poolName := assignedPool(connData)
 
@@ -81,9 +65,6 @@ func resolveEgress(connData *ConnectionData, cfg *providers.ProviderConfig) Egre
 	return Egress{Kind: "direct"}
 }
 
-// assignedPool is the pool a request is attributed to, with the name the
-// resolver picked up. Both come from the connection rather than from Egress so a
-// relay that failed to resolve is still attributable to the assigned pool.
 func assignedPool(connData *ConnectionData) (poolID, poolName string) {
 	if connData == nil {
 		return "", ""
@@ -91,9 +72,13 @@ func assignedPool(connData *ConnectionData) (poolID, poolName string) {
 	return connData.ProxyPoolID, connData.ResolvedProxyPool
 }
 
-// legacyProxyFields reads the pre-pool per-connection proxy, which predates
-// proxyPools and is still written by the dashboard. A pool assignment outranks
-// it, and the caller only reaches this when no pool is set.
+func subprocessProxyURL(connData *ConnectionData) string {
+	if connData == nil || connData.ResolvedProxyIsRelay {
+		return ""
+	}
+	return connData.ResolvedProxyURL
+}
+
 func legacyProxyFields(connData *ConnectionData) (enabled bool, proxyURL string) {
 	enabled = connData.ConnectionProxyEnabled
 	proxyURL = connData.ConnectionProxyURL

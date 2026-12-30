@@ -55,8 +55,10 @@ func repairToolCallIDsInMap(body map[string]any) {
 	}
 }
 
-// repairToolCallIDsInJSON repairs missing tool_call_id directly on raw JSON body if it contains messages.
 func repairToolCallIDsInJSON(body []byte) []byte {
+	if !toolCallIDsNeedRepair(body) {
+		return body
+	}
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
 		return body
@@ -68,4 +70,37 @@ func repairToolCallIDsInJSON(body []byte) []byte {
 		}
 	}
 	return body
+}
+
+func toolCallIDsNeedRepair(body []byte) bool {
+	var req struct {
+		Messages []struct {
+			Role       string `json:"role"`
+			ToolCallID string `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID string `json:"id"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		// A body this decode cannot read is one the map walk might still
+		// repair, so fall through to the path that handles it rather than
+		// answering "no" from a parse failure.
+		return true
+	}
+	for _, m := range req.Messages {
+		switch m.Role {
+		case "assistant":
+			for _, tc := range m.ToolCalls {
+				if tc.ID == "" {
+					return true
+				}
+			}
+		case "tool":
+			if m.ToolCallID == "" {
+				return true
+			}
+		}
+	}
+	return false
 }

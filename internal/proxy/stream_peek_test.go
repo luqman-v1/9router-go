@@ -68,6 +68,27 @@ func TestPeekFirstStreamEvent_SkipsRoleOnlyPreamble(t *testing.T) {
 	}
 }
 
+// TestPeekFirstStreamEvent_CountsReasoningDetails pins the OpenRouter-style
+// reasoning carrier: a turn whose only output is thinking under
+// `delta.reasoning_details` is an answer, not an empty stream. Without it the
+// peek refuses a reply the client would have read as a 502.
+func TestPeekFirstStreamEvent_CountsReasoningDetails(t *testing.T) {
+	stream := "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n" +
+		"data: {\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"thinking\"}]}}]}\n\n" +
+		"data: [DONE]\n\n"
+
+	peeked, rest, err := PeekFirstStreamEvent(context.Background(), strings.NewReader(stream), 0)
+	if err != nil {
+		t.Fatalf("reasoning-only output must not be read as an empty turn: %v", err)
+	}
+	if !strings.Contains(string(peeked), "reasoning_details") {
+		t.Errorf("peek should stop at the reasoning chunk, got %q", peeked)
+	}
+	if got := readAll(t, rest); got != stream {
+		t.Errorf("replay changed the stream\nwant %q\ngot  %q", stream, got)
+	}
+}
+
 // TestPeekFirstStreamEvent_RefusesEmptyTurn covers the four shapes of a 200
 // that carries no answer. Each must come back as a 502 the fallback layer
 // retries on, and each must be refused before the caller commits headers.

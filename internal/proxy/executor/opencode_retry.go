@@ -13,16 +13,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// The OpenCode free-tier gate occasionally refuses a request whose fingerprint
-// is correct, and the same request succeeds when repeated. That makes one
-// retry worth paying for: it recovers the blip without the latency cost of a
-// longer cycle.
-//
-// Deliberately one retry, not a loop. While the gate is refusing on identity
-// (see #367, where every client variant was refused) no number of attempts
-// succeeds, so each extra attempt only delays the router's advance to a
-// fallback connection and the caller's actionable status. A single repeat
-// costs at most openCodeRetryDelay and still catches the transient case.
 const (
 	// openCodeRetryDelay is the wait before the single retry. Short enough that
 	// someone waiting on a completion does not notice it, long enough that the
@@ -35,11 +25,6 @@ const (
 	openCodeRefusalToken = "FreeTierError"
 )
 
-// isOpenCodeRefusal reports whether a failure is the gate refusing this
-// request, as opposed to a genuine account, quota or auth error. Only this
-// refusal is retried: a 403 meaning "insufficient credit" fails identically
-// forever, and repeating it would burn quota and delay the error the caller
-// needs to see.
 func isOpenCodeRefusal(ue *proxy.UpstreamError) bool {
 	if ue == nil || ue.StatusCode != http.StatusForbidden {
 		return false
@@ -70,8 +55,11 @@ var openCodeAbusePhrases = []string{
 	"abuse of traffic",
 }
 
-// isOpenCodeTerminalRefusal reports whether a gate refusal is the egress-level
-// abuse flag, which no client-side change can clear.
+var openCodeNetworkAbusePair = [2]string{
+	"free models aren't available",
+	"from your current network",
+}
+
 func isOpenCodeTerminalRefusal(ue *proxy.UpstreamError) bool {
 	if !isOpenCodeRefusal(ue) {
 		return false
@@ -81,7 +69,8 @@ func isOpenCodeTerminalRefusal(ue *proxy.UpstreamError) bool {
 			return true
 		}
 	}
-	return false
+	return containsFoldASCII(ue.Body, openCodeNetworkAbusePair[0]) &&
+		containsFoldASCII(ue.Body, openCodeNetworkAbusePair[1])
 }
 
 // containsFoldASCII reports whether b contains s, comparing ASCII
@@ -106,7 +95,6 @@ func containsFoldASCII(b []byte, s string) bool {
 	return false
 }
 
-// matchesFoldASCII compares the first len(s) bytes of b against s.
 func matchesFoldASCII(b []byte, s string) bool {
 	for j := range len(s) {
 		if lowerASCII(b[j]) != lowerASCII(s[j]) {
@@ -116,8 +104,6 @@ func matchesFoldASCII(b []byte, s string) bool {
 	return true
 }
 
-// lowerASCII folds one ASCII byte to lower case; every other byte is returned
-// unchanged, so multi-byte UTF-8 is compared byte-for-byte.
 func lowerASCII(c byte) byte {
 	if c >= 'A' && c <= 'Z' {
 		return c + ('a' - 'A')
@@ -138,18 +124,23 @@ func isOpencodeUsageLimit(ue *proxy.UpstreamError) bool {
 		bytes.Contains(ue.Body, []byte(openCodeUsageLimitToken))
 }
 
-// refusedResponseToError moves a gate answer (403/429) from the response
-// position into the error position. The stealth forward and ForwardOpenAI both
-// return a non-200 as a plain response, while the refusal classifiers read the
-// error position — without this lift a 403 FreeTierError or a 429
-// FreeUsageLimitError would sail past every retry untouched. The body is read
-// here (capped) because the token lives in it; the response is consumed.
-//
-// The response headers travel with the error because Retry-After lives only
-// there: a spent free-tier allowance announces its reset in that header, and
-// dropping it left the caller waiting the hardcoded minute instead of the real
-// window. The plain-HTTP path (proxy.doRequestOnce) already keeps this header,
-// so carrying it here stops the two transports from disagreeing.
+const openCodeOverloadToken = "overloaded"
+
+// isOpenCodeOverload reports whether the gate shed this request under load —
+// the transient 429 the official CLI retries (decolua/9router@989b1eecb).
+func isOpenCodeOverload(ue *proxy.UpstreamError) bool {
+	return ue != nil && ue.StatusCode == http.StatusTooManyRequests &&
+		containsFoldASCII(ue.Body, openCodeOverloadToken)
+}
+
+func isOpenCodeSpentSession(ue *proxy.UpstreamError) bool {
+	if ue == nil {
+		return false
+	}
+	return ue.StatusCode == http.StatusForbidden ||
+		(ue.StatusCode == http.StatusTooManyRequests && !isOpenCodeOverload(ue))
+}
+
 func refusedResponseToError(resp *http.Response) *proxy.UpstreamError {
 	if resp == nil || (resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests) {
 		return nil
@@ -229,13 +220,6 @@ func forwardOpenCode(ctx context.Context, send, sendDirect func() (*http.Respons
 	return directResp, nil
 }
 
-// noteRefusedReplay arms the cooldown when a replay came back refused.
-//
-// It reads both positions a refusal can arrive in: sendDirect is
-// proxy.ForwardOpenAI on the plain lanes, which converts a non-200 into an
-// error, while the stealth forward returns it as a plain response. Recording
-// only the response position would leave the common lane without a cooldown at
-// all.
 func noteRefusedReplay(err error) {
 	var ue *proxy.UpstreamError
 	if errors.As(err, &ue) && isOpenCodeRefusal(ue) {
@@ -243,30 +227,106 @@ func noteRefusedReplay(err error) {
 	}
 }
 
-// forwardOpenCodeRotating extends the free-lane forward with one session
-// rotation. The free tier accounts its quota per upstream session, and the
-// official CLI recovers a spent session the same way it starts every
-// conversation: with a freshly minted session id and a fresh budget. When the
-// gate answers 429 FreeUsageLimitError on a router-minted stable session, the
-// same recovery applies — rotate() installs a new session on the request and
-// the replay goes out once on it. A client-supplied session travels as rotate
-// == nil: it identifies the caller's own conversation upstream and is never
-// swapped behind its back.
+// Free-lane load shedding: total attempts (first try + retries) and backoff,
+// mirroring the official CLI (decolua/9router@989b1eecb). Live bursts last
+// ~20 s — a request that kept failing for 8 s succeeded at 19 s — so the
+// schedule below covers 800+1600+2400+3200+4000*3 ≈ 20 s.
+const openCodeOverloadAttempts = 8
+
+var (
+	openCodeOverloadBaseDelay = 800 * time.Millisecond
+	openCodeOverloadMaxDelay  = 4 * time.Second
+)
+
+// forwardOpenCodeRotating extends the free-lane forward with the two recoveries
+// the free tier needs, in this order:
 //
-// Deliberately one rotation, like the refusal retry above: if the fresh
-// session also answers 429, the limit is not the session's (an egress-wide
-// budget or a genuine rate limit) and the caller's fallback machinery owns
-// the advance.
-func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http.Response, error), rotate func()) (*http.Response, error) {
-	resp, err := forwardOpenCode(ctx, send, sendDirect)
-	if err == nil || rotate == nil {
-		return resp, err
+//   - Transient load shedding. The lane answers 429 "The inference service is
+//     overloaded. Please try again later." once it is busy, and the official CLI
+//     retries that rather than surfacing it. Only that wording is retried, so a
+//     quota 429 (FreeUsageLimitError) is reported without delay.
+//   - A spent session. The free tier accounts its quota per upstream session
+//     and per x-opencode-project, and the official CLI recovers a spent
+//     session the same way it starts every conversation: with a freshly
+//     minted session id, a fresh project (see RotateOpenCodeProjectForSession),
+//     and a fresh budget.
+//     Every router-minted stable session carries a rotation hook, including a
+//     brand-new one: a first request that answers 429 is replayed once on a
+//     fresh session instead of being reported with no recovery. Only a
+//     client-supplied session travels as rotate == nil: it identifies the
+//     caller's own conversation upstream and is never swapped behind its back.
+//     When the replay answers 429 again, the log names the verdict as an
+//     egress quota (wait for the reset or change IP) rather than another
+//     session verdict.
+//
+// A 403 or a non-overload 429 means upstream spent or flagged the session the
+// request traveled on (#5559). drop() removes that id from the stable-session
+// cache, so the next request mints a fresh one instead of reusing the spent id
+// until restart.
+//
+// Each recovery is bounded: the overload backoff covers openCodeOverloadAttempts
+// attempts total, and the session rotation runs once. A replay still shedding
+// after that budget, or a fresh session that also answers 429, is the caller's
+// fallback machinery to advance, not another loop here.
+func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http.Response, error), rotate, drop func()) (*http.Response, error) {
+	for attempt := 1; ; attempt++ {
+		resp, err := forwardOpenCode(ctx, send, sendDirect)
+		if err == nil {
+			return resp, nil
+		}
+		var ue *proxy.UpstreamError
+		if !errors.As(err, &ue) {
+			return nil, err
+		}
+		if isOpenCodeSpentSession(ue) && drop != nil {
+			drop()
+		}
+		if isOpenCodeOverload(ue) && attempt < openCodeOverloadAttempts {
+			delay := min(openCodeOverloadBaseDelay*time.Duration(attempt), openCodeOverloadMaxDelay)
+			log.Debug("opencode", "free lane overloaded, retrying with backoff",
+				"attempt", attempt, "max_attempts", openCodeOverloadAttempts, "delay", delay)
+			if !sleepOpenCode(ctx, delay) {
+				return nil, ue
+			}
+			continue
+		}
+		if rotate != nil && isOpencodeUsageLimit(ue) {
+			log.Warn("opencode", "free session budget spent, rotating session and replaying once", "attempt", attempt)
+			rotate()
+			replayResp, replayErr := forwardOpenCode(ctx, send, sendDirect)
+			if replayErr == nil {
+				log.Info("opencode", "free session rotation recovered the request", "attempt", attempt)
+				return replayResp, nil
+			}
+			// A fresh session on a fresh project was refused too. Upstream
+			// accounts the free allowance per egress as well as per session
+			// and project, so name which one this is: "session" invites
+			// another rotation that cannot help, "egress" tells the operator
+			// to wait for the reset or change IP.
+			var replayUE *proxy.UpstreamError
+			if errors.As(replayErr, &replayUE) && isOpencodeUsageLimit(replayUE) {
+				log.Warn("opencode", "free egress quota exhausted; a fresh session and project were also refused",
+					"class", "egress_quota", "status", replayUE.StatusCode, "attempt", attempt)
+			} else {
+				log.Warn("opencode", "free session rotation replay failed",
+					"class", "replay_failed", "attempt", attempt)
+			}
+			return nil, replayErr
+		}
+		return nil, err
 	}
-	var ue *proxy.UpstreamError
-	if !errors.As(err, &ue) || !isOpencodeUsageLimit(ue) {
-		return resp, err
+}
+
+// sleepOpenCode waits for delay unless the caller goes away first. It reports
+// false when the context ended, so the caller answers with the upstream status
+// instead of retrying for a client that has gone.
+func sleepOpenCode(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
-	log.Warn("opencode", "free session budget spent, rotating session and replaying once")
-	rotate()
-	return forwardOpenCode(ctx, send, sendDirect)
 }

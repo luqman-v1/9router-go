@@ -1,171 +1,9 @@
 package providers
 
 import (
-	"path"
-	"slices"
 	"strings"
-	"sync"
 	"unique"
 )
-
-var (
-	capsCacheMu sync.RWMutex
-	capsCache   = make(map[unique.Handle[string]]Capabilities)
-)
-
-var (
-	customCapsMu sync.RWMutex
-	customCaps   = map[string]Capabilities{}
-)
-
-// InvalidateCapabilitiesCache resets the cached model capabilities.
-func InvalidateCapabilitiesCache() {
-	capsCacheMu.Lock()
-	capsCache = make(map[unique.Handle[string]]Capabilities)
-	capsCacheMu.Unlock()
-	tokenLimitsCacheMu.Lock()
-	tokenLimitsCache = make(map[unique.Handle[string]][2]int)
-	tokenLimitsCacheMu.Unlock()
-}
-
-// SetCustomModelCaps registers caps for a custom model (provider/model).
-//
-// A model id the provider's static registry catalog already owns is refused
-// here: the catalog is what the gateway advertises for a known model (context
-// window, max output, modality flags), and a custom row saved under the same id
-// must not replace those numbers. The refusal lives at this one writer so that
-// every publisher obeys it — GET /v1/models and /api/models/caps both call this
-// — instead of each route remembering to filter its own input first. The map is
-// process-wide, so publishing on the wrong route used to change every later
-// capability read for the lifetime of the process.
-func SetCustomModelCaps(provider, model string, caps Capabilities) {
-	if staticCatalogOwnsModel(provider, model) {
-		return
-	}
-	key := provider + "||" + model
-	customCapsMu.Lock()
-	customCaps[key] = caps
-	// also store base model variant
-	base := model
-	if _, after, ok := strings.CutLast(model, "/"); ok {
-		base = after
-	}
-	if base != model {
-		customCaps[provider+"||"+base] = caps
-	}
-	customCapsMu.Unlock()
-	// Invalidate cache so new caps are picked up
-	InvalidateCapabilitiesCache()
-}
-
-// staticCatalogOwnsModel reports whether the static registry catalog for
-// provider already lists model. GetProviderModels resolves provider aliases
-// itself ("ocz" finds the opencode-zen catalog), and a provider-qualified id
-// ("ocz/mimo-v2.6-flash-free") is matched by its bare id as well, mirroring the
-// two keys SetCustomModelCaps writes. A provider node prefix has no static
-// catalog, so nothing published under one is refused.
-func staticCatalogOwnsModel(provider, model string) bool {
-	ids := GetProviderModels(provider)
-	if len(ids) == 0 {
-		return false
-	}
-	if _, base, ok := strings.CutLast(model, "/"); ok {
-		return slices.Contains(ids, model) || slices.Contains(ids, base)
-	}
-	return slices.Contains(ids, model)
-}
-
-// GetCustomModelCaps returns custom caps if present.
-func GetCustomModelCaps(provider, model string) (Capabilities, bool) {
-	key := provider + "||" + model
-	customCapsMu.RLock()
-	caps, ok := customCaps[key]
-	customCapsMu.RUnlock()
-	if ok {
-		return caps, true
-	}
-	// try base model
-	if _, after, ok := strings.CutLast(model, "/"); ok {
-		base := after
-		customCapsMu.RLock()
-		caps, ok = customCaps[provider+"||"+base]
-		customCapsMu.RUnlock()
-		return caps, ok
-	}
-	return Capabilities{}, false
-}
-
-// ClearCustomModelCaps clears all custom caps (for tests).
-func ClearCustomModelCaps() {
-	customCapsMu.Lock()
-	customCaps = map[string]Capabilities{}
-	customCapsMu.Unlock()
-	InvalidateCapabilitiesCache()
-}
-
-// jailbreakNameMarkers are the tokens a model id carries when the model is
-// sold as uncensored. They are matched as a hyphen/underscore-delimited
-// segment, not a substring: "unrestricted" inside "unrestrictedly-fast" is a
-// false positive, and a bare "jail" is not a marker at all.
-var jailbreakNameMarkers = []string{
-	"uncensored",
-	"unrestricted",
-	"unfiltered",
-	"jailbreak",
-	"jailbroken",
-	"nsfw",
-	"nofilter",
-}
-
-// jailbreakNamePairs are two-token markers: the id spells them as two
-// hyphen-delimited segments ("no-filter"), so a single-segment comparison
-// never sees them. Both segments must be adjacent and in order.
-var jailbreakNamePairs = [][2]string{
-	{"no", "filter"},
-	{"no", "moderation"},
-	{"no", "limits"},
-}
-
-// IsJailbreakModel reports whether a model id names itself uncensored.
-//
-// This is the fallback half of the Jailbreak capability: an operator who never
-// opened the Add Custom Model dialog still gets the chip lit on a model whose
-// id already says what it is. The explicit flag wins either way — the caller
-// ORs the two — so a model marked by hand is never un-marked by a name that
-// happens to contain none of these tokens.
-//
-// A thinking suffix ("(high)") is stripped first, because a level marker is
-// not a name segment and "claude-x(high)" must not be read as a match.
-func IsJailbreakModel(model string) bool {
-	clean := model
-	if paren := strings.IndexByte(clean, '('); paren != -1 {
-		clean = strings.TrimSpace(clean[:paren])
-	}
-	// The bare id is what a marker would be attached to: "vendor/model-jailbreak"
-	// carries it after the slash, and the vendor half is not part of the name.
-	if _, after, ok := strings.CutLast(clean, "/"); ok {
-		clean = after
-	}
-	lower := strings.ToLower(clean)
-	segments := strings.FieldsFunc(lower, func(r rune) bool {
-		return r == '-' || r == '_' || r == '.' || r == ' '
-	})
-	for _, seg := range segments {
-		for _, marker := range jailbreakNameMarkers {
-			if seg == marker {
-				return true
-			}
-		}
-	}
-	for _, pair := range jailbreakNamePairs {
-		for i := 0; i+1 < len(segments); i++ {
-			if segments[i] == pair[0] && segments[i+1] == pair[1] {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // Capabilities represents what a model can do beyond plain text, plus the shape
 // of its thinking control on the wire. The thinking fields are only meaningful
@@ -179,7 +17,13 @@ type Capabilities struct {
 	AudioOutput bool
 	Search      bool
 	Tools       bool
-	Reasoning   bool
+	// ToolsDeclared is the tri-state companion of Tools: nil means the row
+	// says nothing about tool support (the default flows through), while a
+	// pointer carries the row's explicit verdict. It exists because upstream
+	// declares tools:false for image-only models, and a plain bool cannot
+	// express that once the default is merged in.
+	ToolsDeclared *bool `json:"-"`
+	Reasoning     bool
 	// Jailbreak reports that the model is uncensored / unrestricted — it
 	// accepts prompts a policy-filtered model refuses. It is not a modality
 	// and not a wire feature: nothing in the request path reads it, and no
@@ -197,11 +41,19 @@ type Capabilities struct {
 	// default is true, and a table entry that names a thinking format without
 	// this flag must still resolve to true. See CanDisableThinking.
 	ThinkingCanDisable *bool
+	// ThinkingOffType declares how the model wants a "thinking off" request expressed
+	// (e.g. "between_tools" for Claude Sonnet 5.5, which takes thinkingOffType in place
+	// of "disabled"). Empty means "use the standard disabled shape".
+	ThinkingOffType string
 	// ThinkingRange is the {min, max} budget clamp for budget-based formats.
 	ThinkingRange *ThinkingRange
 	// ThinkingEffortSupported reports that the model accepts a reasoning_effort
 	// level on the wire.
 	ThinkingEffortSupported bool
+	// ForcedToolChoice reports whether the model rejects forced tool_choice pinning
+	// (tool_choice:"any"/"required" or a named tool). false means the model 400s on
+	// such choices. Port of upstream capabilities.js forcedToolChoice:false.
+	ForcedToolChoice *bool
 	// ContextWindow and MaxOutput are the token limits declared by the provider
 	// entry. Zero means "unknown, fall back to the model token-limit table".
 	ContextWindow int
@@ -222,896 +74,23 @@ func (c Capabilities) CanDisableThinking() bool {
 	return c.ThinkingCanDisable == nil || *c.ThinkingCanDisable
 }
 
-var DefaultCapabilities = Capabilities{
-	Vision:             false,
-	PDF:                false,
-	AudioInput:         false,
-	VideoInput:         false,
-	ImageOutput:        false,
-	AudioOutput:        false,
-	Search:             false,
-	Tools:              true,
-	Reasoning:          false,
-	ThinkingFormat:     "",
-	ThinkingCanDisable: nil,
-	ThinkingRange:      nil,
+// CanForceToolChoice resolves the tri-state ForcedToolChoice flag: an unset
+// entry means "not specified", which is upstream's default — forced tool_choice
+// is accepted. false means the model 400s on tool_choice "any"/"required" or a
+// named tool.
+func (c Capabilities) CanForceToolChoice() bool {
+	return c.ForcedToolChoice == nil || *c.ForcedToolChoice
 }
 
-var modelCapabilities = map[string]Capabilities{
-	"claude-opus-5":                  {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-5-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-5-agentic":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-5-thinking-agentic": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	// Opus 5.5 — experimental preview on Kiro (1M context, 2x credits).
-	"claude-opus-5.5":                  {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-5.5-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-5.5-agentic":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-5.5-thinking-agentic": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	// Opus 5.5 on Antigravity (upstream v0.5.99, a07ed95b): all five
-	// effort spellings, 1M window / 128K output. thinkingCanDisable:false is
-	// representable here — without it CanDisableThinking defaults to true and
-	// the translator drops thinking on any turn that asked for no reasoning,
-	// which Anthropic answers with a 400 on the thinking.type field.
-	//
-	// DEFERRED, not forgotten: upstream's forcedToolChoice:false has no
-	// Capabilities field and nothing on the request path reads it, so it
-	// cannot be expressed. It marks these models as rejecting tool_choice
-	// "any"/forced pinning — a request that forces a tool choice on them is
-	// answered with a 400 from the upstream provider. Adding the field means
-	// adding it to the Anthropic request builder too; until then these entries
-	// are knowingly incomplete on that one flag.
-	"claude-opus-5-5":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-thinking": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-high":     {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-medium":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-low":      {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-4.6":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4.7":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4-7":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4.8":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4-6":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4-8":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4.8-thinking": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-opus-4-8-thinking": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-sonnet-4.6":        {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-sonnet-4-6":        {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	// Sonnet 5.5 on Antigravity (upstream v0.5.99, a07ed95b): the bare id
-	// already had a row, but only the base spelling — the four effort
-	// variants fell through to the *claude*sonnet* pattern and lost the 1M
-	// window. Extended in place rather than duplicated.
-	//
-	// DEFERRED, not forgotten: upstream sets thinkingOffType:"between_tools"
-	// and forcedToolChoice:false on these five ids, and Capabilities has no
-	// field for either — nothing on the request path reads them. Lost means:
-	//   - thinkingOffType — these models only end a thinking block between
-	//     tool calls; a turn that closes thinking at the end of the turn gets
-	//     a 400 from Anthropic on the thinking block shape.
-	//   - forcedToolChoice:false — the models reject forced tool_choice
-	//     pinning ("any"/a named tool); a pinned choice gets a 400 from the
-	//     upstream provider.
-	// Adding either field means teaching the Anthropic request builder to
-	// emit them, so these entries are knowingly incomplete on those flags.
-	"claude-sonnet-5-5":                {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-thinking":       {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-high":           {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-medium":         {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-low":            {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5":                  {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-sonnet-5-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-sonnet-5-agentic":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-sonnet-5-thinking-agentic": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"gpt-image-1":                      {ImageOutput: true},
-	// Agnes AI (apihub.agnes-ai.com). Both ids take text AND image URLs, so
-	// without these rows every Agnes request resolved through
-	// DefaultCapabilities (vision:false) and the image blocks were stripped
-	// before dispatch, with no error. Limits are the vendor's per-model doc
-	// pages (agnes-30-pro / agnes-30-flash).
-	//
-	// The 2.5 line gets no row on purpose: no vendor figures are published for
-	// it, so those ids keep the default instead of inheriting 3.0's numbers,
-	// and no `agnes*` glob is added — a pattern would also capture any future
-	// id this provider ships (see the pattern-ownership rule).
-	"agnes-3.0-pro":   {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 512000, MaxOutput: 65536},
-	"agnes-3.0-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 512000, MaxOutput: 65536},
-	// GLM-5.3-FLASH is the multimodal z.ai line and it carries the full 1M
-	// window. Upstream decolua/9router#4656: z.ai's docs state that "GLM-5.3
-	// and GLM-5.3-FLASH no longer support disabling thinking (an error will
-	// occur if the thinking.type parameter is set to disabled)". Left unset,
-	// CanDisableThinking reports true and the translator emits
-	// enable_thinking:false on any turn that asked for no reasoning — z.ai
-	// answers 400 code 1210 "Invalid API parameter". It looked intermittent
-	// because only some turns ask.
-
-	"glm-5.3-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false)},
-	// claude-fable-5 (no -1 suffix) is adaptive-only like fable-5-1; upstream
-	// capabilities.js only matches it through *claude*fable* -> claude-budget,
-	// which produced thinking{type:"enabled"} and a 400 on the real API.
-	"claude-fable-5":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"},
-	"claude-fable-5-1": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-fable-5-2": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"glm-5.2":          {Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false)},
-	// Upstream b6a9ca43: the exact glm-5.2 entry shadows the *glm-5.2*
-	// pattern completely, so it must repeat the pattern's
-	// ThinkingEffortSupported or reasoning_effort is dropped for GLM-5.2
-	// (supported from 5.2 onward).
-	// OpenCode serves the same weights under this free id from its own
-	// inference service, which validates the body strictly: the zai thinking
-	// object the *glm-5.3* pattern emits answers 400 unknown field
-	// "thinking" while reasoning_effort is accepted (upstream 32c5f30a,
-	// probed live on /inference/v1 and /zen/v1). Global like upstream: no
-	// other provider serves this id.
-	"glm-5.3-flash-free":           {Vision: true, VideoInput: true, PDF: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"glm-4.6v":                     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai"},
-	"glm-4.5v":                     {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "zai"},
-	"deepseek-v4-flash-vision-exp": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek"},
-	"sensenova-6.8-flash":          {Vision: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-	"sensenova-6.8-flash-lite":     {Vision: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-	"deepseek-v4-vision":           {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingEffortSupported: true},
-	"deepseek-v4.1-flash":          {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek"},
-	// Some gateways publish this model under the hyphenated id (dash instead
-	// of dot); without the row it fell through to the text-only `*deepseek-v4*`
-	// pattern and lost its vision and 1M window.
-	"deepseek-v4-1-flash":             {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek"},
-	"deepseek-flash":                  {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek"},
-	"muse-spark-1.2-contributor":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-	"muse-spark-1.3-contributor":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-	"muse-spark-1.2-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-	"muse-spark-1.3-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-	// OpenCode Free ids newer than the tables above (upstream #2690): without
-	// a row they fall through to text-only defaults and the client's
-	// reasoning_effort is stripped before it reaches the upstream. Modality
-	// and limit values are taken verbatim from upstream (models.dev).
-	"space-bunny-free":          {Vision: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 524288},
-	"space-bunny":               {Vision: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 524288},
-	"big-pickle":                {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 32000},
-	"exo-free":                  {Vision: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 131072},
-	"fledge-alpha-free":         {Vision: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 131072},
-	"longcat-2.0":               {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-	"longcat-2.0-free":          {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-	"longcat-2.5-preview-free":  {Vision: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-	"north-mini-code-free":      {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 256000, MaxOutput: 64000},
-	"ring-2.6-1t-free":          {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 262000, MaxOutput: 66000},
-	"x-preview-f-free":          {Vision: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-	"vision-model":              {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"},
-	"coder-model":               {Reasoning: true, Tools: true, ThinkingFormat: "qwen"},
-	"kimi-k3":                   {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
-	"k3":                        {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
-	"kimi-k3.1-pro":             {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
-	"kimi-for-coding":           {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
-	"kimi-for-coding-highspeed": {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
-	"kimi-k2.7-code":            {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
-	"kimi-k2.7-code-highspeed":  {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
-}
-
-// codexExtendedContextWindow is the context window the codex registry
-// publishes for the `[1m]` extended-context variants. The suffix is a 9router
-// catalog id, not a wire id — upstream resolves it to the base model through
-// `upstreamModelId` — so these entries carry their own window rather than
-// inheriting the base model's.
-const codexExtendedContextWindow = 872000
-
-// codexGpt56Caps builds the shared Codex capability block at a given context
-// window. Every codex model reports vision, reasoning, search and tools with
-// OpenAI-style reasoning_effort; only the window differs between families.
-func codexGpt56Caps(contextWindow int) Capabilities {
-	return Capabilities{
-		Vision: true, Reasoning: true, Search: true, Tools: true,
-		ThinkingFormat: "openai", ContextWindow: contextWindow, MaxOutput: 128000,
+func providerCapsTable(provider string) (map[string]Capabilities, bool) {
+	if pCaps, ok := providerCapabilities[provider]; ok {
+		return pCaps, true
 	}
-}
-
-// devinCLIGPTCaps is Devin CLI's own GPT declaration (upstream
-// DEVIN_CLI_GPT_CAPS): a 200k window even though the models are GPT-5.4/5.5.
-var devinCLIGPTCaps = Capabilities{
-	Vision: true, Reasoning: true, Search: true, Tools: true,
-	ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 128000,
-}
-
-// qoderCapabilities is the Qoder model capability table. The model ids are
-// opaque (dmodel, kmodel, qmodel_38max), so the name heuristics in the
-// pattern table match none of them — without this every Qoder model is
-// reported text-only and an image sent by a client is replaced by a
-// placeholder before it ever reaches the model. Context/output limits mirror
-// what /algo/api/v2/model/list reports.
-var qoderCapabilities = map[string]Capabilities{
-	// Tier aliases resolve to a variable target upstream; keep them text-only
-	// and on the default window rather than guessing.
-	"auto":      {ContextWindow: 200000, MaxOutput: 32768},
-	"efficient": {ContextWindow: 200000, MaxOutput: 32768},
-	"lite":      {ContextWindow: 200000, MaxOutput: 32768},
-	// Concrete ids read images back, so they are vision-capable.
-	"ultimate":      {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"performance":   {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	"qmodel_38max":  {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"qmodel_latest": {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	"qmodel":        {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	"qfmodel":       {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"kmodel_latest": {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	"kmodel":        {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	"gmodel":        {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"gfmodel":       {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"dmodel":        {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"dfmodel":       {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"mmodel":        {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	// Frontier reasoning pair; absent from many per-account catalogs, so they
-	// are routed through a static model_config.
-	"smodel": {Vision: true, Reasoning: true, ContextWindow: 180000, MaxOutput: 65536},
-	"cmodel": {Vision: true, Reasoning: true, ContextWindow: 180000, MaxOutput: 65536},
-}
-
-var providerCapabilities = map[string]map[string]Capabilities{
-	"qoder": qoderCapabilities,
-	// Qoder CN serves the identical model catalog from the CN gateway, so it
-	// shares the intl Qoder capability table verbatim.
-	"qoder-cn": qoderCapabilities,
-	// OpenCode Free (oc): the free lane's MiMo route is OpenRouter-backed and
-	// takes the plain OpenAI reasoning_effort enum verbatim ("none" really
-	// drops thinking). The global *mimo*v2.6* pattern describes Xiaomi's own
-	// API (DeepSeek-shaped thinking object, always on), which this lane
-	// ignores: thinking.type:disabled still streamed reasoning. Limits repeat
-	// the family pattern deliberately: the synced catalog carries no opencode
-	// limit delta for this id, so 1M/131k is what the lane already published.
-	"opencode": {
-		"mimo-v2.6-flash-free": {Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1048576, MaxOutput: 131072},
-		// The free lane's deepseek-v4.1-flash rejects prompts above ~330k tokens
-		// (upstream #5097); pin the published window so clients compact instead
-		// of hard-failing mid-session.
-		"deepseek-v4.1-flash-free": {Vision: true, Reasoning: true, ThinkingFormat: "deepseek", ContextWindow: 330000, MaxOutput: 128000},
-	},
-	"nvidia": {
-		"minimaxai/minimax-m2.7":        {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-		"minimaxai/minimax-m3":          {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-		"z-ai/glm-5.2":                  {Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"deepseek-ai/deepseek-v4-pro":   {Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"deepseek-ai/deepseek-v4-flash": {Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-	},
-	"codex": {
-		// Codex OAuth reports its own context windows (open-sse/providers/
-		// capabilities.js), which differ from both the OpenAI API's and the
-		// sibling GPT-5.6 models' — Sol is wider than Terra/Luna, and the [1m]
-		// variants are wider again.
-		"gpt-6-astra":            codexGpt56Caps(272000),
-		"gpt-6-sol":              codexGpt56Caps(272000),
-		"gpt-6-luna":             codexGpt56Caps(272000),
-		"gpt-6.1-sol":            codexGpt56Caps(272000),
-		"gpt-6-astra[1m]":        codexGpt56Caps(codexExtendedContextWindow),
-		"gpt-6-sol[1m]":          codexGpt56Caps(codexExtendedContextWindow),
-		"gpt-6-luna[1m]":         codexGpt56Caps(codexExtendedContextWindow),
-		"gpt-5.6-sol":            codexGpt56Caps(372000),
-		"gpt-5.6-sol[1m]":        codexGpt56Caps(codexExtendedContextWindow),
-		"gpt-5.6-sol-review":     codexGpt56Caps(372000),
-		"gpt-5.6-terra":          codexGpt56Caps(272000),
-		"gpt-5.6-terra[1m]":      codexGpt56Caps(codexExtendedContextWindow),
-		"gpt-5.6-terra-review":   codexGpt56Caps(272000),
-		"gpt-5.6-luna":           codexGpt56Caps(272000),
-		"gpt-5.6-luna[1m]":       codexGpt56Caps(codexExtendedContextWindow),
-		"gpt-5.6-luna-review":    codexGpt56Caps(272000),
-		"gpt-5.6-sol-image":      {ImageOutput: true, Tools: true},
-		"gpt-5.6-terra-image":    {ImageOutput: true, Tools: true},
-		"gpt-5.6-luna-image":     {ImageOutput: true, Tools: true},
-		"gpt-image-2.5":          {ImageOutput: true, Tools: true},
-		"gpt-image-2.5-flare":    {ImageOutput: true, Tools: true},
-		"gpt-image-2.5-sunburst": {ImageOutput: true, Tools: true},
-		"gpt-image-2":            {ImageOutput: true, Tools: true},
-		"gpt-image-1.5":          {ImageOutput: true, Tools: true},
-	},
-	// Catalog mirrors the codebuddy.cn product-config payload, snapshot
-	// 2026-09-30 (upstream #4614). ContextWindow AND MaxOutput are both
-	// declared on purpose: GetCapabilitiesDetailForModel only consults the
-	// models.dev catalog while both are zero, so setting one alone would
-	// silently disable the catalog lookup for these ids.
-	"codebuddy-cn": {
-		"glm-5.2":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1000000, MaxOutput: 131072},
-		"glm-5.1":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 48000},
-		"glm-5.0-turbo": {Reasoning: true, Tools: true},
-		"minimax-m3":    {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 524288},
-		"minimax-m2.7":  {Reasoning: true, Tools: true},
-		"kimi-k2.5":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 164000, MaxOutput: 32000},
-		// Upstream #4614 drops glm-5v-turbo / kimi-k2.7 / kimi-k2.6 from the
-		// published server list, and v0.5.99 keeps them dropped. They stay here
-		// on purpose: a saved combo or connection naming one of them is still
-		// routable here, and dropping the row would make a shipped model
-		// unroutable for no user-visible gain. The level divergence this
-		// causes is recorded in thinking_levels_fixture_test.go. The limits
-		// are the server's own figures.
-		"glm-5v-turbo":  {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 64000},
-		"kimi-k2.7":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 256000, MaxOutput: 32000},
-		"kimi-k2.6":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 256000, MaxOutput: 32000},
-		"hy3-preview":   {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 192000, MaxOutput: 64000},
-		"hy3":           {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 192000, MaxOutput: 64000},
-		"hy3-x":         {Vision: true, Reasoning: true, Tools: true},
-		"hy4-preview":   {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 64000},
-		"hy4-preview-x": {Vision: true, Reasoning: true, Tools: true},
-		"glm-5.3":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1000000, MaxOutput: 131072},
-		"glm-5.3-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1000000, MaxOutput: 131072},
-		"kimi-k3-1":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 1048576},
-		// contextWindow is the server's contextWindow.defaultLength (300000),
-		// NOT maxInputTokens: k2.8 publishes supportedLengths [300000, 1000000]
-		// and the gateway only serves 1M to callers who opt in, which this
-		// executor never does. Budgeting 1M here would let the capacity
-		// adapter plan against a window the model does not actually have.
-		"kimi-k2.8-preview":   {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 300000, MaxOutput: 131072},
-		"deepseek-v4-pro":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1000000, MaxOutput: 393216},
-		"deepseek-v4.1-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1000000, MaxOutput: 393216},
-		"deepseek-v4-flash":   {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 50000},
-		"deepseek-v3-2-volc":  {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false)},
-	},
-	"hcnsec": {
-		"auto":                     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"DeepSeek-V4-Flash":        {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"DeepSeek-V4-Pro":          {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"DeepSeek-V4.1-Flash":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"glm-5.3":                  {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-		"glm-5.3-flash":            {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 131072},
-		"MiMo-V2.6-Flash":          {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"MiniCPM-V-4.7-35B-A3B":    {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 262144, MaxOutput: 65536},
-		"MiniMax-M3.1-Flash":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"Qwen3-Embedding-8B":       {},
-		"Qwen3.8-27B":              {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 65536},
-		"Qwen3.8-Flash-Next":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 262144, MaxOutput: 65536},
-		"sensenova-6.8-flash":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"sensenova-6.8-flash-lite": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"sensenova-u1.5-lite":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"step-5-preview":           {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 64000},
-		"stepaudio-2.5-asr":        {},
-		"stepaudio-2.5-chat":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"stepaudio-2.5-realtime":   {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"stepaudio-2.5-tts":        {},
-	},
-	"poolside": {
-		"laguna-s-2.1":  {Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"laguna-xs-2.1": {Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-	},
-	// sensenova-intl serves the same OpenAI wire as the China lane; the 6.8 pair
-	// mirrors the sensenova rows above and u1.5-lite is the image-gen id served
-	// through the image lane (upstream registry/sensenova-intl.js, 14b27dc7).
-	"sensenova-intl": {
-		"sensenova-6.8-flash":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"sensenova-6.8-flash-lite": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-		"sensenova-u1.5-lite":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"},
-	},
-	// Devin CLI's registry declares 200k for these GPT variants; the generic
-	// gpt-5.4/5.5 rows now publish the 1.05M API window, so the gateway's own
-	// number has to be recorded here (upstream decolua/9router 89ffac5a).
-	"devin-cli": {
-		"gpt-5.4-high":   devinCLIGPTCaps,
-		"gpt-5.4-medium": devinCLIGPTCaps,
-		"gpt-5.4-low":    devinCLIGPTCaps,
-		"gpt-5.5-xhigh":  devinCLIGPTCaps,
-		"gpt-5.5-high":   devinCLIGPTCaps,
-		"gpt-5.5-medium": devinCLIGPTCaps,
-		"gpt-5.5-low":    devinCLIGPTCaps,
-	},
-	// MiniMax Code (mcode) credits lane — Anthropic messages on the mavis
-	// gateway, thinking as adaptive effort via output_config.effort
-	// (claude-adaptive). Limits are the static catalog magpie's minimax plugin
-	// ships; the M2.7 pair always thinks and takes no effort knob in MiniMax
-	// Code itself, hence thinkingCanDisable:false. Port of upstream
-	// decolua/9router open-sse/providers/capabilities.js.
-	"minimax-code": {
-		"MiniMax-M3.1-Flash-Preview": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 128000},
-		"MiniMax-M3":                 {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 512000, MaxOutput: 128000},
-		"MiniMax-M2.7":               {Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 128000},
-		"MiniMax-M2.7-highspeed":     {Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 128000},
-	},
-	// Zed's hosted Anthropic lane serves claude-haiku-5-5 with adaptive
-	// thinking. The global *claude*haiku* pattern emits the budget shape
-	// (thinking.type.enabled + budget_tokens), which Zed rejects with 400:
-	// `"thinking.type.enabled" is not supported for this model. Use
-	// "thinking.type.adaptive" and "output_config.effort"`. claude-adaptive
-	// emits exactly that pair, so the id is pinned here for the zed lane only
-	// — other lanes keep the budget shape for the same id. Port of upstream
-	// decolua/9router open-sse/providers/capabilities.js, which pins the same
-	// id for opencode-go; Zed routes this model through the same Anthropic
-	// backend. Limits follow the model, not the pattern: the Zed catalogue
-	// reports 1M context / 128k output, not the 200k/8192 the haiku substring
-	// table guesses.
-	"zed": {
-		"claude-haiku-5-5": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	},
-	// GitHub Copilot routes Claude to its Anthropic-native /v1/messages shim,
-	// which applies Anthropic's per-model thinking rules: claude-haiku-5.5 is
-	// adaptive-only there too, and the budget shape the global *claude*haiku*
-	// pattern sends comes back 400 "thinking.type.enabled" is not supported
-	// (live probe). Limits are stated because this override short-circuits the
-	// catalog overlay; they match the synced catalog's github entry. Port of
-	// upstream decolua/9router open-sse/providers/capabilities.js (8aef7480).
-	"github": {
-		"claude-haiku-5.5": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	},
-	// commandcode pins haiku-5-5 to the catalog values: the generic commandcode
-	// fallback (200000/8192 for every claude-haiku id) understates the real
-	// window — GET https://api.commandcode.ai/provider/v1/models reports
-	// context_length 1000000 for this id (claude-haiku-4-5-20251001 stays 200000,
-	// so the 1M is per-model, not gateway-wide) and maxOutput 128000. Thinking
-	// stays the lane's commandcode format with effort. Port of upstream
-	// decolua/9router open-sse/providers/capabilities.js (8aef7480).
-	"commandcode": {
-		"claude-haiku-5-5": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "commandcode", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 128000},
-	},
-}
-
-func init() {
-	kiroGpt56 := Capabilities{
-		Vision: true, Reasoning: true, Search: true, Tools: true,
-		ThinkingFormat: "openai", ThinkingCanDisable: new(true),
+	if canonical := ResolveAlias(provider); canonical != provider {
+		pCaps, ok := providerCapabilities[canonical]
+		return pCaps, ok
 	}
-	providerCapabilities["kiro"] = map[string]Capabilities{
-		"gpt-5.6-sol":                    kiroGpt56,
-		"gpt-5.6-terra":                  kiroGpt56,
-		"gpt-5.6-luna":                   kiroGpt56,
-		"gpt-5.6-sol-thinking":           kiroGpt56,
-		"gpt-5.6-terra-thinking":         kiroGpt56,
-		"gpt-5.6-luna-thinking":          kiroGpt56,
-		"gpt-5.6-sol-agentic":            kiroGpt56,
-		"gpt-5.6-terra-agentic":          kiroGpt56,
-		"gpt-5.6-luna-agentic":           kiroGpt56,
-		"gpt-5.6-sol-thinking-agentic":   kiroGpt56,
-		"gpt-5.6-terra-thinking-agentic": kiroGpt56,
-		"gpt-5.6-luna-thinking-agentic":  kiroGpt56,
-	}
-
-	providerCapabilities["ollama"] = map[string]Capabilities{
-		"deepseek-v4.1-flash:cloud": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek"},
-	}
-
-	// gemini-web overrides the generic `*gemini-3*` pattern row. The web surface
-	// and the API surface both answer `gemini-3*` requests, but they are not the
-	// same product, and the pattern row was written for the API. What the site's
-	// own composer offers is text, images and three thinking levels: no audio,
-	// no video, and no search toggle the executor can set. Declaring them
-	// would advertise controls that silently do nothing.
-	//
-	// Vision is set because the site's own composer accepts an image: the
-	// bytes go to Google's content-push service and the path it returns
-	// travels with the turn. That is the same attachment mechanism the
-	// reference bridge uses, and it was verified live against
-	// gemini.google.com on 2026-10-20.
-	//
-	// "gemini-level" is the site's own enum (low/medium/high) and it cannot be
-	// turned off: level 1 is thinking's own floor.
-	//
-	// Every catalogued name is listed, not only the versioned ones: a name that
-	// falls through to the generic `*gemini-3*` pattern row would advertise the
-	// API surface's search flag, which is the outcome this override exists to
-	// prevent.
-	geminiWebCaps := Capabilities{Vision: true, Tools: true, Reasoning: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}
-	// The Lite models do not think: the site's registry publishes no
-	// reasoning level for them, and their own names say so. Advertising a
-	// thinking level for a model that has none is the outcome the override
-	// exists to prevent.
-	geminiWebLiteCaps := Capabilities{Vision: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}
-	providerCapabilities["gemini-web"] = map[string]Capabilities{
-		"gemini-3.1-pro":        geminiWebCaps,
-		"gemini-3.7-flash":      geminiWebCaps,
-		"gemini-3.1-flash-lite": geminiWebLiteCaps,
-		"gemini-pro":            geminiWebCaps,
-		"gemini-flash":          geminiWebCaps,
-		"gemini-flash-lite":     geminiWebLiteCaps,
-		"gemini-argon":          geminiWebCaps,
-		"gemini-3-pro":          geminiWebCaps,
-		"gemini-4-argon":        geminiWebCaps,
-		"gemini-hydrogen":       geminiWebCaps,
-		"gemini-4-hydrogen":     geminiWebCaps,
-	}
-
-	providerCapabilities["opencode-go"] = map[string]Capabilities{
-		"glm-5.3-flash": {
-			Vision: true, VideoInput: true, PDF: true, Reasoning: true, Tools: true,
-			ThinkingFormat: "openai", ThinkingCanDisable: new(false),
-		},
-		// OpenCode Go's claude-haiku-5-5 rejects `thinking.type.enabled` — the shape
-		// the global *claude*haiku* pattern sends — with 400: `"thinking.type.enabled"
-		// is not supported for this model. Use "thinking.type.adaptive" and
-		// "output_config.effort"`. claude-adaptive emits exactly that pair, so the id
-		// is pinned here for this lane only. Limits follow the model, not the
-		// pattern: the upstream catalog reports 1M context / 128k output, and the
-		// provider override short-circuits the catalog overlay, so maxOutput must
-		// be stated here too. Port of upstream decolua/9router
-		// open-sse/providers/capabilities.js (opencode-go pin, 8aef7480).
-		"claude-haiku-5-5": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	}
-
-	providerCapabilities["nous"] = map[string]Capabilities{
-		"meituan/longcat-2.0:free":         {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 1048756, MaxOutput: 262144},
-		"meituan/longcat-2.5-preview:free": {Tools: true, Vision: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 1048576, MaxOutput: 131072},
-		"stepfun/step-5-preview:free":      {Tools: true, Vision: true, VideoInput: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 1000000, MaxOutput: 64000},
-		"upstage/solar-mini4:free":         {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 524288, MaxOutput: 131072},
-		"stepfun/step-3.7-flash:free":      {Tools: true, Vision: true, VideoInput: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 256000},
-		"poolside/laguna-s-2.1:free":       {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 131072},
-		"poolside/laguna-xs-2.1:free":      {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 32768},
-		"stealth/missingno":                {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 131072},
-	}
-
-	// `cx` is the alias codex publishes under, so it serves the same catalog
-	// upstream does (open-sse/providers/capabilities.js:
-	// PROVIDER_CAPABILITIES.cx = PROVIDER_CAPABILITIES.codex).
-	providerCapabilities["cx"] = providerCapabilities["codex"]
-
-	// The global mcode site serves the identical catalog, so it shares the
-	// table rather than restating it (upstream
-	// PROVIDER_CAPABILITIES["minimax-code-global"] = PROVIDER_CAPABILITIES["minimax-code"]).
-	providerCapabilities["minimax-code-global"] = providerCapabilities["minimax-code"]
-
-	// zcode: ZCode start-plan lane. The gateway accepts the Anthropic Messages
-	// wire with the same GLM models as the apikey lane; thinking follows the
-	// zai format (the executor already maps it).
-	providerCapabilities["zcode"] = map[string]Capabilities{
-		"glm-5.3":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
-		"glm-5.3-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
-	}
-	// DaoXE (daoxe) — OpenAI-compatible free tier
-	providerCapabilities["daoxe"] = map[string]Capabilities{
-		"gpt-4o":        {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
-		"gpt-4o-mini":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
-		"gpt-3.5-turbo": {Tools: true},
-	}
-
-	// Cloudflare AI (workers-ai). Mistral Small 3.1 and Kimi K2.6 are vision
-	// models: keep their image_url parts instead of flattening them to text.
-	// Cloudflare AI speaks the OpenAI wire format, so they take openai thinking.
-	// Kimi K2.6 uses the kimi thinking level set (levelMax) per the fixture.
-	providerCapabilities["cloudflare-ai"] = map[string]Capabilities{
-		"@cf/mistralai/mistral-small-3.1-24b-instruct": {Vision: true, Tools: true, ThinkingFormat: "openai"},
-		"@cf/moonshotai/kimi-k2.6":                     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi"},
-	}
-
-	// NaN.Builders (nanbuilders) — OpenAI-compatible free tier
-	providerCapabilities["nanbuilders"] = map[string]Capabilities{
-		"gpt-4o":        {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
-		"gpt-4o-mini":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
-		"gpt-3.5-turbo": {Tools: true},
-	}
-
-	// OpenAdapter (openadapter) — OpenAI-compatible free tier
-	providerCapabilities["openadapter"] = map[string]Capabilities{
-		"gpt-4o":        {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
-		"gpt-4o-mini":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 128000, MaxOutput: 16384},
-		"gpt-3.5-turbo": {Tools: true},
-	}
-
-	// Aliases share the same capabilities catalog
-	providerCapabilities["dx"] = providerCapabilities["daoxe"]
-	providerCapabilities["nan"] = providerCapabilities["nanbuilders"]
-	providerCapabilities["hc"] = providerCapabilities["hcnsec"]
-	providerCapabilities["oad"] = providerCapabilities["openadapter"]
-
-	initPatternIndex()
-}
-
-type patternCapability struct {
-	pattern string
-	caps    Capabilities
-	frags   []string
-}
-
-func initPatternIndex() {
-	for i := range patternCapabilities {
-		p := &patternCapabilities[i]
-		if p.frags != nil {
-			continue
-		}
-		lower := strings.ToLower(p.pattern)
-		for _, frag := range strings.Split(lower, "*") {
-			if frag != "" {
-				p.frags = append(p.frags, frag)
-			}
-		}
-	}
-}
-
-var patternCapabilities = []patternCapability{
-	// Ahead of the generic sonnet row: vendor-prefixed 5.x ids
-	// ("anthropic/claude-sonnet-5", "openrouter/claude-sonnet-5") have no exact
-	// entry, and budget thinking on them sends a token budget Anthropic no
-	// longer accepts.
-	{pattern: "*claude*sonnet-5*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*opus-5*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*opus-4.6*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*opus-4.7*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*opus-4.8*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*sonnet-4.6*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*sonnet-4.7*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive"}},
-	// Dashed ids (Bedrock `us.anthropic.claude-opus-4-7`) miss the dotted patterns above and
-	// would fall to *claude*opus-4* (budget), which Opus 4.7/4.8 reject with a 400.
-	{pattern: "*claude*opus-4-7*", caps: Capabilities{Vision: true, PDF: true, Reasoning: true, Search: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*opus-4-8*", caps: Capabilities{Vision: true, PDF: true, Reasoning: true, Search: true, ThinkingFormat: "claude-adaptive"}},
-	{pattern: "*claude*haiku*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-budget"}},
-	{pattern: "*claude*opus*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-budget"}},
-	{pattern: "*claude*sonnet*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-budget"}},
-	// Fable/Mythos: thinking is always on — `enabled`+budget_tokens and `disabled` both 400.
-	// Covers prefixed ids such as Bedrock `us.anthropic.claude-fable-5-1`.
-	{pattern: "*claude*fable*", caps: Capabilities{Vision: true, PDF: true, Reasoning: true, Search: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
-	{pattern: "*claude*mythos*", caps: Capabilities{Vision: true, PDF: true, Reasoning: true, Search: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
-	{pattern: "*claude-3*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*claude*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-budget"}},
-
-	{pattern: "*gemini*image*", caps: Capabilities{Vision: true, ImageOutput: true, Tools: true}},
-	// Gemini Omni is a reasoning model on the gemini-level wire with thinking
-	// always on. Absent this row the generic *gemini* fallback (Reasoning
-	// false) won, so GetThinkingLevels returned nil and the level never got
-	// clamped. MUST stay above *gemini-4* / *gemini-3.8* for the same reason
-	// as its patternThinking twin.
-	{pattern: "*gemini*omni*", caps: Capabilities{Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	// Gemini 4 (Argon): LOW/MEDIUM/HIGH only — no "minimal" tier, no
-	// thinkingBudget, and thinking cannot be disabled. Same row upstream's
-	// PATTERN_CAPABILITIES carries; without it "gemini-argon" matched nothing
-	// and every consumer fell through to the 128k/4096 floor. The bridge
-	// publishes the bare id "gemini-argon" as well as the "gemini-4-argon"
-	// alias, so both spellings have to hit this row.
-	{pattern: "*gemini*argon*", caps: Capabilities{Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	// Gemini 4 Hydrogen: LOW/MEDIUM/HIGH/XHIGH — adds an xhigh tier above Argon,
-	// thinking cannot be disabled. Same wire shape as Argon, higher ceiling.
-	{pattern: "*gemini*hydrogen*", caps: Capabilities{Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	{pattern: "*gemini-4*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	{pattern: "*gemini-3.8*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	{pattern: "*gemini-3.7*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	{pattern: "*gemini-3*pro*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	{pattern: "*gemini-3*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
-	{pattern: "*gemini-2.5*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-budget", ThinkingRange: &ThinkingRange{Min: 0, Max: 24576}}},
-	{pattern: "*gemini-2*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Search: true, Tools: true}},
-	{pattern: "*gemini*", caps: Capabilities{Vision: true, Search: true, Tools: true}},
-	{pattern: "*gemma*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*nanobanana*", caps: Capabilities{Vision: true, ImageOutput: true, Tools: true}},
-
-	// 1.05M is the API window for the whole gpt-6 family (astra, luna, sol alike).
-	// It used to carry one gateway's 272k truncation, so every other provider's
-	// gpt-6 models were published at 3.9x under their real window. A gateway
-	// that really truncates lower says so in its own row below.
-	{pattern: "*gpt-6*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1050000, MaxOutput: 128000}},
-	{pattern: "*gpt-5*image*", caps: Capabilities{ImageOutput: true, Tools: true}},
-	// gpt-5.4 is where the 1.05M window starts, but the mini and nano tiers
-	// stayed at 400k — first match wins, so those two have to be listed ahead of
-	// it. The image row has to be ahead of all of them: gpt-5.6-sol-image would
-	// otherwise match *gpt-5.6* and be published as a reasoning model, which is
-	// how seven image entries ended up offering thinking levels that upstream
-	// declares none for.
-	{pattern: "*gpt-5.4-mini*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 400000, MaxOutput: 128000}},
-	{pattern: "*gpt-5.4-nano*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 400000, MaxOutput: 128000}},
-	{pattern: "*gpt-5.4*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1050000, MaxOutput: 128000}},
-	{pattern: "*gpt-5.5*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1050000, MaxOutput: 128000}},
-	{pattern: "*gpt-5.6*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1050000, MaxOutput: 128000}},
-
-	{pattern: "*gpt-image*", caps: Capabilities{ImageOutput: true, Tools: true}},
-	{pattern: "*gpt-5*codex*", caps: Capabilities{Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*gpt-5*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*gpt-4o*", caps: Capabilities{Vision: true, Search: true, Tools: true}},
-	{pattern: "*gpt-4.1*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*gpt-4-turbo*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*gpt-4*", caps: Capabilities{Tools: true}},
-	{pattern: "*gpt-3.5*", caps: Capabilities{Tools: true}},
-	{pattern: "*gpt-oss*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*solar-pro*", caps: Capabilities{Reasoning: true, Tools: true}},
-
-	{pattern: "*o1-mini*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*o1*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*o3*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*o4*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-
-	{pattern: "*grok*image*", caps: Capabilities{ImageOutput: true, Tools: true}},
-	{pattern: "*grok-code*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	// Grok 4.7 needs its own row: without it the id falls to the *grok-4*
-	// catch-all and then to the token-limit table's 128000/4096 floor, and
-	// combos report the smallest member window. Upstream b0655314 probed the
-	// 500k limit on the Grok CLI proxy (476k prompt accepted, 614k rejected
-	// with "613738 tokens > 500000 tokens").
-	{pattern: "*grok-4.7*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 500000, MaxOutput: 500000}},
-	{pattern: "*grok-4.6*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*grok-4.5*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*grok-4*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*grok-3*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*grok*", caps: Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "openai"}},
-
-	{pattern: "*qwen*vl*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen*omni*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen*coder*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen*max*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen3.5*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen3.6*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen3.7*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen3.8*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true}},
-	{pattern: "*qwen*plus*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwen*235b*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-	{pattern: "*qwq*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "qwen", ThinkingCanDisable: new(false)}},
-	{pattern: "*qwen*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "qwen"}},
-
-	{pattern: "*kimi*k3*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)}},
-	{pattern: "*kimi*for-coding*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)}},
-	{pattern: "*kimi*k2.7*code*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)}},
-	{pattern: "*kimi*k2*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi"}},
-	{pattern: "*kimi*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "kimi"}},
-
-	// GLM-5.2/5.3 carry a 1M window; the `*glm-5*` catch-all below is 200k, so
-	// both versions need their own row (upstream #4544). The thinking
-	// disable rule is set on the pattern rather than only on the exact
-	// glm-5.3-flash entry above, so plain `glm-5.3` gets it too.
-	//
-	// glm-5.2 deliberately keeps no ThinkingCanDisable: the exact entry at
-	// line 178 already declares it false and that predates #4656. Upstream
-	// considers that entry probably wrong — z.ai's docs suggest 5.2 can
-	// disable thinking — but left it out of scope; don't "fix" it here.
-	{pattern: "*glm-5.3*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
-	{pattern: "*glm-5.2*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 128000}},
-	{pattern: "*glm-5*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai"}},
-	{pattern: "*glm-4.7*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai"}},
-	{pattern: "*glm-4*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai"}},
-	{pattern: "*glm*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai"}},
-	{pattern: "*z-ai*", caps: Capabilities{Reasoning: true, Tools: true}},
-	{pattern: "*zai*", caps: Capabilities{Reasoning: true, Tools: true}},
-
-	{pattern: "*deepseek-v4.*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingEffortSupported: true}},
-	{pattern: "*deepseek-v4*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingEffortSupported: true}},
-	{pattern: "*deepseek*flash*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true}},
-	{pattern: "*reasoner*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingCanDisable: new(false)}},
-	{pattern: "*deepseek-r*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingCanDisable: new(false)}},
-	{pattern: "*deepseek-chat*", caps: Capabilities{Tools: true}},
-	{pattern: "*deepseek*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "deepseek"}},
-
-	{pattern: "*minimax*image*", caps: Capabilities{ImageOutput: true, Tools: true}},
-	{pattern: "*minimax-m3*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "minimax"}},
-	{pattern: "*minimax-m2.7*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "minimax", ThinkingCanDisable: new(false)}},
-	{pattern: "*minimax-m2.5*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "minimax", ThinkingCanDisable: new(false)}},
-	{pattern: "*minimax*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "minimax", ThinkingCanDisable: new(false)}},
-
-	{pattern: "*mimo*v2.6*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingCanDisable: new(false)}},
-	{pattern: "*mimo*v2.5*", caps: Capabilities{Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingCanDisable: new(false)}},
-	{pattern: "*mimo*omni*", caps: Capabilities{Vision: true, AudioInput: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingCanDisable: new(false)}},
-	{pattern: "*mimo*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "deepseek", ThinkingCanDisable: new(false)}},
-
-	{pattern: "*llama-4*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*llama*", caps: Capabilities{Tools: true}},
-
-	{pattern: "*codestral*", caps: Capabilities{Tools: true}},
-	{pattern: "*devstral*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*mistral-large*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*mistral*", caps: Capabilities{Tools: true}},
-
-	{pattern: "*command-a-vision*", caps: Capabilities{Vision: true, Tools: true}},
-	{pattern: "*command*", caps: Capabilities{Tools: true}},
-
-	{pattern: "*sonar*", caps: Capabilities{Search: true, Tools: true}},
-	{pattern: "*pplx*", caps: Capabilities{Search: true, Tools: true}},
-	{pattern: "*perplexity*", caps: Capabilities{Search: true, Tools: true}},
-
-	{pattern: "*laguna-s-2.1*free*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*laguna-s-2.1*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*laguna*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-
-	{pattern: "*muse*spark*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai"}},
-	{pattern: "*hunyuan*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "hunyuan"}},
-	{pattern: "hy3*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "hunyuan"}},
-	{pattern: "*step-*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "step"}},
-	{pattern: "*nemotron*", caps: Capabilities{Reasoning: true, Tools: true}},
-	{pattern: "*ling-*", caps: Capabilities{Reasoning: true, Tools: true}},
-	{pattern: "*muse-spark*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true}},
-}
-
-func fragsMatch(p *patternCapability, lower string) bool {
-	for _, frag := range p.frags {
-		if !strings.Contains(lower, frag) {
-			return false
-		}
-	}
-	return true
-}
-
-// matchPattern checks if a string matches a glob pattern (only supports * as wildcard)
-func matchPattern(pattern, s string) bool {
-	matched, err := path.Match(strings.ToLower(pattern), strings.ToLower(s))
-	if err != nil {
-		return false
-	}
-	return matched
-}
-
-var (
-	tokenLimitsCacheMu  sync.RWMutex
-	tokenLimitsCache    = make(map[unique.Handle[string]][2]int)
-	tokenLimitsCacheMax = 20000
-)
-
-// GetModelTokenLimits returns the context window and maximum output tokens for a model.
-func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
-	key := unique.Make(model)
-	tokenLimitsCacheMu.RLock()
-	if cached, ok := tokenLimitsCache[key]; ok {
-		tokenLimitsCacheMu.RUnlock()
-		return cached[0], cached[1]
-	}
-	tokenLimitsCacheMu.RUnlock()
-	res := lookupModelTokenLimits(model)
-	tokenLimitsCacheMu.Lock()
-	if len(tokenLimitsCache) >= tokenLimitsCacheMax {
-		tokenLimitsCache = make(map[unique.Handle[string]][2]int, tokenLimitsCacheMax)
-	}
-	tokenLimitsCache[key] = res
-	tokenLimitsCacheMu.Unlock()
-	return res[0], res[1]
-}
-
-// providerTokenLimits holds per-provider limit declarations for gateways whose
-// figures differ from what the provider-blind substring table would guess.
-//
-// The substring table answers from the model name alone, so it has to pick one
-// number for every gateway serving that name. Where a gateway publishes its own
-// catalog — CodeBuddy declares 393216 output for deepseek-v4.1-flash — the
-// provider-qualified figure belongs here instead of in the shared table.
-//
-// Entries here are consulted by GetCapabilitiesDetailForModel before the
-// models.dev catalog and the substring table, and they carry limits only: the
-// capability flags and thinking shape still resolve through the normal chain,
-// which is why this is not expressed as a providerCapabilities row (those win
-// over patterns and would drag their thinking format along).
-var providerTokenLimits = map[string]map[string][2]int{
-	// CodeBuddy's product-config catalog, the same figures codebuddy-cn
-	// declares in providerCapabilities. codebuddy-intl serves the same ids
-	// but resolves its own thinking levels, so only the limits are shared.
-	"codebuddy-intl": {
-		"glm-5.2":             {1000000, 131072},
-		"glm-5.1":             {200000, 48000},
-		"glm-5.3":             {1000000, 131072},
-		"glm-5.3-flash":       {1000000, 131072},
-		"minimax-m3":          {512000, 524288},
-		"kimi-k2.5":           {164000, 32000},
-		"deepseek-v4-pro":     {1000000, 393216},
-		"deepseek-v4.1-flash": {1000000, 393216},
-	},
-}
-
-// lookupProviderTokenLimits returns the limits a provider declares for a model,
-// or (0, 0) when it declares none.
-func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput int) {
-	byModel, ok := providerTokenLimits[strings.ToLower(provider)]
-	if !ok {
-		return 0, 0
-	}
-	base := model
-	if _, after, found := strings.CutLast(model, "/"); found {
-		base = after
-	}
-	if limits, found := byModel[base]; found {
-		return limits[0], limits[1]
-	}
-	if limits, found := byModel[model]; found {
-		return limits[0], limits[1]
-	}
-	return 0, 0
-}
-
-func lookupModelTokenLimits(model string) [2]int {
-	m := strings.ToLower(model)
-
-	switch {
-	case strings.Contains(m, "gpt-5.4-mini") || strings.Contains(m, "gpt-5.4-nano"):
-		return [2]int{400000, 128000}
-	case strings.Contains(m, "gpt-5.4") || strings.Contains(m, "gpt-5.5") || strings.Contains(m, "gpt-5.6") || strings.Contains(m, "gpt-6"):
-		return [2]int{1050000, 128000}
-	case strings.Contains(m, "deepseek-v4.1-flash") || strings.Contains(m, "deepseek-v4-flash"):
-		return [2]int{1000000, 128000}
-	case strings.Contains(m, "gemini-1.5") || strings.Contains(m, "gemini-2.0") || strings.Contains(m, "gemini-2.5") || strings.Contains(m, "gemini-3") || strings.Contains(m, "gemini-4") || strings.Contains(m, "gemini-argon") || strings.Contains(m, "glm-5.3-flash"):
-		return [2]int{1048576, 65536}
-	case strings.Contains(m, "grok-4.7"):
-		return [2]int{500000, 500000}
-	case strings.Contains(m, "grok-4.5") || strings.Contains(m, "grok-4.6"):
-		return [2]int{524288, 32768}
-	case strings.Contains(m, "claude-3") || strings.Contains(m, "claude-sonnet") || strings.Contains(m, "claude-opus") || strings.Contains(m, "claude-haiku"):
-		return [2]int{200000, 8192}
-	case strings.Contains(m, "gpt-4o") || strings.Contains(m, "gpt-4-turbo") || strings.Contains(m, "gpt-4.1") || strings.Contains(m, "gpt-5"):
-		return [2]int{128000, 16384}
-	case strings.Contains(m, "solar-pro") || strings.Contains(m, "longcat"):
-		return [2]int{200000, 32000}
-	case strings.Contains(m, "o1") || strings.Contains(m, "o3"):
-		return [2]int{200000, 100000}
-	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi"):
-		return [2]int{131072, 8192}
-	// MiMo V2.5/V2.6 declare 1M/128k upstream (*mimo*v2.5*, *mimo*v2.6*); the
-	// generic `*mimo*` row stays at 262144/131072, so only the numbered
-	// families belong here.
-	case strings.Contains(m, "mimo-v2.6") || strings.Contains(m, "mimo-v2.5"):
-		return [2]int{1048576, 131072}
-	default:
-		return [2]int{128000, 4096}
-	}
+	return nil, false
 }
 
 // GetCapabilitiesForModel resolves capabilities using the fallback chain.
@@ -1142,19 +121,20 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// model is declared on. It must not inherit the /alpha/generate block below,
 	// whose single-lane assumptions (1M window for everything, the CLI thinking
 	// writer) are exactly what this provider exists to correct.
+	if isCommandCodeGoProvider(provider) {
+		res := commandCodeGoCapabilities(model)
+		storeCapsCache(key, res)
+		return res
+	}
 	if isCommandCodeGoatProvider(provider) {
 		res := commandCodeGoatCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 
 	if isCommandCodeProvider(provider) {
 		res := commandCodeCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 
@@ -1163,7 +143,7 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	resolved := false
 
 	if provider != "" {
-		if pCaps, ok := providerCapabilities[provider]; ok {
+		if pCaps, ok := providerCapsTable(provider); ok {
 			if caps, ok := pCaps[model]; ok {
 				res = mergeCapabilities(DefaultCapabilities, caps)
 				resolved = true
@@ -1244,8 +224,7 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// node never has (no registry entry, no alias), so the reported case —
 	// studio/gemini-3.8-flash-tts on an operator-defined node — is reachable
 	// by name only. The same gap hits a builtin that carries a TTS id without
-	// declaring its kind (vertex, ag) and the eight mimo pairs on
-	// xiaomi-tokenplan / xmtp.
+	// declaring its kind (vertex, ag).
 	//
 	// The kind check is kept as a fallback for a classified id whose name
 	// carries no signal at all. Removing it breaks no test today, so it is
@@ -1261,11 +240,59 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 		res.AudioOutput = true
 	}
 
-	capsCacheMu.Lock()
-	capsCache[key] = res
-	capsCacheMu.Unlock()
+	// An embedding footprint takes no function declarations: upstream maps the
+	// embedding service kind to tools:false (SERVICE_KIND_CAPABILITIES) and
+	// serves it on /v1/embeddings alone. Once an omitted Tools flag inherits
+	// the default through the merge, the kind is the only honest "no tools"
+	// verdict left for these ids, and require_parameters fails closed on it.
+	if res.Tools && GetProviderModelKind(provider, model) == "embedding" {
+		res.Tools = false
+	}
+
+	// The operator's pinned fields win over every detection level above. This
+	// is the last word because the sparse override means "I know this endpoint
+	// better than the tables do", so it has to outrank even the name heuristic
+	// and the TTS rule.
+	LookupModelCapsOverride(provider, model).applyToCapabilities(&res)
+
+	storeCapsCache(key, res)
 
 	return res
+}
+
+// ExplicitToolSupport reports whether the static registry explicitly declares
+// Tools:true for provider/model. Unlike GetCapabilitiesForModel it does not
+// inherit DefaultCapabilities.Tools — which is true for every unknown model —
+// so callers can distinguish "declared tool-capable" from "not declared".
+// Custom overrides and dynamic catalog modalities are intentionally ignored:
+// neither can turn tool support on, and a provider-specific request filter
+// must not be widened by an unrelated modalities refresh.
+func ExplicitToolSupport(provider, model string) bool {
+	if provider == "" || model == "" {
+		return false
+	}
+	caps, ok := providerCapsTable(provider)
+	if !ok {
+		return false
+	}
+	if c, ok := caps[model]; ok {
+		return c.Tools
+	}
+	if _, after, ok := strings.CutLast(model, "/"); ok {
+		if c, ok := caps[after]; ok {
+			return c.Tools
+		}
+	}
+	return false
+}
+
+func explicitBool(b bool) *bool { return &b }
+
+func toolsAfterMerge(baseTools bool, overlay Capabilities) bool {
+	if overlay.ToolsDeclared != nil {
+		return *overlay.ToolsDeclared
+	}
+	return baseTools || overlay.Tools
 }
 
 func mergeCapabilities(base, overlay Capabilities) Capabilities {
@@ -1290,16 +317,6 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 	if overlay.Search {
 		base.Search = true
 	}
-	if !overlay.Tools {
-		// if specifically disabled (Tools is true by default usually, but we check if we need to turn it off)
-		// Wait, the merge logic in JS is { ...DEFAULT, ...caps }.
-		// So if overlay sets tools: false, it should be false.
-		// In Go, bool zero value is false. So we can't tell if overlay didn't set it, or set it to false.
-		// However, in our hardcoded maps above, I explicitly included Tools: true for all that have it,
-		// and we can assume any overlay boolean that is `false` is meant to be false if it differs from default.
-		// Actually, to make it simple, let's just use the overlay if it has truthy values, except Tools which we default to true.
-		// Let's just do a naive merge.
-	}
 	// For Go, since we define complete Capabilities structs in the maps with Tools: true where needed:
 	res := Capabilities{
 		Vision:      base.Vision || overlay.Vision,
@@ -1309,14 +326,24 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 		ImageOutput: base.ImageOutput || overlay.ImageOutput,
 		AudioOutput: base.AudioOutput || overlay.AudioOutput,
 		Search:      base.Search || overlay.Search,
-		Tools:       overlay.Tools, // We made sure to set Tools:true in all overlays where it applies. If it's omitted, it becomes false. Wait, DefaultCapabilities has Tools=true. Let's make sure our maps above have Tools:true for everything except gpt-image-1.
-		Reasoning:   base.Reasoning || overlay.Reasoning,
+		// A capability table's plain bool cannot distinguish an omitted
+		// `Tools:false` from a declaration that says nothing about tools.
+		// Merge the default through, matching the JS spread
+		// `{...DEFAULT, ...caps}`: an omitted flag keeps the default's tool
+		// support instead of silently publishing a chat model as text-only.
+		// A row that really declares "no tools" sets ToolsDeclared, which is
+		// how an image-only model keeps the false upstream publishes for it.
+		Tools:         toolsAfterMerge(base.Tools, overlay),
+		ToolsDeclared: overlay.ToolsDeclared,
+		Reasoning:     base.Reasoning || overlay.Reasoning,
 		// Thinking is a declaration, not a flag: an overlay that names no
 		// thinking format says nothing about thinking and must not clear the
 		// base ThinkingCanDisable=true. The whole block is taken from the
 		// overlay as soon as it declares a format, mirroring the JS spread
 		// where an absent key keeps the default.
 		ThinkingCanDisable: base.ThinkingCanDisable,
+		ThinkingOffType:    base.ThinkingOffType,
+		ForcedToolChoice:   base.ForcedToolChoice,
 		// Limits are a declaration, not a flag: an overlay naming no
 		// contextWindow/maxOutput says nothing about them, so the base's
 		// numbers survive. Without this, every provider and exact-model row
@@ -1328,8 +355,13 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 	if overlay.ThinkingFormat != "" {
 		res.ThinkingFormat = overlay.ThinkingFormat
 		res.ThinkingCanDisable = overlay.ThinkingCanDisable
+		res.ThinkingOffType = overlay.ThinkingOffType
 		res.ThinkingRange = overlay.ThinkingRange
 		res.ThinkingEffortSupported = overlay.ThinkingEffortSupported
+		res.ForcedToolChoice = overlay.ForcedToolChoice
+	}
+	if overlay.ForcedToolChoice != nil {
+		res.ForcedToolChoice = overlay.ForcedToolChoice
 	}
 	if overlay.ContextWindow != 0 {
 		res.ContextWindow = overlay.ContextWindow
@@ -1344,230 +376,3 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 // clients in /v1/models (upstream getCapabilitiesForModel: vision, pdf,
 // audioInput, videoInput, imageOutput, audioOutput, search, tools, reasoning,
 // thinkingFormat, thinkingCanDisable, thinkingRange, contextWindow, maxOutput).
-type CapabilitiesDetail struct {
-	Vision                  bool    `json:"vision"`
-	PDF                     bool    `json:"pdf"`
-	AudioInput              bool    `json:"audioInput"`
-	VideoInput              bool    `json:"videoInput"`
-	ImageOutput             bool    `json:"imageOutput"`
-	AudioOutput             bool    `json:"audioOutput"`
-	Search                  bool    `json:"search"`
-	Tools                   bool    `json:"tools"`
-	Reasoning               bool    `json:"reasoning"`
-	Jailbreak               bool    `json:"jailbreak"`
-	ThinkingFormat          *string `json:"thinkingFormat"`
-	ThinkingCanDisable      bool    `json:"thinkingCanDisable"`
-	ThinkingRange           any     `json:"thinkingRange"`
-	ThinkingEffortSupported bool    `json:"thinkingEffortSupported"`
-	ContextWindow           int     `json:"contextWindow,omitempty"`
-	MaxOutput               int     `json:"maxOutput,omitempty"`
-}
-
-// ComboCapabilities is the aggregated block upstream publishes for a combo
-// (aggregateComboCapabilities). It is deliberately a different type: the union
-// drops thinkingEffortSupported, booleans fold with `some` — except tools, which
-// requires *every* leaf to support it — the thinking fields come from the first
-// leaf, the context window is the narrowest leaf and maxOutput the narrowest
-// positive leaf (zero/unbounded never wins unless every leaf is unbounded).
-type ComboCapabilities struct {
-	Vision             bool    `json:"vision"`
-	PDF                bool    `json:"pdf"`
-	AudioInput         bool    `json:"audioInput"`
-	VideoInput         bool    `json:"videoInput"`
-	ImageOutput        bool    `json:"imageOutput"`
-	AudioOutput        bool    `json:"audioOutput"`
-	Search             bool    `json:"search"`
-	Tools              bool    `json:"tools"`
-	Reasoning          bool    `json:"reasoning"`
-	ThinkingFormat     *string `json:"thinkingFormat"`
-	ThinkingCanDisable bool    `json:"thinkingCanDisable"`
-	ThinkingRange      any     `json:"thinkingRange"`
-	ContextWindow      int     `json:"contextWindow"`
-	MaxOutput          int     `json:"maxOutput"`
-}
-
-// AggregateComboCapabilities folds leaf capability blocks with upstream's exact
-// rules. An empty list yields no aggregate.
-func AggregateComboCapabilities(leaves []CapabilitiesDetail) (ComboCapabilities, bool) {
-	if len(leaves) == 0 {
-		return ComboCapabilities{}, false
-	}
-	first := leaves[0]
-	merged := ComboCapabilities{
-		Reasoning:          first.Reasoning,
-		ThinkingFormat:     first.ThinkingFormat,
-		ThinkingCanDisable: first.ThinkingCanDisable,
-		ThinkingRange:      first.ThinkingRange,
-		ContextWindow:      first.ContextWindow,
-		MaxOutput:          first.MaxOutput,
-		Tools:              true,
-	}
-	for _, leaf := range leaves {
-		merged.Vision = merged.Vision || leaf.Vision
-		merged.PDF = merged.PDF || leaf.PDF
-		merged.AudioInput = merged.AudioInput || leaf.AudioInput
-		merged.VideoInput = merged.VideoInput || leaf.VideoInput
-		merged.ImageOutput = merged.ImageOutput || leaf.ImageOutput
-		merged.AudioOutput = merged.AudioOutput || leaf.AudioOutput
-		merged.Search = merged.Search || leaf.Search
-		merged.Tools = merged.Tools && leaf.Tools
-		if leaf.ContextWindow > 0 && (merged.ContextWindow == 0 || leaf.ContextWindow < merged.ContextWindow) {
-			merged.ContextWindow = leaf.ContextWindow
-		}
-		if leaf.MaxOutput > 0 && (merged.MaxOutput == 0 || leaf.MaxOutput < merged.MaxOutput) {
-			merged.MaxOutput = leaf.MaxOutput
-		}
-	}
-	return merged, true
-}
-
-// GetCapabilitiesDetailForModel returns the full JSON-serializable capabilities
-// map for /v1/models, matching upstream's key set and its
-// context_length / max_completion_tokens mirrors.
-func GetCapabilitiesDetailForModel(provider, model string) CapabilitiesDetail {
-	caps := GetCapabilitiesForModel(provider, model)
-	// Each level only fills what is still unset, so a source that declares
-	// just one of the two numbers does not block the next level from
-	// answering the other. Order is most specific first:
-	//
-	//   1. a custom row that declares contextWindow/maxOutput — the operator's
-	//      own declaration for this exact endpoint,
-	//   2. a provider-qualified limit declaration (providerTokenLimits),
-	//   3. a provider entry that declares its own limits (CommandCode, the
-	//      codebuddy catalogs) — the gateway's own number,
-	//   4. the models.dev-synced catalog keyed by provider + model — the
-	//      authoritative per-gateway figure,
-	//   5. whatever GetCapabilitiesForModel already resolved, which past this
-	//      point can only be a pattern-table guess,
-	//   6. the substring table,
-	//   7. the 128k floor.
-	//
-	// The catalog has to outrank the pattern table even when the pattern
-	// already filled ContextWindow: `*glm-5.3*` hardcodes 1000000/128000, but
-	// OpenCode's free tier serves the same weights with a 200000/32000 window.
-	// Letting the pattern win published 1M for a 200k endpoint, so clients
-	// budgeted five times the context the gateway would actually accept.
-	var cw, maxOut int
-	fill := func(c, m int) {
-		if cw == 0 && c > 0 {
-			cw = c
-		}
-		if maxOut == 0 && m > 0 {
-			maxOut = m
-		}
-	}
-
-	if custom, ok := lookupCustomModelCaps(provider, model); ok {
-		fill(custom.ContextWindow, custom.MaxOutput)
-	}
-	if c, m := lookupProviderTokenLimits(provider, model); c > 0 || m > 0 {
-		fill(c, m)
-	}
-	if pCaps, ok := providerCapabilities[provider]; ok {
-		baseModel := model
-		if _, after, found := strings.CutLast(model, "/"); found {
-			baseModel = after
-		}
-		if c, found := pCaps[model]; found {
-			fill(c.ContextWindow, c.MaxOutput)
-		} else if c, found := pCaps[baseModel]; found {
-			fill(c.ContextWindow, c.MaxOutput)
-		}
-	}
-	if c, m := GetCatalogLimits(provider, model); c > 0 || m > 0 {
-		fill(c, m)
-	}
-	fill(caps.ContextWindow, caps.MaxOutput)
-	if c, m := GetModelTokenLimits(model); c > 0 || m > 0 {
-		fill(c, m)
-	}
-	if c, m := GetModelTokenLimits(provider + "/" + model); c > 0 || m > 0 {
-		fill(c, m)
-	}
-	if cw == 0 {
-		cw = 128000
-	}
-	var thinkingFormat *string
-	if caps.ThinkingFormat != "" {
-		f := caps.ThinkingFormat
-		thinkingFormat = &f
-	}
-	var thinkingRange any
-	if caps.ThinkingRange != nil {
-		thinkingRange = caps.ThinkingRange
-	}
-	return CapabilitiesDetail{
-		Vision:                  caps.Vision,
-		PDF:                     caps.PDF,
-		AudioInput:              caps.AudioInput,
-		VideoInput:              caps.VideoInput,
-		ImageOutput:             caps.ImageOutput,
-		AudioOutput:             caps.AudioOutput,
-		Search:                  caps.Search,
-		Tools:                   caps.Tools,
-		Reasoning:               caps.Reasoning,
-		Jailbreak:               caps.Jailbreak || IsJailbreakModel(model),
-		ThinkingFormat:          thinkingFormat,
-		ThinkingCanDisable:      caps.CanDisableThinking(),
-		ThinkingRange:           thinkingRange,
-		ThinkingEffortSupported: caps.ThinkingEffortSupported,
-		ContextWindow:           cw,
-		MaxOutput:               maxOut,
-	}
-}
-
-// lookupCustomModelCaps resolves a custom model row by its exact id first and
-// by its bare id second, mirroring the two-key shape SetCustomModelCaps writes.
-func lookupCustomModelCaps(provider, model string) (Capabilities, bool) {
-	if caps, ok := GetCustomModelCaps(provider, model); ok {
-		return caps, true
-	}
-	if _, after, ok := strings.CutLast(model, "/"); ok {
-		return GetCustomModelCaps(provider, after)
-	}
-	return Capabilities{}, false
-}
-
-// applyCustomCaps merges a custom model's saved block. Every modality flag is
-// additive, the same way the synced catalog overlay is: a custom row can only
-// turn a capability on, never off. The token limits are the exception — they
-// are a declaration, so a declared number replaces whatever the substring
-// table guessed, and zero means "not declared" and leaves the table alone.
-func applyCustomCaps(dst *Capabilities, custom Capabilities) {
-	if custom.Vision {
-		dst.Vision = true
-	}
-	if custom.PDF {
-		dst.PDF = true
-	}
-	if custom.AudioInput {
-		dst.AudioInput = true
-	}
-	if custom.VideoInput {
-		dst.VideoInput = true
-	}
-	if custom.ImageOutput {
-		dst.ImageOutput = true
-	}
-	if custom.AudioOutput {
-		dst.AudioOutput = true
-	}
-	if custom.Search {
-		dst.Search = true
-	}
-	if custom.Tools {
-		dst.Tools = true
-	}
-	if custom.Reasoning {
-		dst.Reasoning = true
-	}
-	if custom.Jailbreak {
-		dst.Jailbreak = true
-	}
-	if custom.ContextWindow != 0 {
-		dst.ContextWindow = custom.ContextWindow
-	}
-	if custom.MaxOutput != 0 {
-		dst.MaxOutput = custom.MaxOutput
-	}
-}

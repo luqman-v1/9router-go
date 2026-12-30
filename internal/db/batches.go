@@ -116,14 +116,16 @@ func (r *Repo) ListBatches(ctx context.Context, filter BatchFilter) ([]*Batch, e
 
 	if filter.After != "" {
 		if whereAdded {
-			query += " AND id > ?"
+			query += " AND id < ?"
 		} else {
-			query += " WHERE id > ?"
+			query += " WHERE id < ?"
 		}
 		args = append(args, filter.After)
 	}
 
-	query += " ORDER BY created_at DESC"
+	// id DESC ties batches created in the same second, so the newest-first
+	// walk is deterministic and the `id < ?` cursor cannot skip a row.
+	query += " ORDER BY created_at DESC, id DESC"
 
 	if filter.Limit > 0 {
 		query += " LIMIT ?"
@@ -202,7 +204,7 @@ func (r *Repo) CancelBatch(ctx context.Context, id string) error {
 		return fmt.Errorf("CancelBatch rows: %w", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("CancelBatch: batch not found or not cancellable")
+		return fmt.Errorf("CancelBatch: %w", ErrBatchNotFound)
 	}
 	return nil
 }

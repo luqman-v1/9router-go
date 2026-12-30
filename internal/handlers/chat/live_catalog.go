@@ -2,24 +2,15 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	json "encoding/json/v2"
 
-	"github.com/google/uuid"
-	"golang.org/x/sync/singleflight"
-
-	"9router/proxy/internal/constants"
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
-	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -35,14 +26,8 @@ import (
 
 const (
 	liveCatalogTTL       = 5 * time.Minute
-	liveCatalogNegTTL    = 60 * time.Second
 	liveCatalogFastHTTP  = 10 * time.Second
 	kiroCatalogHTTP      = 30 * time.Second
-	kiroRuntimeSDKVer    = "1.0.0"
-	kiroAgentOS          = "windows"
-	kiroAgentOSVersion   = "10.0.26200"
-	kiroNodeVersion      = "22.21.1"
-	kiroIDEVersion       = "0.10.32"
 	kiroDefaultRegion    = "us-east-1"
 	kiroDefaultContext   = 200_000
 	grokCLIBaseURL       = "https://cli-chat-proxy.grok.com/v1"
@@ -54,7 +39,6 @@ const (
 	grokCLIDefaultMaxOut = 64_000
 )
 
-// Endpoints are variables so tests can point the resolvers at a local server.
 var (
 	kiroCatalogBaseURL = "https://q.%s.amazonaws.com"
 	grokCLICatalogURL  = grokCLIBaseURL + "/models"
@@ -86,11 +70,19 @@ type LiveModel struct {
 	ContextLength int
 	MaxOutput     int
 	Capabilities  *LiveCapabilities
+	// CompletionChat is Mistral's capabilities.completion_chat flag. Nil means
+	// the feed did not state one; false marks an embedding/OCR/speech model
+	// that must not appear in the Vibe chat catalog.
+	CompletionChat *bool
 	// LimitsAuthoritative marks a catalogue whose ContextLength/MaxOutput are
 	// the provider's own numbers for this exact model, not a best guess. They
 	// then outrank the static substring table, which only knows model families
 	// and would otherwise report a neighbouring model's window.
 	LimitsAuthoritative bool
+	// Formats is the lane contract the feed itself declared for this model
+	// (OpenCode's api + recommended_api). Nil means the feed stated no lane,
+	// so routing keeps the static tables.
+	Formats *providers.ModelFormats
 }
 
 type liveCatalogEntry struct {
@@ -103,16 +95,8 @@ var liveCatalogStore = struct {
 	entries map[string]liveCatalogEntry
 }{entries: make(map[string]liveCatalogEntry)}
 
-// liveCatalogFlight collapses concurrent discoveries for the same credential
-// into one upstream call. Without it, N clients hitting /v1/models while the
-// cache is cold would each fan out to the provider API (kiro, grok-cli, custom
-// node) before the first result populates the cache.
-var liveCatalogFlight singleflight.Group
-
-// pinnedEnabledModels reports whether the operator pinned a model list on the
-// connection. Such a connection already publishes exactly that list, so a live
-// catalog cannot add anything — and fetching it once per combo leaf is what made
-// /v1/models take minutes at thousands of connections.
+// pinnedEnabledModels adopts upstream #782: a connection with a pinned model
+// list already publishes exactly that list, so a live catalog adds nothing.
 func pinnedEnabledModels(cd *shared.ConnectionData) bool {
 	if cd == nil || cd.ProviderSpecificData == nil {
 		return false
@@ -126,9 +110,43 @@ func pinnedEnabledModels(cd *shared.ConnectionData) bool {
 	return false
 }
 
-// resolveLiveCatalog returns the live catalog for a provider connection, or nil
-// when the provider has no live resolver or discovery failed. Callers fall back
-// to the static registry, exactly like upstream's `live?.models?.length` guard.
+func (h *ChatHandler) PrewarmLiveCatalogs(ctx context.Context) {
+	if h == nil || h.Repo == nil || ctx == nil {
+		return
+	}
+	conns, err := h.Repo.GetProviderConnections("", false)
+	if err != nil {
+		return
+	}
+	for _, conn := range conns {
+		if conn == nil || conn.IsActive == 0 {
+			continue
+		}
+		var connData shared.ConnectionData
+		if conn.Data != "" {
+			_ = json.Unmarshal([]byte(conn.Data), &connData)
+		}
+		h.resolveLiveCatalog(ctx, conn, &connData, conn.Provider)
+	}
+}
+
+// resolveLiveCatalog returns the live catalog for a provider connection from
+// the cache layers ONLY — the in-memory store, then the KV copy written by the
+// last refresh (dashboard sync or the daily background job). It NEVER fetches:
+// a slow or dead provider must not stall /v1/models, which previously waited
+// out the full 30s kiro timeout on every request after the 5-minute cache
+// expired. A provider whose catalog has never been refreshed falls back to
+// the static registry in the caller.
+//
+// Deliberate divergence from upstream (LIVE_MODEL_RESOLVERS in
+// src/app/api/v1/models/route.js), which fetches in the request path: this
+// build moves discovery to POST /api/models/live-catalog/refresh and
+// StartBackgroundLiveCatalogRefresh.
+//
+// pinnedEnabledModels reports whether the operator pinned a model list on the
+// connection. Pinned connections (upstream d329f9f4) already publish exactly
+// that list, so a live catalog cannot add anything — the read path skips them
+// here and the refresh sweep never calls their upstream.
 func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, providerID string) []LiveModel {
 	if conn == nil || connData == nil {
 		return nil
@@ -136,45 +154,14 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 	if pinnedEnabledModels(connData) {
 		return nil
 	}
+	if !hasLiveCatalogResolver(providerID) {
+		return nil
+	}
 	accessToken := connData.AccessToken
 	if accessToken == "" {
 		accessToken = connData.APIKey
 	}
-	if accessToken == "" {
-		return nil
-	}
-
-	var fetch func(context.Context, string) []LiveModel
-	switch {
-	case providerID == "kiro":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchKiroLiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "grok-cli":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchGrokCLILiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "zed":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchZedLiveCatalog(ctx, conn, connData, token)
-		}
-	case providers.ResolveAlias(providerID) == commandcodeCatalogProvider:
-		// The CLI feed, not the public /v1/models list: only it carries the
-		// per-model `hidden` flag and the windows the provider enforces.
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchCommandcodeLiveCatalog(ctx, conn, token)
-		}
-	case isCompatibleProviderID(providerID):
-		// Upstream fetchCompatibleModelIds: custom nodes publish whatever their
-		// own /models endpoint reports.
-		fetch = func(ctx context.Context, _ string) []LiveModel {
-			return h.fetchCompatibleNodeModels(ctx, conn, connData, providerID)
-		}
-	case providerID == "anthropic":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchAnthropicLiveCatalog(ctx, conn, connData, token)
-		}
-	default:
+	if accessToken == "" && providerID != "opencode" && providerID != "oc" {
 		return nil
 	}
 
@@ -182,46 +169,16 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 	if cached, ok := liveCatalogCached(cacheKey); ok {
 		return cached
 	}
-
-	// One upstream call per credential even when many requests race a cold
-	// cache: the losers wait for the winner's result instead of each fanning
-	// out to the provider API.
-	result, err, _ := liveCatalogFlight.Do(cacheKey, func() (any, error) {
-		if cached, ok := liveCatalogCached(cacheKey); ok {
-			return cached, nil
-		}
-		// The flight is shared across callers, so the work inside it must not
-		// inherit the leader's cancellation: one client disconnecting would
-		// otherwise cancel the fetch for every waiter, and an empty result
-		// caches nothing, so the next dashboard poll repeats the whole call.
-		// Detaching leaves each fetch's own liveCatalogFastHTTP timeout as the
-		// only bound on the request.
-		flightCtx := context.WithoutCancel(ctx)
-		discovered := fetch(flightCtx, accessToken)
-		if len(discovered) == 0 && liveCatalogRefreshToken(conn) != "" {
-			// Upstream refreshes the credential on 401/403 and retries once.
-			if refreshed, _, rErr := h.forceRefreshOAuthToken(conn.ID); rErr == nil && refreshed != "" {
-				discovered = fetch(flightCtx, refreshed)
-			} else if rErr != nil {
-				log.Warn("models", "live catalog token refresh failed", "provider", providerID, "conn", conn.ID, "error", rErr)
-			}
-		}
-		if len(discovered) == 0 {
-			// Negative cache: a provider whose catalog endpoint times out used to be
-			// re-fetched by every combo leaf (liveCapabilityLeaf) because nothing was
-			// stored for a failure. At thousands of connections that turned
-			// /v1/models into minutes of sequential 10s timeouts.
-			liveCatalogStoreNegative(cacheKey)
-			return nil, nil
-		}
-		liveCatalogStoreModels(cacheKey, discovered)
-		return discovered, nil
-	})
-	if err != nil || result == nil {
+	persisted := h.loadPersistedLiveCatalog(providerID, conn.ID, conn, connData)
+	if len(persisted) == 0 {
 		return nil
 	}
-	discovered, _ := result.([]LiveModel)
-	return discovered
+	liveCatalogStoreModels(cacheKey, persisted)
+	// Upstream publishes formats/token limits from live discovery at store
+	// time; keep that feature under the cache-only divergence.
+	publishLiveModelFormats(providerID, persisted)
+	publishLiveTokenLimits(providerID, persisted)
+	return persisted
 }
 
 func liveCatalogKey(providerID string, conn *models.ProviderConnection, connData *shared.ConnectionData) string {
@@ -239,8 +196,6 @@ func liveCatalogKey(providerID string, conn *models.ProviderConnection, connData
 	return seed
 }
 
-// liveCatalogRefreshToken reads the OAuth refresh token straight from the
-// connection blob — ConnectionData only carries the access token.
 func liveCatalogRefreshToken(conn *models.ProviderConnection) string {
 	if conn == nil || conn.Data == "" {
 		return ""
@@ -269,14 +224,91 @@ func liveCatalogStoreModels(key string, discovered []LiveModel) {
 	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogTTL), models: discovered}
 }
 
-func liveCatalogStoreNegative(key string) {
-	liveCatalogStore.mu.Lock()
-	defer liveCatalogStore.mu.Unlock()
-	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogNegTTL)}
+func liveCatalogStale(key string) ([]LiveModel, bool) {
+	liveCatalogStore.mu.RLock()
+	defer liveCatalogStore.mu.RUnlock()
+	entry, ok := liveCatalogStore.entries[key]
+	if !ok || len(entry.models) == 0 || time.Now().Before(entry.expiresAt) {
+		return nil, false
+	}
+	return entry.models, true
+}
+
+func publishLiveModelFormats(providerID string, models []LiveModel) {
+	declared := make(map[string]providers.ModelFormats)
+	for _, model := range models {
+		if model.Formats == nil {
+			continue
+		}
+		declared[model.ID] = *model.Formats
+	}
+	if len(declared) == 0 {
+		return
+	}
+	providers.SetDynamicModelFormats(providerID, declared)
+}
+
+func publishLiveTokenLimits(providerID string, discovered []LiveModel) {
+	limits := make(map[string][2]int, len(discovered))
+	for _, model := range discovered {
+		if !model.LimitsAuthoritative {
+			continue
+		}
+		if model.ContextLength <= 0 && model.MaxOutput <= 0 {
+			continue
+		}
+		limits[model.ID] = [2]int{model.ContextLength, model.MaxOutput}
+	}
+	providers.RegisterLiveProviderTokenLimits(providerID, limits)
+}
+
+func declaredModelFormats(entry map[string]any) *providers.ModelFormats {
+	lanes := map[string]string{}
+	if api, ok := entry["api"].(map[string]any); ok {
+		for name := range api {
+			if lane, ok := laneFormat(name); ok {
+				lanes[lane] = name
+			}
+		}
+	}
+	if recommended, ok := entry["recommended_api"].(string); ok {
+		if lane, ok1 := laneFormat(recommended); ok1 {
+			lanes[lane] = recommended
+		}
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	supported := make([]string, 0, len(lanes))
+	for lane := range lanes {
+		supported = append(supported, lane)
+	}
+	slices.Sort(supported)
+	target := supported[0]
+	if recommended, ok := entry["recommended_api"].(string); ok {
+		if lane, ok1 := laneFormat(recommended); ok1 {
+			target = lane
+		}
+	}
+	return &providers.ModelFormats{TargetFormat: target, SupportedFormats: supported}
+}
+
+func laneFormat(name string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "chat-completions", "chat_completions", "openai":
+		return providers.FormatOpenAI, true
+	case "responses", "openai-responses":
+		return providers.FormatOpenAIResponses, true
+	case "messages":
+		return providers.FormatClaude, true
+	}
+	return "", false
 }
 
 // InvalidateLiveCatalog purges cached live catalog entries for a provider.
-// If providerID is empty, it purges all cached entries.
+// If providerID is empty, it purges all cached entries. Memory-only: the
+// persisted KV copy is not touched here — use InvalidateLiveCatalogPersisted
+// when the operator's delete must also stop the KV rehydration.
 func InvalidateLiveCatalog(providerID string) {
 	liveCatalogStore.mu.Lock()
 	defer liveCatalogStore.mu.Unlock()
@@ -292,492 +324,29 @@ func InvalidateLiveCatalog(providerID string) {
 	}
 }
 
-// ---- Kiro (AWS CodeWhisperer ListAvailableModels) ----
-
-// kiroFingerprintHeaders mirrors upstream buildKiroFingerprintHeaders: the
-// upstream rejects requests whose User-Agent does not look like Kiro IDE.
-func kiroFingerprintHeaders(seed, accessToken string) map[string]string {
-	sum := sha256.Sum256([]byte(seed))
-	machineID := hex.EncodeToString(sum[:])
-	userAgent := fmt.Sprintf(
-		"aws-sdk-js/%s ua/2.1 os/%s#%s lang/js md/nodejs#%s api/codewhispererruntime#%s m/N,E KiroIDE-%s-%s",
-		kiroRuntimeSDKVer, kiroAgentOS, kiroAgentOSVersion, kiroNodeVersion, kiroRuntimeSDKVer, kiroIDEVersion, machineID,
-	)
-	return map[string]string{
-		"User-Agent":                  userAgent,
-		"x-amz-user-agent":            fmt.Sprintf("aws-sdk-js/%s KiroIDE-%s-%s", kiroRuntimeSDKVer, kiroIDEVersion, machineID),
-		"x-amzn-kiro-agent-mode":      "vibe",
-		"x-amzn-codewhisperer-optout": "true",
-		"amz-sdk-request":             "attempt=1; max=1",
-		"amz-sdk-invocation-id":       uuid.NewString(),
-		"Accept":                      "application/json",
-		"Authorization":               "Bearer " + accessToken,
+// InvalidateLiveCatalogPersisted additionally deletes the persisted KV
+// records so a later resolveLiveCatalog cannot rehydrate the purged catalog
+// from disk. KV records are keyed by connection id, so the purge reads each
+// record's Provider field: only that provider's connections are dropped.
+// An empty providerID purges every record — matching the memory purge.
+func InvalidateLiveCatalogPersisted(repo *db.Repo, providerID string) {
+	if repo == nil {
+		return
 	}
-}
-
-// kiroRegion returns the region the q.* host is queried in. The ARN's region
-// is only used when the host actually serves it; anything else falls back to
-// us-east-1, because splicing an unserved region into the hostname makes the
-// catalog request NXDOMAIN.
-func kiroRegion(profileArn string) string {
-	parts := strings.Split(profileArn, ":")
-	if len(parts) >= 4 && parts[3] != "" {
-		return providers.KiroCatalogRegion(parts[3])
-	}
-	return kiroDefaultRegion
-}
-
-type kiroRawModel struct {
-	ModelID        string  `json:"modelId"`
-	ModelName      string  `json:"modelName"`
-	RateMultiplier float64 `json:"rateMultiplier"`
-	Description    string  `json:"description"`
-	TokenLimits    struct {
-		MaxInputTokens int `json:"maxInputTokens"`
-	} `json:"tokenLimits"`
-}
-
-func (h *ChatHandler) fetchKiroLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
-	profileArn, _ := connData.ProviderSpecificData["profileArn"].(string)
-	seed, _ := connData.ProviderSpecificData["clientId"].(string)
-	if seed == "" {
-		seed = liveCatalogRefreshToken(conn)
-	}
-	if seed == "" {
-		seed = profileArn
-	}
-	if seed == "" {
-		seed = accessToken
-	}
-	if seed == "" {
-		seed = "kiro-anonymous"
-	}
-
-	query := url.Values{"origin": []string{"AI_EDITOR"}}
-	if profileArn != "" {
-		query.Set("profileArn", profileArn)
-	}
-	endpoint := fmt.Sprintf(kiroCatalogBaseURL, kiroRegion(profileArn)) + "/ListAvailableModels?" + query.Encode()
-
-	reqCtx, cancel := context.WithTimeout(ctx, kiroCatalogHTTP)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	kv, err := repo.GetKVScope(liveCatalogKVScope)
 	if err != nil {
-		log.Warn("models", "kiro catalog request failed", "conn", conn.ID, "error", err)
-		return nil
+		return
 	}
-	for key, value := range kiroFingerprintHeaders(seed, accessToken) {
-		req.Header.Set(key, value)
-	}
-
-	resp, err := h.Client.Do(req)
-	if err != nil {
-		log.Warn("models", "kiro catalog fetch failed", "conn", conn.ID, "error", err)
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Warn("models", "kiro catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
-		return nil
-	}
-
-	var payload struct {
-		Models []kiroRawModel `json:"models"`
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil || json.Unmarshal(body, &payload) != nil {
-		log.Warn("models", "kiro catalog parse failed", "conn", conn.ID, "error", err)
-		return nil
-	}
-
-	var out []LiveModel
-	for _, raw := range payload.Models {
-		upstreamID := raw.ModelID
-		if upstreamID == "" {
-			continue
-		}
-		display := kiroDisplayName(raw.ModelName, upstreamID, raw.RateMultiplier)
-		ctxLen := raw.TokenLimits.MaxInputTokens
-		if ctxLen <= 0 {
-			ctxLen = kiroDefaultContext
-		}
-		out = append(out, expandKiroVariants(upstreamID, display, ctxLen)...)
-	}
-	return out
-}
-
-func kiroDisplayName(modelName, modelID string, rateMultiplier float64) string {
-	base := strings.TrimSpace(modelName)
-	if base == "" {
-		base = strings.TrimSpace(modelID)
-	}
-	if base == "" {
-		base = "Kiro"
-	}
-	if rateMultiplier <= 0 || rateMultiplier == 1 {
-		return "Kiro " + base
-	}
-	return fmt.Sprintf("Kiro %s (%.1fx credit)", base, rateMultiplier)
-}
-
-// expandKiroVariants builds the synthetic variant set upstream exposes: the
-// base model, -thinking, and (except for `auto`) -agentic / -thinking-agentic.
-// The suffixes do not exist upstream; the Kiro translator strips them.
-func expandKiroVariants(upstreamID, display string, ctxLen int) []LiveModel {
-	base := strings.TrimSuffix(upstreamID, "-agentic")
-	base = strings.TrimSuffix(base, "-thinking")
-	variants := []LiveModel{
-		{ID: base, Name: display, ContextLength: ctxLen, Capabilities: &LiveCapabilities{}},
-		{ID: base + "-thinking", Name: display + " (Thinking)", ContextLength: ctxLen, Capabilities: &LiveCapabilities{Thinking: true}},
-	}
-	if base != "auto" {
-		variants = append(variants,
-			LiveModel{ID: base + "-agentic", Name: display + " (Agentic)", ContextLength: ctxLen, Capabilities: &LiveCapabilities{Agentic: true}},
-			LiveModel{ID: base + "-thinking-agentic", Name: display + " (Thinking + Agentic)", ContextLength: ctxLen, Capabilities: &LiveCapabilities{Thinking: true, Agentic: true}},
-		)
-	}
-	return variants
-}
-
-// ---- Grok CLI ----
-
-func grokCLIHeaders(accessToken string, psd map[string]any) map[string]string {
-	headers := map[string]string{
-		"Authorization":            "Bearer " + accessToken,
-		"Accept":                   "application/json",
-		"User-Agent":               grokCLIUserAgent,
-		"x-xai-token-auth":         "xai-grok-cli",
-		"x-grok-client-version":    grokCLIVersion,
-		"x-grok-client-identifier": grokCLIIdentifier,
-		"x-grok-client-mode":       "headless",
-	}
-	if psd != nil {
-		if email, _ := psd["email"].(string); email != "" {
-			headers["x-email"] = email
-		}
-		userID, _ := psd["userId"].(string)
-		if userID == "" {
-			userID, _ = psd["principalId"].(string)
-		}
-		if userID != "" {
-			headers["x-userid"] = userID
-		}
-	}
-	return headers
-}
-
-func (h *ChatHandler) fetchGrokCLILiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
-	reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, grokCLICatalogURL, nil)
-	if err != nil {
-		return nil
-	}
-	for key, value := range grokCLIHeaders(accessToken, connData.ProviderSpecificData) {
-		req.Header.Set(key, value)
-	}
-
-	resp, err := h.Client.Do(req)
-	if err != nil {
-		log.Warn("models", "grok-cli catalog fetch failed", "conn", conn.ID, "error", err)
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Warn("models", "grok-cli catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
-		return nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil
-	}
-	return parseGrokCLILiveModels(body)
-}
-
-// ---- OpenAI/Anthropic-compatible nodes ----
-
-// fetchCompatibleNodeModels ports upstream fetchCompatibleModelIds: a custom
-// node without configured models is asked directly (`GET <baseUrl>/models`),
-// which is how a node can publish models its custom-model rows do not cover.
-func (h *ChatHandler) fetchCompatibleNodeModels(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, providerID string) []LiveModel {
-	apiKey := connData.APIKey
-	if apiKey == "" {
-		apiKey = connData.AccessToken
-	}
-	baseURL := strings.TrimSpace(connData.BaseURL)
-	if baseURL == "" {
-		baseURL, _ = connData.ProviderSpecificData["baseUrl"].(string)
-	}
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" {
-		// A compatible node keeps its endpoint on the node row, not on every
-		// connection: adding a key under a node asks for the credential alone.
-		// Without this lookup the catalogue request had no URL to call, so a
-		// node that was configured and working never published a live list.
-		if _, nodeData, err := h.Repo.GetProviderNodeByID(providerID); err == nil && nodeData != nil {
-			baseURL = strings.TrimRight(strings.TrimSpace(nodeData.BaseURL), "/")
-		}
-	}
-	if apiKey == "" || baseURL == "" {
-		return nil
-	}
-
-	headers := map[string]string{"Content-Type": "application/json"}
-	switch {
-	case strings.HasPrefix(providerID, "openai-compatible-"):
-		headers["Authorization"] = "Bearer " + apiKey
-		baseURL = CompatibleNodeModelsURL(baseURL)
-	case strings.HasPrefix(providerID, "anthropic-compatible-"):
-		baseURL = strings.TrimSuffix(baseURL, "/messages/models")
-		if !strings.HasSuffix(baseURL, "/messages") {
-			baseURL += "/models"
-		} else {
-			baseURL = strings.TrimSuffix(baseURL, "/messages") + "/models"
-		}
-		headers["x-api-key"] = apiKey
-		headers["anthropic-version"] = "2023-06-01"
-		headers["Authorization"] = "Bearer " + apiKey
-	default:
-		return nil
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, baseURL, nil)
-	if err != nil {
-		return nil
-	}
-	for key, value := range handlerutil.WithDefaultUserAgent(headers) {
-		req.Header.Set(key, value)
-	}
-	resp, err := h.Client.Do(req)
-	if err != nil {
-		log.Warn("models", "compatible node catalog fetch failed", "conn", conn.ID, "error", err)
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil
-	}
-	return parseOpenAIStyleModelIDs(body)
-}
-
-// parseOpenAIStyleModelIDs reads the `data`/`models` array every OpenAI-style
-// upstream returns, keeping the first occurrence of each id.
-func parseOpenAIStyleModelIDs(body []byte) []LiveModel {
-	var payload struct {
-		Data   []map[string]any `json:"data"`
-		Models []map[string]any `json:"models"`
-	}
-	if json.Unmarshal(body, &payload) != nil {
-		return nil
-	}
-	entries := payload.Data
-	if len(entries) == 0 {
-		entries = payload.Models
-	}
-
-	seen := make(map[string]bool, len(entries))
-	out := make([]LiveModel, 0, len(entries))
-	for _, entry := range entries {
-		id := firstNonEmptyString(entry, "id", "name", "model")
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, LiveModel{ID: id})
-	}
-	return out
-}
-
-// CompatibleNodeModelsURL derives a compatible node's catalogue endpoint from
-// the same completed chat route a request uses, so both routes sit on the
-// prefix the operator configured. Appending a fixed "/v1/models" instead
-// doubled the version in AnyRouter's documented base
-// (https://anyrouter.dev/api/v1 became /api/v1/v1/models) while a bare host
-// was asked for /models even though its chat route gains /v1 — neither is the
-// models route belonging to the chat endpoint beside it.
-//
-// Exported because the dashboard's "Import from /models" fetch asks the same
-// question for the same node, and its answer must agree with the live
-// catalogue's.
-func CompatibleNodeModelsURL(baseURL string) string {
-	completed := ChatCompletionsURL(baseURL)
-	if route := strings.TrimSuffix(completed, "/chat/completions"); route != completed {
-		return route + "/models"
-	}
-	// A URL that names its own endpoint is left untouched by
-	// ChatCompletionsURL; that endpoint keeps its own /models child, which is
-	// what this call did before the derivation existed.
-	return strings.TrimRight(completed, "/") + "/models"
-}
-
-// parseGrokCLILiveModels mirrors upstream parseGrokCliModels: the catalog may
-// arrive as an array, {data|models|results: [...]}, or an id → entry object.
-func parseGrokCLILiveModels(body []byte) []LiveModel {
-	var payload any
-	if json.Unmarshal(body, &payload) != nil {
-		return nil
-	}
-
-	var entries []any
-	var keyedEntry string
-	switch value := payload.(type) {
-	case []any:
-		entries = value
-	case map[string]any:
-		for _, key := range []string{"data", "models", "results"} {
-			if nested, ok := value[key]; ok {
-				switch typed := nested.(type) {
-				case []any:
-					entries = typed
-				case map[string]any:
-					entries, keyedEntry = objectEntries(typed)
-				}
-				break
+	for connID, raw := range kv {
+		if providerID != "" {
+			var rec persistedLiveCatalog
+			if json.Unmarshal([]byte(raw), &rec) != nil || rec.Provider != providerID {
+				continue
 			}
 		}
-		if entries == nil {
-			entries, keyedEntry = objectEntries(value)
+		if err := repo.DeleteKV(liveCatalogKVScope, connID); err != nil {
+			log.Warn("live-catalog", "kv invalidate failed", "conn", connID, "error", err)
 		}
 	}
-
-	seen := make(map[string]bool, len(entries))
-	var out []LiveModel
-	for _, raw := range entries {
-		item, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		id := firstNonEmptyString(item, "id", "model_id", "modelId", "model", "slug")
-		if id == "" {
-			id = firstNonEmptyString(item, "name")
-		}
-		if id == "" {
-			id = keyedEntry
-		}
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-
-		model := LiveModel{ID: id}
-		model.ContextLength = firstPositiveInt(item, "context_length", "contextLength", "context_window", "contextWindow")
-		model.MaxOutput = firstPositiveInt(item, "max_output_tokens", "maxOutputTokens")
-		if id == grokCLIDefaultModel {
-			if model.ContextLength == 0 {
-				model.ContextLength = grokCLIDefaultCtxLen
-			}
-			if model.MaxOutput == 0 {
-				model.MaxOutput = grokCLIDefaultMaxOut
-			}
-		}
-		out = append(out, model)
-	}
-	return out
-}
-
-func objectEntries(value map[string]any) ([]any, string) {
-	entries := make([]any, 0, len(value))
-	onlyKey := ""
-	for key, item := range value {
-		entries = append(entries, item)
-		onlyKey = key
-	}
-	return entries, onlyKey
-}
-
-func firstNonEmptyString(item map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if value, ok := item[key].(string); ok && strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
-}
-
-func firstPositiveInt(item map[string]any, keys ...string) int {
-	for _, key := range keys {
-		switch value := item[key].(type) {
-		case float64:
-			if value > 0 {
-				return int(value)
-			}
-		case int:
-			if value > 0 {
-				return value
-			}
-		}
-	}
-	return 0
-}
-
-// ---- Anthropic ----
-
-// anthropicCatalogURL is the live catalog endpoint for the Anthropic provider.
-var anthropicCatalogURL = "https://api.anthropic.com/v1/models?limit=1000"
-
-// fetchAnthropicLiveCatalog ports upstream's Anthropic models listing: it calls
-// https://api.anthropic.com/v1/models with x-api-key and anthropic-version
-// headers, subject to a 10s timeout, and falls back to the static registry on
-// any error (empty result).
-func (h *ChatHandler) fetchAnthropicLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, apiKey string) []LiveModel {
-	if apiKey == "" {
-		return nil
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, anthropicCatalogURL, nil)
-	if err != nil {
-		log.Warn("models", "anthropic catalog request failed", "conn", conn.ID, "error", err)
-		return nil
-	}
-	req.Header.Set("x-api-key", apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
-
-	resp, err := h.Client.Do(req)
-	if err != nil {
-		log.Warn("models", "anthropic catalog fetch failed", "conn", conn.ID, "error", err)
-		return nil
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		log.Warn("models", "anthropic catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
-		return nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil
-	}
-	return parseAnthropicLiveModels(body)
-}
-
-// parseAnthropicLiveModels reads the Anthropic /v1/models response, whose model
-// entries live under `data` and expose `id`/`name`.
-func parseAnthropicLiveModels(body []byte) []LiveModel {
-	var payload struct {
-		Data []map[string]any `json:"data"`
-	}
-	if json.Unmarshal(body, &payload) != nil {
-		return nil
-	}
-
-	seen := make(map[string]bool, len(payload.Data))
-	out := make([]LiveModel, 0, len(payload.Data))
-	for _, entry := range payload.Data {
-		id := firstNonEmptyString(entry, "id", "name")
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, LiveModel{ID: id})
-	}
-	return out
+	liveCatalogKVSnapshotReset()
 }

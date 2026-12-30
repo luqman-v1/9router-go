@@ -57,11 +57,6 @@ func OrderModelsByCascade(modelsList []string) []string {
 	return order
 }
 
-// splitCascadeEntry splits a "provider/model" combo entry into its parts.
-//
-// A custom node can be spelled "nodeID/model" with no provider prefix at all,
-// and pricing has no row for that spelling, so an entry that does not split is
-// reported as unpriced rather than guessed at.
 func splitCascadeEntry(entry string) (provider, model string) {
 	provider, model, ok := strings.Cut(entry, "/")
 	if !ok || model == "" {

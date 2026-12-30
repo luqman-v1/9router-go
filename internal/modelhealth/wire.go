@@ -4,17 +4,6 @@ import (
 	"sync"
 )
 
-// The loop is started by the app package, which owns the shutdown context and
-// the probe lane, but the dashboard handler needs a handle on it to report the
-// operator's own enable/disable decisions. Passing it through the router's
-// constructor would mean threading it through three call sites and every test
-// that mounts the dashboard, so it is published here instead — the same
-// process-wide shape db.InitGlobalDatabase uses for the connection the whole
-// process shares.
-//
-// It is a plain guarded pointer rather than a lazily-built singleton: the app
-// either started the loop or it did not, and a handler that finds none records
-// no operator actions rather than inventing a loop that probes nothing.
 var (
 	loopMu sync.RWMutex
 	loop   *Loop

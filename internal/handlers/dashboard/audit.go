@@ -24,8 +24,6 @@ import (
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-// auditedReads are GET routes that hand out secrets or bulk data, so reading
-// them is itself an auditable action.
 var auditedReads = map[string]bool{
 	"/api/settings/database":          true, // full config export, credentials included
 	"/api/usage/export":               true, // the whole usage ledger
@@ -33,12 +31,8 @@ var auditedReads = map[string]bool{
 	"/api/audit/export":               true,
 }
 
-// auditBodyLimit caps how much of a JSON request body is buffered to list
-// its field names.
 const auditBodyLimit = 64 << 10
 
-// auditExportMax caps one export so a single request cannot stream an
-// unbounded table; narrow the window with since/until for more.
 const auditExportMax = 200_000
 
 // AuditMiddleware records every mutating dashboard request (and the reads in
@@ -90,8 +84,6 @@ func AuditMiddleware(repo *db.Repo) func(http.Handler) http.Handler {
 	}
 }
 
-// chiRoutePattern is the chi route pattern for r, or its concrete path when
-// chi is not in the context (unit tests that call a handler directly).
 func chiRoutePattern(r *http.Request, fallback string) string {
 	if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
 		return rc.RoutePattern()
@@ -99,7 +91,6 @@ func chiRoutePattern(r *http.Request, fallback string) string {
 	return fallback
 }
 
-// auditEvent fills the request-derived fields of an event.
 func auditEvent(r *http.Request) audit.Event {
 	ev := audit.Event{
 		TenantID:  db.AuditTenant,
@@ -121,22 +112,15 @@ func auditEvent(r *http.Request) audit.Event {
 	return ev
 }
 
-// requestIDFromContext reads the correlation id the RequestID middleware put
-// in the context, so the audit row joins the same id the access log carries.
 func requestIDFromContext(ctx context.Context) string {
 	return middleware.GetRequestIDFromContext(ctx)
 }
 
-// sessionActor identifies a dashboard session without storing its token: the
-// same session always maps to the same id, so one operator's actions can be
-// followed across the log.
 func sessionActor(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return "session:" + hex.EncodeToString(sum[:6])
 }
 
-// RecordLogin audits a login attempt. A success is attributed to the session
-// it created.
 func (h *DashboardHandler) RecordLogin(r *http.Request, status int, token string) {
 	rec := h.Repo.AuditRecorder()
 	if rec == nil {
@@ -156,7 +140,6 @@ func (h *DashboardHandler) RecordLogin(r *http.Request, status int, token string
 	rec.Record(ev)
 }
 
-// RecordLogout audits a logout of the session in the request cookie.
 func (h *DashboardHandler) RecordLogout(r *http.Request) {
 	rec := h.Repo.AuditRecorder()
 	if rec == nil {
@@ -169,8 +152,6 @@ func (h *DashboardHandler) RecordLogout(r *http.Request) {
 	rec.Record(ev)
 }
 
-// requestFieldNames lists the top-level keys of a small JSON request body and
-// restores the body for the handler.
 func requestFieldNames(r *http.Request) string {
 	if r.Body == nil || r.ContentLength == 0 || r.ContentLength > auditBodyLimit ||
 		!strings.Contains(r.Header.Get("Content-Type"), "json") {
@@ -196,7 +177,6 @@ func requestFieldNames(r *http.Request) string {
 	return truncateAudit(strings.Join(keys, ","), 512)
 }
 
-// routeResourceID is the {id} URL parameter, else the first one.
 func routeResourceID(r *http.Request) string {
 	rc := chi.RouteContext(r.Context())
 	if rc == nil {
@@ -213,8 +193,6 @@ func routeResourceID(r *http.Request) string {
 	return ""
 }
 
-// responseID reads a top-level "id" (or nested key/account/... "id") from the
-// start of a JSON response.
 func responseID(b []byte) string {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(b, &top) != nil {
@@ -249,8 +227,6 @@ func truncateAudit(s string, n int) string {
 	return s[:n]
 }
 
-// cappedBuffer keeps the first limit bytes written to it and discards the
-// rest, so teeing a large response costs at most limit bytes.
 type cappedBuffer struct {
 	bytes.Buffer
 	limit int
@@ -267,16 +243,10 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// ---- admin endpoints --------------------------------------------------------
-
-// newExportWriter buffers the streaming export so a slow client cannot stall
-// the row loop, and so a mid-stream error after headers are sent still flushes
-// whatever was written.
 func newExportWriter(w http.ResponseWriter) *bufio.Writer {
 	return bufio.NewWriterSize(w, 64<<10)
 }
 
-// auditEntryJSON is the API shape of an audit row.
 type auditEntryJSON struct {
 	ID           string            `json:"id"`
 	Time         time.Time         `json:"time"`
@@ -316,8 +286,6 @@ func toAuditJSON(e audit.Entry) auditEntryJSON {
 	}
 }
 
-// auditFilter parses the list/export query string. ok is false after an
-// error response has been written.
 func auditFilter(w http.ResponseWriter, r *http.Request) (db.AuditFilter, bool) {
 	q := r.URL.Query()
 	f := db.AuditFilter{
@@ -361,8 +329,6 @@ func auditFilter(w http.ResponseWriter, r *http.Request) (db.AuditFilter, bool) 
 	return f, true
 }
 
-// HandleAuditList handles GET /api/audit: the newest-first page of audit rows
-// matching the filter.
 func (h *DashboardHandler) HandleAuditList(w http.ResponseWriter, r *http.Request) {
 	f, ok := auditFilter(w, r)
 	if !ok {
@@ -389,8 +355,6 @@ func (h *DashboardHandler) HandleAuditList(w http.ResponseWriter, r *http.Reques
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// HandleAuditExport streams matching rows as JSON Lines, newest first — the
-// format SIEM bulk importers (Splunk, Elastic, Loki) accept directly.
 func (h *DashboardHandler) HandleAuditExport(w http.ResponseWriter, r *http.Request) {
 	f, ok := auditFilter(w, r)
 	if !ok {
@@ -426,9 +390,6 @@ func (h *DashboardHandler) HandleAuditExport(w http.ResponseWriter, r *http.Requ
 	_ = bw.Flush()
 }
 
-// HandleAuditVerify recomputes every writer's hash chain and reports the
-// result. Queued rows are flushed first so this instance's own writes are
-// part of the check.
 func (h *DashboardHandler) HandleAuditVerify(w http.ResponseWriter, r *http.Request) {
 	rec := h.Repo.AuditRecorder()
 	if rec == nil {
@@ -447,9 +408,6 @@ func (h *DashboardHandler) HandleAuditVerify(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, rep)
 }
 
-// HandleAuditStatus reports the recorder's counters and the configured
-// retention, so an operator can tell "auditing is off" from "auditing is on
-// and dropping".
 func (h *DashboardHandler) HandleAuditStatus(w http.ResponseWriter, r *http.Request) {
 	rec := h.Repo.AuditRecorder()
 	stats := rec.Stats()

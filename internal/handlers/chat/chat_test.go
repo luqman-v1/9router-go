@@ -20,6 +20,11 @@ import (
 
 func setupChatTestDB(t testing.TB) (*sql.DB, func()) {
 	t.Helper()
+	// The latency-weighted pick reads package-global EWMA samples keyed by
+	// connection id: tests reuse ids like conn-ds-1 across the suite, so a
+	// sample an earlier test recorded reorders this test's pick. Clearing
+	// here covers every test that opens the shared fixture.
+	resetLatencySamples()
 	tmpFile, err := os.CreateTemp("", "test_chat_*.sqlite")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
@@ -88,7 +93,7 @@ func TestResolveModel_ProviderSlashModel(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	info, err := handler.resolveModel("deepseek/deepseek-chat")
+	info, err := handler.resolveModel(context.Background(), "deepseek/deepseek-chat")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,7 +112,7 @@ func TestResolveModel_AliasResolution(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	info, err := handler.resolveModel("fast-model")
+	info, err := handler.resolveModel(context.Background(), "fast-model")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -126,7 +131,7 @@ func TestResolveModel_ComboResolution(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	info, err := handler.resolveModel("my-combo")
+	info, err := handler.resolveModel(context.Background(), "my-combo")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -147,7 +152,7 @@ func TestResolveModel_ProviderAlias(t *testing.T) {
 	handler := NewChatHandler(repo)
 
 	// "ds" is an alias for "deepseek"
-	info, err := handler.resolveModel("ds/deepseek-chat")
+	info, err := handler.resolveModel(context.Background(), "ds/deepseek-chat")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -166,7 +171,7 @@ func TestResolveModel_EmptyModel(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	_, err := handler.resolveModel("")
+	_, err := handler.resolveModel(context.Background(), "")
 	if err == nil {
 		t.Error("expected error for empty model, got nil")
 	}
@@ -454,6 +459,66 @@ func TestHandleMessages_RequireClaudeToolType(t *testing.T) {
 	}
 }
 
+func TestHandleMessages_AnthropicVersionPassthrough(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+
+	var receivedVersion string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedVersion = r.Header.Get("anthropic-version")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}]}`))
+	}))
+	defer upstream.Close()
+
+	claudeData, _ := json.Marshal(map[string]any{
+		"apiKey":  "sk-ant-test-key",
+		"baseUrl": upstream.URL,
+	})
+	_, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES
+		('conn-claude', 'claude', 'apikey', 'Mock Claude', 0, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+		string(claudeData))
+	if err != nil {
+		t.Fatalf("failed to insert mock claude connection: %v", err)
+	}
+
+	repo := db.NewRepo(database)
+	handler := NewChatHandler(repo)
+
+	tests := []struct {
+		name          string
+		clientVersion string
+		wantVersion   string
+	}{
+		{name: "caller pins a version, it is forwarded", clientVersion: "2024-11-05", wantVersion: "2024-11-05"},
+		{name: "caller sends none, registry default wins", clientVersion: "", wantVersion: "2023-06-01"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			receivedVersion = ""
+			body := `{"model":"claude/claude-3-7-sonnet","messages":[{"role":"user","content":"hello"}],"max_tokens":100}`
+			req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if tt.clientVersion != "" {
+				req.Header.Set("anthropic-version", tt.clientVersion)
+			}
+			rec := httptest.NewRecorder()
+			handler.HandleMessages(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 OK, got %d", rec.Code)
+			}
+			if receivedVersion == "" {
+				t.Fatalf("upstream never received the request")
+			}
+			if receivedVersion != tt.wantVersion {
+				t.Errorf("anthropic-version = %q, want %q", receivedVersion, tt.wantVersion)
+			}
+		})
+	}
+}
+
 func TestHandleChatCompletions_Streaming(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
@@ -618,7 +683,7 @@ func TestHandleChatCompletions_AccountFallback_401(t *testing.T) {
 	}
 
 	// Verify model lock created for failed connection, cleared for successful one
-	failLocked, err := repo.IsConnectionModelLocked("conn-fail", "deepseek-chat")
+	failLocked, err := repo.IsConnectionModelLocked(context.Background(), "conn-fail", "deepseek-chat")
 	if err != nil {
 		t.Fatalf("IsConnectionModelLocked(conn-fail) failed: %v", err)
 	}
@@ -626,7 +691,7 @@ func TestHandleChatCompletions_AccountFallback_401(t *testing.T) {
 		t.Error("expected model lock on failed connection (conn-fail)")
 	}
 
-	okLocked, err := repo.IsConnectionModelLocked("conn-ok", "deepseek-chat")
+	okLocked, err := repo.IsConnectionModelLocked(context.Background(), "conn-ok", "deepseek-chat")
 	if err != nil {
 		t.Fatalf("IsConnectionModelLocked(conn-ok) failed: %v", err)
 	}
@@ -679,7 +744,7 @@ func TestHandleChatCompletions_AccountFallback_429(t *testing.T) {
 	}
 
 	// Verify per-connection model lock was created for 429
-	locked, err := repo.IsConnectionModelLocked("conn-rl", "deepseek-chat")
+	locked, err := repo.IsConnectionModelLocked(context.Background(), "conn-rl", "deepseek-chat")
 	if err != nil {
 		t.Fatalf("IsConnectionModelLocked failed: %v", err)
 	}
@@ -1032,7 +1097,7 @@ func TestResolveModel_PrefixProvider(t *testing.T) {
 	handler := NewChatHandler(repo)
 
 	// "bn/claude-sonnet-4.5" should resolve via prefix -> providerNode -> connection
-	info, err := handler.resolveModel("bn/claude-sonnet-4.5")
+	info, err := handler.resolveModel(context.Background(), "bn/claude-sonnet-4.5")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1065,7 +1130,7 @@ func TestResolveModel_PrefixProvider_NoConnection(t *testing.T) {
 
 	// resolveModel falls through to standard "provider/model" when the prefix node has no connection.
 	// The actual failure happens at getBestConnection time (returned as 404 by the handler).
-	info, err := handler.resolveModel("bn/claude-sonnet-4.5")
+	info, err := handler.resolveModel(context.Background(), "bn/claude-sonnet-4.5")
 	if err != nil {
 		t.Fatalf("resolveModel should not error (it defers connection lookup): %v", err)
 	}
@@ -1122,6 +1187,7 @@ func TestGetProviderConfig_ProviderNode(t *testing.T) {
 func TestHandleChatCompletions_ComboFallback(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
+	clearSeededConns(t, database)
 
 	// Mock upstream 1: returns 500 (will be tried first)
 	failingUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1148,7 +1214,7 @@ func TestHandleChatCompletions_ComboFallback(t *testing.T) {
 	}))
 	defer succeedingUpstream.Close()
 
-	// Insert mock connections for both upstreams (high priority so they get picked)
+	// Insert mock connections for both upstreams
 	failingData, _ := json.Marshal(map[string]any{
 		"apiKey":  "sk-failing-key",
 		"baseUrl": failingUpstream.URL,
@@ -1405,7 +1471,7 @@ func TestAccountFallback_NonRetryableError(t *testing.T) {
 
 	// Blockers #3: a gateway fault (500-504) now records a transient cooldown
 	// badge and locks the model so the account is not re-dialled immediately.
-	locked, err := repo.IsConnectionModelLocked("conn-500", "deepseek-chat")
+	locked, err := repo.IsConnectionModelLocked(context.Background(), "conn-500", "deepseek-chat")
 	if err != nil {
 		t.Fatalf("IsConnectionModelLocked failed: %v", err)
 	}
@@ -1470,14 +1536,14 @@ func TestAccountFallback_AllExhaustedRetryable(t *testing.T) {
 	}
 
 	// Both connections should have per-connection locks
-	locked1, err := repo.IsConnectionModelLocked("conn-rl-1", "deepseek-chat")
+	locked1, err := repo.IsConnectionModelLocked(context.Background(), "conn-rl-1", "deepseek-chat")
 	if err != nil {
 		t.Fatalf("IsConnectionModelLocked failed: %v", err)
 	}
 	if !locked1 {
 		t.Error("expected conn-rl-1 per-connection lock after 429")
 	}
-	locked2, err := repo.IsConnectionModelLocked("conn-rl-2", "deepseek-chat")
+	locked2, err := repo.IsConnectionModelLocked(context.Background(), "conn-rl-2", "deepseek-chat")
 	if err != nil {
 		t.Fatalf("IsConnectionModelLocked failed: %v", err)
 	}

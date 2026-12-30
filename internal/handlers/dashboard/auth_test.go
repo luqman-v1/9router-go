@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	json "encoding/json/v2"
 
@@ -14,8 +15,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// authTestEnv pins the JWT secret and data dir so session cookies are
-// deterministic and tests never touch the real ~/.9router.
 func authTestEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("JWT_SECRET", "dashboard-auth-test-secret")
@@ -277,29 +276,65 @@ func TestHandleAuthLogin_RemoteDefaultPassword_HostSpoofingFails(t *testing.T) {
 	}
 }
 
-func TestHandleAuthLogin_RemoteDefaultPasswordRotation(t *testing.T) {
+func TestHandleAuthLogin_RemoteFreshInstall_NewPasswordTakeoverRefused(t *testing.T) {
 	authTestEnv(t)
 	auth.ResetLoginLimiter()
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
 
-	// Remote request supplying newPassword alongside default password rotates and succeeds
-	body := `{"password":"123456","newPassword":"custom-new-password"}`
+	// Issue #2832: on a fresh install (no stored password, no INITIAL_PASSWORD)
+	// a remote caller must not own the dashboard by POSTing password and
+	// newPassword together — the mustChangeDefaultPassword guard applies to
+	// the rotation branch too (CVE-2026-56679 class).
+	body := `{"password":"123456","newPassword":"attacker-password"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
 	req.RemoteAddr = "203.0.113.10:1234"
 	req.Host = "203.0.113.10:20130"
 	rec := httptest.NewRecorder()
 	h.HandleAuthLogin(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for password rotation, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote fresh-install rotation, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if out["success"] != true || out["mustChangePassword"] != false {
-		t.Errorf("expected success=true and mustChangePassword=false, got %v", out)
+	if out["mustChangePassword"] != true {
+		t.Errorf("expected mustChangePassword=true, got %v", out["mustChangePassword"])
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName && c.Value != "" {
+			t.Error("remote fresh-install rotation must not issue a session cookie")
+		}
+	}
+	if hasStoredPassword(settingsOrEmpty(h)) {
+		t.Error("refused rotation must not store a password")
+	}
+}
+
+func TestHandleAuthLogin_LocalFreshInstall_NewPasswordRotationSucceeds(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+
+	// A local peer on a fresh install may still rotate the default password.
+	body := `{"password":"123456","newPassword":"operator-password"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:55555"
+	rec := httptest.NewRecorder()
+	h.HandleAuthLogin(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for local fresh-install rotation, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out["success"] != true {
+		t.Errorf("expected success=true, got %v", out["success"])
 	}
 	hasSessionCookie := false
 	for _, c := range rec.Result().Cookies() {
@@ -308,11 +343,11 @@ func TestHandleAuthLogin_RemoteDefaultPasswordRotation(t *testing.T) {
 		}
 	}
 	if !hasSessionCookie {
-		t.Error("successful rotation must issue a session cookie")
+		t.Error("successful local rotation must issue a session cookie")
 	}
 
 	// Verify that the new password is now stored and works
-	if !h.verifyDashboardPassword("custom-new-password") {
+	if !h.verifyDashboardPassword("operator-password") {
 		t.Error("new password must verify successfully")
 	}
 	if h.verifyDashboardPassword("123456") {
@@ -393,5 +428,131 @@ func TestHandleAuthStatus_SSOFlagsAndIdentity(t *testing.T) {
 	}
 	if status["oidcConfigured"] != true || status["samlConfigured"] != true {
 		t.Errorf("expected both SSO flags true, got %v", status)
+	}
+}
+
+func sessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName {
+			return c
+		}
+	}
+	return nil
+}
+
+// TestHandleAuthLogin_HonorsSessionTimeout pins the contract of the Settings
+// dropdown: the stored sessionTimeout decides both the token expiry and the
+// cookie lifetime, and "never" issues a token without an expiry.
+func TestHandleAuthLogin_HonorsSessionTimeout(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	storePassword(t, repo, "s3cret-pass")
+	h := NewDashboardHandler(repo)
+
+	const neverMaxAge = 400 * 24 * 60 * 60 // browsers cap persisted cookies at 400 days
+	cases := []struct {
+		setting    string
+		wantMaxAge int
+		wantTTL    time.Duration
+	}{
+		{"15m", 15 * 60, 15 * time.Minute},
+		{"7d", 7 * 24 * 60 * 60, 7 * 24 * time.Hour},
+		{"never", neverMaxAge, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.setting, func(t *testing.T) {
+			if err := repo.UpdateSettingsRaw(map[string]any{"sessionTimeout": tc.setting}); err != nil {
+				t.Fatalf("set sessionTimeout: %v", err)
+			}
+			rec := postLogin(t, h, "s3cret-pass")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
+			}
+			session := sessionCookieFrom(t, rec)
+			if session == nil {
+				t.Fatal("login must set the session cookie")
+			}
+			if session.MaxAge != tc.wantMaxAge {
+				t.Errorf("cookie MaxAge = %d, want %d for sessionTimeout %q", session.MaxAge, tc.wantMaxAge, tc.setting)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+			req.AddCookie(session)
+			claims := auth.SessionClaimSet(req)
+			if claims == nil {
+				t.Fatal("session cookie must decode")
+			}
+			if tc.wantTTL == 0 {
+				if claims.Exp != 0 {
+					t.Errorf("never token Exp = %d, want 0 (no expiry)", claims.Exp)
+				}
+				return
+			}
+			want := time.Now().Add(tc.wantTTL).Unix()
+			if claims.Exp < want-5 || claims.Exp > want+5 {
+				t.Errorf("token Exp = %d, want about %d", claims.Exp, want)
+			}
+		})
+	}
+}
+
+// TestHandleUpdateSettings_ReissuesCookieOnSessionTimeoutChange pins the
+// immediate effect: saving "never" must re-issue the operator's own cookie,
+// not leave the current 24h token in place until the next login.
+func TestHandleUpdateSettings_ReissuesCookieOnSessionTimeoutChange(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	storePassword(t, repo, "s3cret-pass")
+	h := NewDashboardHandler(repo)
+
+	login := postLogin(t, h, "s3cret-pass")
+	session := sessionCookieFrom(t, login)
+	if session == nil {
+		t.Fatal("login must set the session cookie")
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"sessionTimeout":"never"}`))
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	h.HandleUpdateSettings(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update settings = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	reissued := sessionCookieFrom(t, rec)
+	if reissued == nil {
+		t.Fatal("changing sessionTimeout must re-issue the caller's session cookie")
+	}
+	if want := 400 * 24 * 60 * 60; reissued.MaxAge != want {
+		t.Errorf("re-issued cookie MaxAge = %d, want %d", reissued.MaxAge, want)
+	}
+	next := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	next.AddCookie(reissued)
+	claims := auth.SessionClaimSet(next)
+	if claims == nil {
+		t.Fatal("re-issued session cookie must decode")
+	}
+	if claims.Exp != 0 {
+		t.Errorf("re-issued never token Exp = %d, want 0", claims.Exp)
+	}
+}
+
+func TestHandleUpdateSettings_RejectsUnknownSessionTimeout(t *testing.T) {
+	authTestEnv(t)
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"sessionTimeout":"30m"}`))
+	rec := httptest.NewRecorder()
+	NewDashboardHandler(repo).HandleUpdateSettings(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown sessionTimeout = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "sessionTimeout") {
+		t.Errorf("error must name sessionTimeout, got %s", rec.Body.String())
 	}
 }

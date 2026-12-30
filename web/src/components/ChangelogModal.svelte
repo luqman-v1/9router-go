@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../api/client'
-  import { marked } from 'marked'
+  import { renderMarkdown } from '../lib/markdown'
+  import { pushEscapeHandler } from '../lib/ui/escapeStack'
 
   let {
     isOpen = false,
@@ -14,14 +15,12 @@
   let loading = $state(false)
   let error = $state('')
 
-  marked.setOptions({ gfm: true, breaks: true })
-
   async function fetchChangelog() {
     loading = true
     error = ''
     try {
       const md = await api.getChangelog()
-      html = await marked.parse(md)
+      html = renderMarkdown(md)
     } catch (err: any) {
       error = err?.message || 'Failed to load change log'
     } finally {
@@ -35,14 +34,11 @@
     }
   })
 
-  // Close on Escape key
+  // Escape closes only the topmost dialog, so a dialog opened over this one is
+  // dismissed without taking this one with it.
   $effect(() => {
     if (!isOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    return pushEscapeHandler(onClose)
   })
 
   // Lock body scroll while modal is open

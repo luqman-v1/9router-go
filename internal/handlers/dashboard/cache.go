@@ -51,15 +51,6 @@ func (h *DashboardHandler) getSemanticCache() *semanticcache.Cache {
 	return semanticcache.New(semanticcache.Config{Enabled: false}, nil)
 }
 
-// HandleGetCache returns aggregated prompt cache metrics, hourly trend, and
-// semantic cache stats.
-//
-// One window drives both the metrics and the trend, taken from the `period`
-// parameter the rest of the Usage page uses. They used to be independent — the
-// metrics had no window at all and the trend had its own `trendHours` — so the
-// cards above the chart and the chart itself could describe different periods
-// on one screen. `trendHours` is still read as a fallback, because it was the
-// only window this endpoint ever accepted.
 func (h *DashboardHandler) HandleGetCache(w http.ResponseWriter, r *http.Request) {
 	// `period` is the name the rest of the Usage page uses; `since` and
 	// `trendHours` are the names this endpoint has accepted before, kept so an
@@ -109,7 +100,6 @@ func (h *DashboardHandler) HandleGetCache(w http.ResponseWriter, r *http.Request
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// HandleDeleteCache clears or invalidates semantic cache entries.
 func (h *DashboardHandler) HandleDeleteCache(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	model := q.Get("model")
@@ -150,7 +140,6 @@ func (h *DashboardHandler) HandleDeleteCache(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// HandleGetCacheEntries returns paginated, filtered, and sorted semantic cache entries.
 func (h *DashboardHandler) HandleGetCacheEntries(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("page"))
@@ -193,7 +182,6 @@ func (h *DashboardHandler) HandleGetCacheEntries(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// HandleDeleteCacheEntry deletes a specific cache entry by id or signature.
 func (h *DashboardHandler) HandleDeleteCacheEntry(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	if id == "" {
@@ -212,13 +200,6 @@ func (h *DashboardHandler) HandleDeleteCacheEntry(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": ok})
 }
 
-// HandleInvalidateSemanticCache handles POST /api/cache/semantic/invalidate.
-//
-// It clears semantic cache entries matching the filters in the request body.
-// At least one of `model` (the entry's model, matched by the store) or `prefix`
-// (case-sensitive prefix match on the entry's cache key) must be set; both are
-// ANDed when both are present. A request with neither is a bad request —
-// clearing everything stays behind DELETE /api/cache.
 func (h *DashboardHandler) HandleInvalidateSemanticCache(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

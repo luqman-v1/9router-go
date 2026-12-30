@@ -11,17 +11,8 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// maxScanBody caps how much of a request body is read for scanning. A larger
-// body is forwarded unscanned rather than buffered without bound, so a hostile
-// client cannot make the gateway hold an arbitrarily large body in memory on
-// the guardrails path — and a request that is not inspected is still delivered
-// intact.
 const maxScanBody = 8 << 20 // 8 MiB
 
-// joinReadCloser reattaches the unread remainder of a request body to the
-// prefix already consumed for a size check, while keeping the original Close.
-// The server closes the body after the handler returns, so the wrapper must
-// forward that call rather than swallow it.
 type joinReadCloser struct {
 	io.Reader
 	io.Closer
@@ -42,12 +33,12 @@ type Audit func(Decision, Target)
 func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !sw.Enabled() {
+			if !sw.Enabled(r.Context()) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			target := Target{APIKeyID: apiKeyID(r)}
-			engine, err := Resolve(store, target)
+			engine, err := ResolveForRequest(r.Context(), store, target)
 			if err != nil || !engine.Enabled() {
 				next.ServeHTTP(w, r)
 				return
@@ -109,6 +100,23 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				)
 				return
 			}
+			// The masked originals travel on the request context: the response
+			// tap restores exactly these values when the provider echoes one
+			// back, instead of masking the agent's own input a second time
+			// (#2189). A value the provider produced on its own is not in the
+			// set and stays masked.
+			if len(decision.Masked) > 0 {
+				allow := make(map[string]struct{}, len(decision.Masked))
+				for _, v := range decision.Masked {
+					allow[v] = struct{}{}
+				}
+				r = r.WithContext(WithMaskAllow(r.Context(), allow))
+			}
+			if len(decision.Restore) > 0 {
+				if sess := handlerutil.ExtractSessionID(r); sess != "" {
+					RecordMaskRestore(sess, decision.Restore)
+				}
+			}
 			if !decision.WasMutated() {
 				// A log_only or warn policy fires without changing any value, and
 				// re-marshalling an unchanged payload is not free: the JSON is
@@ -139,8 +147,6 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 	}
 }
 
-// apiKeyID reads the authenticated key id without importing the middleware
-// package's auth types into this package's public surface.
 func apiKeyID(r *http.Request) string {
 	if k := middleware.GetAuthenticatedApiKey(r); k != nil {
 		return k.ID
@@ -148,7 +154,6 @@ func apiKeyID(r *http.Request) string {
 	return ""
 }
 
-// itoa is strconv.Itoa without the import; the value is a body length.
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

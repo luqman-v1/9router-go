@@ -19,14 +19,19 @@ import (
 
 // Plan represents a reusable policy template that API keys can inherit from.
 type Plan struct {
-	ID               string
-	TenantID         string
-	Name             string
-	Description      string
-	LimitMicros      int64
-	LimitTokens      int64
-	RPMLimit         int
-	TPMLimit         int
+	ID          string
+	TenantID    string
+	Name        string
+	Description string
+	LimitMicros int64
+	LimitTokens int64
+	RPMLimit    int
+	TPMLimit    int
+	// RPHLimit and RPDLimit are the hourly and daily request ceilings. RPM
+	// alone cannot express a reseller's daily tier without also capping the
+	// minute, and a daily ceiling is the axis abuse actually trips.
+	RPHLimit         int
+	RPDLimit         int
 	ConcurrencyLimit int
 	Period           string
 	AlertPct         int
@@ -37,20 +42,19 @@ type Plan struct {
 }
 
 const planTable = "plans"
-const planSelectCols = "id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at"
+const planSelectCols = "id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, rph_limit, rpd_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at"
 
-// CreatePlan inserts a new plan.
 func (r *Repo) CreatePlan(p Plan) error {
 	if r == nil || r.db == nil {
 		return fmt.Errorf("plans: create: nil repo")
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := r.db.Exec( //nolint:noctx
-		`INSERT INTO `+planTable+` (id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO `+planTable+` (id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, rph_limit, rpd_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.TenantID, p.Name, p.Description, p.LimitMicros, p.LimitTokens,
-		p.RPMLimit, p.TPMLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, boolToInt(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		now, now,
 	)
 	if err != nil {
@@ -88,33 +92,17 @@ func IsValidPlanPeriod(p string) bool {
 // a missing table.
 var ErrNoPlansTable = errors.New("plans: table does not exist")
 
-// plansTableMissing reports whether the plans table is absent. A failure to
-// answer is an error, not an absence: a broken database must not read as a
-// database without plans.
 func (r *Repo) plansTableMissing() (bool, error) {
 	if r == nil || r.db == nil {
 		return true, nil
 	}
-	var name string
-	err := r.db.QueryRow( //nolint:noctx
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
-		planTable,
-	).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
+	present, err := tableExistsOnDB(r.db, planTable)
 	if err != nil {
 		return false, err
 	}
-	return name != planTable, nil
+	return !present, nil
 }
 
-// classifyPlanReadError turns a failed plan read into either ErrNoPlansTable
-// (the table is absent, so no key here can be on a plan) or the original
-// error (a real storage failure).
-//
-// The table check runs only after a query has already failed, so the happy
-// path pays nothing for it.
 func (r *Repo) classifyPlanReadError(err error) error {
 	if err == nil || errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -126,7 +114,6 @@ func (r *Repo) classifyPlanReadError(err error) error {
 	return err
 }
 
-// GetPlan returns a single plan by id.
 func (r *Repo) GetPlan(id string) (Plan, error) {
 	if r == nil || r.db == nil || id == "" {
 		return Plan{}, fmt.Errorf("plans: get: nil repo or empty id")
@@ -141,7 +128,6 @@ func (r *Repo) GetPlan(id string) (Plan, error) {
 	return plan, nil
 }
 
-// ListPlans returns all plans for a tenant, newest first.
 func (r *Repo) ListPlans(tenantID string) ([]Plan, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("plans: list: nil repo")
@@ -166,8 +152,6 @@ func (r *Repo) ListPlans(tenantID string) ([]Plan, error) {
 	return out, rows.Err()
 }
 
-// SetApiKeyPlan assigns a plan to one key. An empty planID clears the
-// assignment, which returns the key to its own columns.
 func (r *Repo) SetApiKeyPlan(keyID, planID string) error {
 	if r == nil || r.db == nil || keyID == "" {
 		return fmt.Errorf("plans: set for key: nil repo or empty key id")
@@ -179,16 +163,15 @@ func (r *Repo) SetApiKeyPlan(keyID, planID string) error {
 	return nil
 }
 
-// UpdatePlan modifies an existing plan's mutable fields.
 func (r *Repo) UpdatePlan(p Plan) error {
 	if r == nil || r.db == nil || p.ID == "" {
 		return fmt.Errorf("plans: update: nil repo or empty id")
 	}
 	res, err := r.db.Exec( //nolint:noctx
-		`UPDATE `+planTable+` SET name = ?, description = ?, limit_micros = ?, limit_tokens = ?, rpm_limit = ?, tpm_limit = ?, concurrency_limit = ?, period = ?, alert_pct = ?, hard_cutoff = ?, allowed_models = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE `+planTable+` SET name = ?, description = ?, limit_micros = ?, limit_tokens = ?, rpm_limit = ?, tpm_limit = ?, rph_limit = ?, rpd_limit = ?, concurrency_limit = ?, period = ?, alert_pct = ?, hard_cutoff = ?, allowed_models = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Description, p.LimitMicros, p.LimitTokens,
-		p.RPMLimit, p.TPMLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, boolToInt(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		time.Now().UTC().Format(time.RFC3339), p.ID,
 	)
 	if err != nil {
@@ -201,7 +184,6 @@ func (r *Repo) UpdatePlan(p Plan) error {
 	return nil
 }
 
-// DeletePlan removes a plan. The caller should verify no API keys reference it.
 func (r *Repo) DeletePlan(id string) error {
 	if r == nil || r.db == nil || id == "" {
 		return fmt.Errorf("plans: delete: nil repo or empty id")
@@ -213,7 +195,6 @@ func (r *Repo) DeletePlan(id string) error {
 	return nil
 }
 
-// CountPlanKeys returns the number of API keys assigned to a plan.
 func (r *Repo) CountPlanKeys(planID string) (int, error) {
 	if r == nil || r.db == nil || planID == "" {
 		return 0, fmt.Errorf("plans: count keys: nil repo or empty id")
@@ -227,10 +208,6 @@ func (r *Repo) CountPlanKeys(planID string) (int, error) {
 	return n, nil
 }
 
-// GetPlansForKeys returns the plan for every key id in one query, so a
-// dashboard listing of N keys costs 1 query instead of N. Keys without a
-// plan are present with a zero Plan, keeping the caller's "absent ==
-// no plan" rule uniform.
 func (r *Repo) GetPlansForKeys(ids []string) (map[string]Plan, error) {
 	out := make(map[string]Plan, len(ids))
 	if r == nil || r.db == nil || len(ids) == 0 {
@@ -271,88 +248,69 @@ func (r *Repo) GetPlansForKeys(ids []string) (map[string]Plan, error) {
 	return out, rows.Err()
 }
 
-// HasPlansTable reports whether the plans table exists. A database created
-// before F-3 answers false, which keeps a missing table a "no plan" case
-// instead of a startup failure.
 func (r *Repo) HasPlansTable() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	var name string
-	err := r.db.QueryRow( //nolint:noctx
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
-		planTable,
-	).Scan(&name)
-	if err == sql.ErrNoRows {
-		return false
-	}
-	return err == nil && name == planTable
+	present, err := tableExistsOnDB(r.db, planTable)
+	return err == nil && present
 }
 
-// planSelectColsPrefixed is the plan column list qualified with the p alias
-// for the GetPlansForKeys join.
 func planSelectColsPrefixed() string {
-	return "p.id, p.tenant_id, p.name, p.description, p.limit_micros, p.limit_tokens, p.rpm_limit, p.tpm_limit, p.concurrency_limit, p.period, p.alert_pct, p.hard_cutoff, p.allowed_models, p.created_at, p.updated_at"
+	return "p.id, p.tenant_id, p.name, p.description, p.limit_micros, p.limit_tokens, p.rpm_limit, p.tpm_limit, p.rph_limit, p.rpd_limit, p.concurrency_limit, p.period, p.alert_pct, p.hard_cutoff, p.allowed_models, p.created_at, p.updated_at"
 }
 
-// rowScanner abstracts sql.Row and *sql.Rows for scanPlanRow.
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// scanPlanRow scans one row into a Plan using the shared column order.
 func scanPlanRow(row rowScanner) (Plan, error) {
 	var p Plan
-	var hardCut int
+	var hardCut any
 	var created, updated string
 	var allowedModelsStr string
 	err := row.Scan(
 		&p.ID, &p.TenantID, &p.Name, &p.Description,
 		&p.LimitMicros, &p.LimitTokens,
-		&p.RPMLimit, &p.TPMLimit, &p.ConcurrencyLimit,
+		&p.RPMLimit, &p.TPMLimit, &p.RPHLimit, &p.RPDLimit, &p.ConcurrencyLimit,
 		&p.Period, &p.AlertPct, &hardCut, &allowedModelsStr, &created, &updated,
 	)
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = hardCut != 0
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
 	return p, nil
 }
 
-// scanPlanRows scans one *sql.Rows row into a Plan.
 func scanPlanRows(rows *sql.Rows) (Plan, error) {
 	return scanPlanRow(rows)
 }
 
-// scanPlanRowsPrefixed scans a GetPlansForKeys join row: the key id first,
-// then the plan columns in the shared order.
 func scanPlanRowsPrefixed(rows *sql.Rows, keyID *string) (Plan, error) {
 	var p Plan
-	var hardCut int
+	var hardCut any
 	var created, updated string
 	var allowedModelsStr string
 	err := rows.Scan(
 		keyID,
 		&p.ID, &p.TenantID, &p.Name, &p.Description,
 		&p.LimitMicros, &p.LimitTokens,
-		&p.RPMLimit, &p.TPMLimit, &p.ConcurrencyLimit,
+		&p.RPMLimit, &p.TPMLimit, &p.RPHLimit, &p.RPDLimit, &p.ConcurrencyLimit,
 		&p.Period, &p.AlertPct, &hardCut, &allowedModelsStr, &created, &updated,
 	)
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = hardCut != 0
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
 	return p, nil
 }
 
-// parsePlanTime parses an RFC3339 string into time.Time. An empty or
-// malformed string returns the zero time, treated as "no timestamp".
 func parsePlanTime(s string) time.Time {
 	if s == "" {
 		return time.Time{}
@@ -364,7 +322,6 @@ func parsePlanTime(s string) time.Time {
 	return t
 }
 
-// splitPlanModels splits a comma-separated allowlist into trimmed patterns.
 func splitPlanModels(s string) []string {
 	if s == "" {
 		return nil
@@ -379,7 +336,6 @@ func splitPlanModels(s string) []string {
 	return out
 }
 
-// boolToInt converts a bool to 0/1 for SQLite INTEGER columns.
 func boolToInt(b bool) int {
 	if b {
 		return 1

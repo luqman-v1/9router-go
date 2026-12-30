@@ -10,17 +10,8 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// deprecationRecordTTL bounds how long a deprecation is cached in memory after
-// a write, so a burst of requests at one dead model does not hammer the kv
-// table with identical upserts.
-//
-// The dashboard reads the database, never this cache, so the TTL only governs
-// write volume: a value dropped early is re-derived from the next 410.
 const deprecationRecordTTL = time.Minute
 
-// cooldownRecordTTL bounds how long a cooldown is cached in memory after a
-// write, so a burst of failures at one model does not hammer the kv table with
-// identical cooldown upserts within a single request window.
 const cooldownRecordTTL = time.Minute
 
 // recordModelDeprecation files what a 410 told us about a model, so the
@@ -55,11 +46,11 @@ func (h *ChatHandler) recordModelDeprecation(ctx context.Context, provider, mode
 
 	if connID != "" {
 		lockKey := canonicalLockModel(provider, model)
-		if err := h.Repo.LockConnectionModel(connID, lockKey, modelDeprecationCooldownSec, 0); err != nil {
+		if err := h.Repo.LockConnectionModel(ctx, connID, lockKey, modelDeprecationCooldownSec, 0); err != nil {
 			log.Warn("deprecation", "model lock failed", "conn", connID, "provider", provider, "model", model, "error", err)
 		}
 		if lockKey != model {
-			_ = h.Repo.LockConnectionModel(connID, model, modelDeprecationCooldownSec, 0)
+			_ = h.Repo.LockConnectionModel(ctx, connID, model, modelDeprecationCooldownSec, 0)
 		}
 	}
 
@@ -74,20 +65,25 @@ func (h *ChatHandler) recordModelDeprecation(ctx context.Context, provider, mode
 	log.Info("deprecation", "model retired upstream", "provider", provider, "model", model, "successor", dep.Successor)
 }
 
-// recordModelCooldown files a transient cooldown for a model after a live
-// failure, so the dashboard can badge it as temporarily unavailable instead of
-// permanently retired.
-//
-// Failures are counted per business request (via the per-context
-// FallbackAttemptRecorder), not per connection attempt: one request that walks
-// three failed accounts records one cooldown, not three. The condition is
-// written in positive form (staticcheck QF1001): record a cooldown when the
-// error is a gateway fault (500–504), a 404, or a model-scoped 429.
 func (h *ChatHandler) recordModelCooldown(ctx context.Context, provider, model, connID string, ue *upstreamError) {
 	if handlerutil.IsProbeContext(ctx) {
 		return
 	}
 	if h.Repo == nil || provider == "" || model == "" || ue == nil {
+		return
+	}
+	// A refusal this gateway produced itself never exercised the account: the
+	// credential is fine, the gateway stopped waiting or refused to dial. Cooling
+	// it would park a healthy connection for something no upstream said, which
+	// is the same reason UpstreamError.Local exists for a full local queue.
+	if ue.Local {
+		return
+	}
+	// A classified pre-output 502 (empty completion, early EOF, readiness
+	// timeout) is not a verdict on the model either: the upstream produced
+	// nothing before the first token, so the model stays available and the
+	// account stays in rotation (OmniRoute `332e93b95`).
+	if isClassifiedEmptyContentError(ue) {
 		return
 	}
 
@@ -103,14 +99,18 @@ func (h *ChatHandler) recordModelCooldown(ctx context.Context, provider, model, 
 	// Always park the failed connection for the cooldown window so this request
 	// fails over to the next account/model. One request that walks three failed
 	// accounts parks all three — that is the failover working as intended.
-	if connID != "" {
+	// ignoreRateLimit skips the park: the operator rides out rate-limit
+	// windows on this connection, so the lock would only block the next
+	// request. (The model cooldown badge below is still written, so the
+	// dashboard keeps showing the upstream condition.)
+	if connID != "" && !h.connectionIgnoresRateLimitByID(connID) {
 		lockKey := canonicalLockModel(provider, model)
 		cooldownSec := providers.ModelCooldownSec
-		if err := h.Repo.LockConnectionModel(connID, lockKey, cooldownSec, 0); err != nil {
+		if err := h.Repo.LockConnectionModel(ctx, connID, lockKey, cooldownSec, 0); err != nil {
 			log.Warn("cooldown", "model lock failed", "conn", connID, "provider", provider, "model", model, "error", err)
 		}
 		if lockKey != model {
-			_ = h.Repo.LockConnectionModel(connID, model, cooldownSec, 0)
+			_ = h.Repo.LockConnectionModel(ctx, connID, model, cooldownSec, 0)
 		}
 	}
 
@@ -136,8 +136,6 @@ func (h *ChatHandler) recordModelCooldown(ctx context.Context, provider, model, 
 // case the provider restores it.
 const modelDeprecationCooldownSec = 24 * 60 * 60
 
-// deprecationDue reports whether enough time has passed since this
-// provider/model pair was last written.
 func (h *ChatHandler) deprecationDue(provider, model string) bool {
 	h.deprecationMu.Lock()
 	defer h.deprecationMu.Unlock()
@@ -146,8 +144,6 @@ func (h *ChatHandler) deprecationDue(provider, model string) bool {
 	return !seen || time.Since(writtenAt) >= deprecationRecordTTL
 }
 
-// markDeprecationWritten stamps the write so the next 410 inside the TTL skips
-// the database.
 func (h *ChatHandler) markDeprecationWritten(provider, model string) {
 	h.deprecationMu.Lock()
 	defer h.deprecationMu.Unlock()
@@ -157,8 +153,6 @@ func (h *ChatHandler) markDeprecationWritten(provider, model string) {
 	h.deprecationCache[providers.DeprecationKey(provider, model)] = time.Now()
 }
 
-// cooldownDue reports whether enough time has passed since this
-// provider/model pair was last cooled down.
 func (h *ChatHandler) cooldownDue(provider, model string) bool {
 	h.deprecationMu.Lock()
 	defer h.deprecationMu.Unlock()
@@ -167,8 +161,6 @@ func (h *ChatHandler) cooldownDue(provider, model string) bool {
 	return !seen || time.Since(writtenAt) >= cooldownRecordTTL
 }
 
-// markCooldownWritten stamps the write so the next failure inside the TTL skips
-// the database.
 func (h *ChatHandler) markCooldownWritten(provider, model string) {
 	h.deprecationMu.Lock()
 	defer h.deprecationMu.Unlock()
@@ -178,9 +170,6 @@ func (h *ChatHandler) markCooldownWritten(provider, model string) {
 	h.cooldownCache[providers.DeprecationKey(provider, model)] = time.Now()
 }
 
-// clearModelDeprecation forgets a recorded deprecation after the model served a
-// request: a provider that brings a model back must stop showing a stale
-// badge on the next dashboard load.
 func (h *ChatHandler) clearModelDeprecation(provider, model string) {
 	if h.Repo == nil || provider == "" || model == "" {
 		return
@@ -190,7 +179,7 @@ func (h *ChatHandler) clearModelDeprecation(provider, model string) {
 		// Nothing recorded (or unreadable): there is no badge to retract.
 		return
 	}
-	if err := h.Repo.ClearModelDeprecation(provider, model); err != nil {
+	if err := h.Repo.ClearModelDeprecationFiling(provider, model, dep); err != nil {
 		log.Warn("deprecation", "clear failed", "provider", provider, "model", model, "error", err)
 		return
 	}

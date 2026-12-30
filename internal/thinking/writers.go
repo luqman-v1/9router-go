@@ -5,9 +5,7 @@ import (
 	"strings"
 )
 
-// applyFormat ports applyFormat: one dialect out. none on a model that
-// cannot disable clamps to level minimal before the writer runs.
-func applyFormat(fmt string, body map[string]any, cfg *Intent, caps providers.Capabilities, supported []string, display string, provider string) {
+func applyFormat(fmt string, body map[string]any, cfg *Intent, caps providers.Capabilities, supported []string, display string, provider, model string) {
 	none := cfg.Mode == ModeNone
 	cd := caps.CanDisableThinking()
 	eff := cfg
@@ -27,12 +25,10 @@ func applyFormat(fmt string, body map[string]any, cfg *Intent, caps providers.Ca
 		display:    display,
 		caps:       caps,
 		provider:   provider,
+		model:      model,
 	})
 }
 
-// knownLevel maps a level the client made up to medium and leaves a level the
-// effort dialects know alone. It is the clamp for a format whose level set is
-// wider than the registry's picker entries.
 func knownLevel(level string) string {
 	if KnownEffort(level) {
 		return strings.ToLower(strings.TrimSpace(level))
@@ -40,9 +36,6 @@ func knownLevel(level string) string {
 	return "medium"
 }
 
-// levelFor emits a level the target accepts. An unknown level becomes medium,
-// and a level the model does not advertise falls back to the closest one it
-// does — a provider answers a level outside its enum with a 400.
 func levelFor(level string, supported []string) string {
 	if level == "max" || level == "ultra" {
 		return NormalizeOpenAILevel(level, supported)
@@ -88,17 +81,21 @@ func levelFor(level string, supported []string) string {
 
 func withDisplay(thinking map[string]any, display string) map[string]any {
 	if display != "" {
-		norm := strings.ToLower(strings.TrimSpace(display))
-		switch norm {
-		case "summarized", "omitted":
-			thinking["display"] = norm
-		case "none", "off", "hidden", "false":
-			thinking["display"] = "omitted"
-		default:
-			thinking["display"] = "summarized"
-		}
+		thinking["display"] = normalizeDisplay(display)
 	}
 	return thinking
+}
+
+func normalizeDisplay(display string) string {
+	norm := strings.ToLower(strings.TrimSpace(display))
+	switch norm {
+	case "summarized", "omitted":
+		return norm
+	case "none", "off", "hidden", "false":
+		return "omitted"
+	default:
+		return "summarized"
+	}
 }
 
 func containsLevel(levels []string, want string) bool {
@@ -110,9 +107,6 @@ func containsLevel(levels []string, want string) bool {
 	return false
 }
 
-// openAILevelFor resolves a level for the OpenAI and OpenAI Responses wires,
-// which reject the literal "auto". "auto" resolves to "high"; every other
-// level is handled by levelFor.
 func openAILevelFor(level string, supported []string) string {
 	if level == "auto" {
 		return "high"

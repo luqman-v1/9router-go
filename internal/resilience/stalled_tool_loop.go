@@ -33,12 +33,10 @@ type StalledLoopIntervention struct {
 	Intervention string `json:"intervention"`
 }
 
-// Error implements error interface.
 func (i *StalledLoopIntervention) Error() string {
 	return i.Message
 }
 
-// FormatAssistantIntervention returns a structured intervention text for the agent.
 func (i *StalledLoopIntervention) FormatAssistantIntervention() string {
 	return fmt.Sprintf(
 		"System Intervention [StalledToolLoopDetected]: You have called tool %q %d consecutive times with identical arguments without state progression. Stop spinning. Evaluate why prior attempts produced no new state, alter your arguments or approach, or summarize your findings to the user.",
@@ -100,8 +98,6 @@ func HashToolArguments(args string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// RecordToolCall records a tool call for a session and checks if it constitutes
-// a stalled tool loop. Returns an intervention if loop threshold is reached.
 func (d *StalledToolLoopDetector) RecordToolCall(sessionKey, toolName, rawArgs string) *StalledLoopIntervention {
 	if sessionKey == "" || toolName == "" {
 		return nil
@@ -172,8 +168,6 @@ func (d *StalledToolLoopDetector) RecordToolCall(sessionKey, toolName, rawArgs s
 	return nil
 }
 
-// ResetSession resets the counter and history for a given session.
-// Typically invoked when user sends a new message or context changes.
 func (d *StalledToolLoopDetector) ResetSession(sessionKey string) {
 	if sessionKey == "" {
 		return
@@ -183,7 +177,6 @@ func (d *StalledToolLoopDetector) ResetSession(sessionKey string) {
 	delete(d.sessions, sessionKey)
 }
 
-// GetConsecutiveCount returns current count for a session.
 func (d *StalledToolLoopDetector) GetConsecutiveCount(sessionKey string) int {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -194,7 +187,6 @@ func (d *StalledToolLoopDetector) GetConsecutiveCount(sessionKey string) int {
 	return sess.ConsecutiveCount
 }
 
-// cleanupExpiredLocked removes sessions inactive past TTL.
 func (d *StalledToolLoopDetector) cleanupExpiredLocked(now time.Time) {
 	for k, sess := range d.sessions {
 		if now.Sub(sess.LastUpdated) > d.ttl {

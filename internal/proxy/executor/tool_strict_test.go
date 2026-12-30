@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// --- OpenAI -> Claude (convertOpenAIToolsToClaude) ---
-
 // claudeToolStrict converts a Chat Completions tool list and returns the single
 // resulting Claude tool. A client strict mode must reach the Claude tool as a
 // real instruction; an unset one must leave no key behind, because a synthesised
@@ -68,10 +66,6 @@ func TestConvertOpenAIToolsToClaudeStrict(t *testing.T) {
 	}
 }
 
-// --- Codex Responses tool build ---
-
-// codexToolStrict runs a Chat Completions body through buildResponsesBody and
-// returns the forwarded Responses tool.
 func codexToolStrict(t *testing.T, tool string) map[string]any {
 	t.Helper()
 	req := buildCodexBody(t, `{"model":"gpt-5.6-terra","messages":[{"role":"user","content":"hi"}],"tools":[`+tool+`]}`)
@@ -205,7 +199,7 @@ func TestBuildResponsesBodyPreservesOptionalToolArguments(t *testing.T) {
 
 func TestClaudeOptionalToolArgumentsRemainOptionalInResponses(t *testing.T) {
 	body := []byte(`{"model":"gpt-6.1-sol","max_tokens":128,"messages":[{"role":"user","content":"Use workspace chung; omit isolation."}],"tools":[{"name":"probe","description":"Do not invent optional arguments","input_schema":{"type":"object","properties":{"prompt":{"type":"string"},"isolation":{"type":"string","enum":["worktree"]}},"required":["prompt"]}}]}`)
-	chat, err := translator.TranslateClaudeToOpenAI(body)
+	chat, err := translator.TranslateClaudeToOpenAI(body, "", "")
 	if err != nil {
 		t.Fatalf("translate Claude request: %v", err)
 	}

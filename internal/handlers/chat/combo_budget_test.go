@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -9,7 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// budgetComboDB builds a repo whose settings carry one combo budget.
 func budgetComboDB(t *testing.T, budgetJSON string) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -33,18 +33,18 @@ func TestComboBudgetGateAdmitsUntilCeiling(t *testing.T) {
 	h := &ChatHandler{Repo: repo}
 
 	for i := 1; i <= 3; i++ {
-		if h.comboBudgetExhausted("cheap") {
+		if h.comboBudgetExhausted(context.Background(), "cheap") {
 			t.Fatalf("request %d must be admitted: ceiling is 3", i)
 		}
-		h.recordComboBudgetCall("cheap")
+		h.recordComboBudgetCall(context.Background(), "cheap")
 	}
-	if !h.comboBudgetExhausted("cheap") {
+	if !h.comboBudgetExhausted(context.Background(), "cheap") {
 		t.Fatal("request 4 must be withheld: ceiling of 3 reached")
 	}
 	// A withheld request charges the combo too, so the gate cannot be beaten
 	// by issuing refused requests.
-	h.recordComboBudgetCall("cheap")
-	if !h.comboBudgetExhausted("cheap") {
+	h.recordComboBudgetCall(context.Background(), "cheap")
+	if !h.comboBudgetExhausted(context.Background(), "cheap") {
 		t.Fatal("combo must stay withheld after a refused request is charged")
 	}
 }
@@ -55,10 +55,10 @@ func TestComboBudgetZeroMeansUnlimited(t *testing.T) {
 	repo := budgetComboDB(t, `"plain":{"stickyLimit":2}`)
 	h := &ChatHandler{Repo: repo}
 	for range 50 {
-		if h.comboBudgetExhausted("plain") {
+		if h.comboBudgetExhausted(context.Background(), "plain") {
 			t.Fatal("unbounded combo must never gate")
 		}
-		h.recordComboBudgetCall("plain")
+		h.recordComboBudgetCall(context.Background(), "plain")
 	}
 }
 
@@ -69,7 +69,7 @@ func TestComboBudgetUnknownComboDoesNotGate(t *testing.T) {
 	repo := budgetComboDB(t, `"cheap":{"budgetCalls":1}`)
 	h := &ChatHandler{Repo: repo}
 	for range 5 {
-		if h.comboBudgetExhausted("never-configured") {
+		if h.comboBudgetExhausted(context.Background(), "never-configured") {
 			t.Fatal("unconfigured combo must never gate")
 		}
 	}
@@ -80,12 +80,12 @@ func TestComboBudgetUnknownComboDoesNotGate(t *testing.T) {
 func TestComboBudgetPerComboIsolation(t *testing.T) {
 	repo := budgetComboDB(t, `"a":{"budgetCalls":2},"b":{"budgetCalls":2}`)
 	h := &ChatHandler{Repo: repo}
-	h.recordComboBudgetCall("a")
-	h.recordComboBudgetCall("a")
-	if !h.comboBudgetExhausted("a") {
+	h.recordComboBudgetCall(context.Background(), "a")
+	h.recordComboBudgetCall(context.Background(), "a")
+	if !h.comboBudgetExhausted(context.Background(), "a") {
 		t.Fatal("combo a must be capped")
 	}
-	if h.comboBudgetExhausted("b") {
+	if h.comboBudgetExhausted(context.Background(), "b") {
 		t.Fatal("combo b must not inherit combo a's spend")
 	}
 }
@@ -105,9 +105,9 @@ func TestComboBudgetPruneUsesEachEntryOwnWindow(t *testing.T) {
 	h := &ChatHandler{Repo: repo}
 
 	// slow spends its whole ceiling inside its own window.
-	h.recordComboBudgetCall("slow")
-	h.recordComboBudgetCall("slow")
-	if !h.comboBudgetExhausted("slow") {
+	h.recordComboBudgetCall(context.Background(), "slow")
+	h.recordComboBudgetCall(context.Background(), "slow")
+	if !h.comboBudgetExhausted(context.Background(), "slow") {
 		t.Fatal("setup: slow must be at its ceiling after 2 calls")
 	}
 
@@ -116,19 +116,17 @@ func TestComboBudgetPruneUsesEachEntryOwnWindow(t *testing.T) {
 	h.comboBudgetMu.Lock()
 	h.comboBudget["slow"].WindowStart = h.comboBudget["slow"].WindowStart.Add(-10 * time.Second)
 	h.comboBudgetMu.Unlock()
-	if !h.comboBudgetExhausted("slow") {
+	if !h.comboBudgetExhausted(context.Background(), "slow") {
 		t.Fatal("setup: slow must still be capped 10s into its hour")
 	}
 
 	// fast records once, which runs the prune pass.
-	h.recordComboBudgetCall("fast")
+	h.recordComboBudgetCall(context.Background(), "fast")
 
-	if !h.comboBudgetExhausted("slow") {
+	if !h.comboBudgetExhausted(context.Background(), "slow") {
 		t.Fatal("slow must keep its spend: it is 10s into its own hour, not expired")
 	}
 }
-
-// TestComboBudgetPruneStillCollectsExpiredEntries pins that the prune still
 
 // TestComboBudgetPruneStillCollectsExpiredEntries is the negative control for
 // the fix above: the prune still does its job, so carrying each entry's own
@@ -142,25 +140,25 @@ func TestComboBudgetPruneStillCollectsExpiredEntries(t *testing.T) {
 	h := &ChatHandler{Repo: repo}
 	// long spends its own ceiling, so the assertion is about the prune
 	// preserving an already-capped neighbour rather than about counting.
-	h.recordComboBudgetCall("long")
-	h.recordComboBudgetCall("long")
-	if !h.comboBudgetExhausted("long") {
+	h.recordComboBudgetCall(context.Background(), "long")
+	h.recordComboBudgetCall(context.Background(), "long")
+	if !h.comboBudgetExhausted(context.Background(), "long") {
 		t.Fatal("setup: long must be at its ceiling before the prune runs")
 	}
-	h.recordComboBudgetCall("short")
+	h.recordComboBudgetCall(context.Background(), "short")
 	h.comboBudgetMu.Lock()
 	// short is expired in its own 1ms window; long is fresh in its hour.
 	h.comboBudget["short"].WindowStart = h.comboBudget["short"].WindowStart.Add(-2 * time.Second)
 	h.comboBudgetMu.Unlock()
 	// long records again, which runs the prune pass over the other entries.
-	h.recordComboBudgetCall("long")
+	h.recordComboBudgetCall(context.Background(), "long")
 	h.comboBudgetMu.Lock()
 	_, shortAlive := h.comboBudget["short"]
 	h.comboBudgetMu.Unlock()
 	if shortAlive {
 		t.Fatal("short must be pruned: it is past its own window")
 	}
-	if !h.comboBudgetExhausted("long") {
+	if !h.comboBudgetExhausted(context.Background(), "long") {
 		t.Fatal("long must keep its spend across the prune that removed short")
 	}
 }
@@ -169,17 +167,25 @@ func TestComboBudgetPruneStillCollectsExpiredEntries(t *testing.T) {
 // window elapses, which is what makes a restart-free gateway recover on its
 // own instead of staying capped forever.
 func TestComboBudgetWindowRecycles(t *testing.T) {
-	repo := budgetComboDB(t, `"cheap":{"budgetCalls":1,"budgetWindowMs":1}`)
+	// The window is wide (an hour, the default) rather than 1 ms: a 1 ms window
+	// made the first assertion a wall-clock race — under -race on a loaded CI
+	// runner more than a millisecond easily passes between the record call and
+	// the exhausted check, the window recycles, and the test fails as
+	// "combo must be capped immediately". The recycle half of the contract is
+	// driven deterministically by backdating WindowStart, the same way
+	// TestComboBudgetPruneExpiredWindows does it.
+	repo := budgetComboDB(t, `"cheap":{"budgetCalls":1,"budgetWindowMs":3600000}`)
 	h := &ChatHandler{Repo: repo}
-	h.recordComboBudgetCall("cheap")
-	if !h.comboBudgetExhausted("cheap") {
+	h.recordComboBudgetCall(context.Background(), "cheap")
+	if !h.comboBudgetExhausted(context.Background(), "cheap") {
 		t.Fatal("combo must be capped immediately after the ceiling")
 	}
-	// A 1 ms window elapses before the next call observes it.
+	// The window elapses: the same backdating the prune test uses, so the
+	// recycle is observed without waiting for (or racing) a real timeout.
 	h.comboBudgetMu.Lock()
-	h.comboBudget["cheap"].WindowStart = h.comboBudget["cheap"].WindowStart.Add(-2_000_000_000)
+	h.comboBudget["cheap"].WindowStart = h.comboBudget["cheap"].WindowStart.Add(-2 * time.Hour)
 	h.comboBudgetMu.Unlock()
-	if h.comboBudgetExhausted("cheap") {
+	if h.comboBudgetExhausted(context.Background(), "cheap") {
 		t.Fatal("expired window must admit the combo again")
 	}
 }
@@ -199,7 +205,7 @@ func TestSingleModelFromComboResolvesRegistryProvider(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	got := h.singleModelFromCombo(nil, []string{"deepseek/deepseek-chat"})
+	got := h.singleModelFromCombo(context.Background(), nil, []string{"deepseek/deepseek-chat"})
 	if got == nil {
 		t.Fatal("expected a resolved single-model target")
 	}
@@ -233,7 +239,7 @@ func TestSingleModelFromComboNestedComboName(t *testing.T) {
 		t.Fatalf("insert inner combo: %v", err)
 	}
 
-	got := h.singleModelFromCombo(nil, []string{"inner-combo"})
+	got := h.singleModelFromCombo(context.Background(), nil, []string{"inner-combo"})
 	if got == nil {
 		t.Fatal("expected the nested combo to resolve")
 	}
@@ -252,7 +258,7 @@ func TestSingleModelFromComboSplitsUnknownProvider(t *testing.T) {
 	defer cleanup()
 	h := NewChatHandler(db.NewRepo(database))
 
-	got := h.singleModelFromCombo(nil, []string{"no-such-provider/no-such-model"})
+	got := h.singleModelFromCombo(context.Background(), nil, []string{"no-such-provider/no-such-model"})
 	if got == nil {
 		t.Fatal("expected a target")
 	}
@@ -273,7 +279,7 @@ func TestSingleModelFromComboFallsBackToComboInfo(t *testing.T) {
 	h := NewChatHandler(db.NewRepo(database))
 
 	info := &ModelInfo{Provider: "deepseek", Model: "deepseek-chat", ConnectionID: "conn-1", ComboModels: []string{"a", "b"}}
-	got := h.singleModelFromCombo(info, nil)
+	got := h.singleModelFromCombo(context.Background(), info, nil)
 	if got.Provider != "deepseek" || got.Model != "deepseek-chat" {
 		t.Errorf("got %s/%s, want the combo info's own target", got.Provider, got.Model)
 	}

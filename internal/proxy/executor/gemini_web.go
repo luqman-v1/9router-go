@@ -95,7 +95,6 @@ func ForwardGeminiWeb(w http.ResponseWriter, req *Request) error {
 	return geminiWebWriteCompletion(w, req, requested, turn)
 }
 
-// geminiWebParseRequest reads the inbound body.
 func geminiWebParseRequest(req *Request) (geminiWebRequestEnvelope, error) {
 	var envelope geminiWebRequestEnvelope
 	if err := json.Unmarshal(req.Body, &envelope); err != nil {
@@ -107,8 +106,6 @@ func geminiWebParseRequest(req *Request) (geminiWebRequestEnvelope, error) {
 	return envelope, nil
 }
 
-// geminiWebRequestedModel is the model id this turn is addressed to. The chat
-// path leaves Request.ModelName unset, so the body carries it.
 func geminiWebRequestedModel(envelope geminiWebRequestEnvelope) string {
 	model := strings.TrimSpace(envelope.Model)
 	if index := strings.LastIndex(model, "/"); index >= 0 {
@@ -117,18 +114,6 @@ func geminiWebRequestedModel(envelope geminiWebRequestEnvelope) string {
 	return model
 }
 
-// geminiWebOnlyModelAdvice explains an unavailable model in terms of the
-// credential the session actually presented.
-//
-// Saying "an anonymous session reaches one model" to a caller whose cookie is
-// configured but expired sends them looking for a cookie they already pasted,
-// and the fix is different: that one has to be replaced, while an anonymous
-// session has to be given one. Naming the wrong cause costs a support round
-// trip, so the advice follows the credential rather than assuming its absence.
-//
-// The cause of a one-model session is a missing `__Secure-1PSIDTS`: that
-// cookie is what carries the session into the model registry, and a header
-// without it is answered as a visitor's however fresh the rest of it is.
 func geminiWebOnlyModelAdvice(cookie string) string {
 	switch {
 	case cookie == "":
@@ -144,11 +129,6 @@ func geminiWebOnlyModelAdvice(cookie string) string {
 	}
 }
 
-// geminiWebSelectModel resolves the registry entry the turn is addressed to.
-//
-// The site answers a model it does not recognize with a different one instead of
-// an error, so an unrecognized id has to be refused here. Naming what the session
-// does offer is what makes the refusal actionable rather than a dead end.
 func geminiWebSelectModel(ctx context.Context, session *geminiWebSession, requested string) (*geminiWebModel, error) {
 	models, err := session.availableModels(ctx)
 	if err != nil {
@@ -163,14 +143,6 @@ func geminiWebSelectModel(ctx context.Context, session *geminiWebSession, reques
 	return model, nil
 }
 
-// geminiWebClassifyFailure maps an error raised before a turn started onto the
-// status the router has to act on.
-//
-// The distinction that matters is between a failure the credential is at fault
-// for and one the site is: the first has to be a 401 so the connection is cooled
-// down and the next one tried, the second a 502. A configured cookie the site
-// refuses is a staleness the user can fix; an anonymous session the site refuses
-// is not a credential problem at all.
 func geminiWebClassifyFailure(err error) error {
 	if errors.Is(err, errGeminiWebSessionRefused) {
 		return geminiWebFailure(http.StatusUnauthorized, err.Error())
@@ -192,12 +164,6 @@ func geminiWebClassifyFailure(err error) error {
 	return geminiWebFailure(http.StatusBadGateway, "gemini-web: "+err.Error())
 }
 
-// geminiWebTurn accumulates one answer and, when the client asked to stream,
-// emits it as it arrives.
-//
-// Gemini Web re-sends the whole answer on every frame rather than deltas, so the
-// accumulation here is a replacement and the deltas are derived from the
-// difference — text the client has already been sent is never sent again.
 type geminiWebTurn struct {
 	requested string
 	resolved  *geminiWebModel
@@ -232,7 +198,6 @@ func newGeminiWebTurn(w http.ResponseWriter, requested string, resolved *geminiW
 	return turn
 }
 
-// apply folds one parsed line into the turn, emitting deltas as it streams.
 func (t *geminiWebTurn) apply(line *geminiWebLine) error {
 	if line.CID != "" || line.Started {
 		t.started = true
@@ -270,14 +235,6 @@ func (t *geminiWebTurn) apply(line *geminiWebLine) error {
 	return nil
 }
 
-// usage reports the token accounting for the turn.
-//
-// The site reports no token counts, so the prompt and the answer are
-// estimated from their text. The reasoning channel is counted as part of the
-// completion, which is where OpenAI's own accounting puts it.
-//
-// The counts are also published on the request context, because that is where
-// the router's own usage recorder reads them from.
 func (t *geminiWebTurn) usage() map[string]any {
 	usage := geminiWebBuildUsage(t.prompt, t.text, t.thinking)
 	if t.req != nil && t.req.Ctx != nil {
@@ -293,10 +250,6 @@ func (t *geminiWebTurn) answered() bool {
 	return t.started && (strings.TrimSpace(t.text) != "" || strings.TrimSpace(t.thinking) != "" || t.done)
 }
 
-// toolCalls recovers the calls a tool-calling turn asked for.
-//
-// A call whose arguments violate the schema the client declared is dropped:
-// the client would fail on it, and the model's prose is the better answer.
 func (t *geminiWebTurn) toolCalls() []deepSeekToolRequest {
 	if !t.toolsEnabled || len(t.tools) == 0 || strings.TrimSpace(t.text) == "" {
 		return nil
@@ -312,9 +265,6 @@ func (t *geminiWebTurn) toolCalls() []deepSeekToolRequest {
 	return valid
 }
 
-// preamble is the prose the model wrote alongside its tool calls. A client that
-// declared tools still expects narration it produced; dropping it makes the
-// assistant turn look like it skipped a step.
 func (t *geminiWebTurn) preamble(calls []deepSeekToolRequest) string {
 	if len(calls) == 0 {
 		return ""
@@ -326,13 +276,6 @@ func (t *geminiWebTurn) preamble(calls []deepSeekToolRequest) string {
 	return strings.TrimSpace(deepSeekSurroundingText(t.text, raws...))
 }
 
-// verifyIdentity refuses a substituted model.
-//
-// The site answers an unknown or unavailable model with a different one and no
-// error, so the only place a substitution can be caught is on the identity it
-// reports for its own answer. Letting it through would file a Flash-Lite answer
-// under a Pro model's name — a failure the caller cannot see, and the reason the
-// model registry is consulted before the turn is sent.
 func (t *geminiWebTurn) verifyIdentity() error {
 	if t.served == "" || t.resolved == nil || t.served == t.resolved.ID {
 		return nil
@@ -346,7 +289,6 @@ func (t *geminiWebTurn) verifyIdentity() error {
 		t.requested, t.servedLabelOrID(), advice))
 }
 
-// servedLabelOrID names the model the site actually used.
 func (t *geminiWebTurn) servedLabelOrID() string {
 	if t.label != "" {
 		return t.label
@@ -370,8 +312,6 @@ func (t *geminiWebTurn) failure(err error) error {
 	return geminiWebClassifyFailure(err)
 }
 
-// geminiWebFailure builds the error the router sees for a failure this executor
-// diagnosed itself.
 func geminiWebFailure(status int, message string) error {
 	return proxy.UpstreamFailure(status, message)
 }

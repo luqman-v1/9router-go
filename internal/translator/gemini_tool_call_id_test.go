@@ -249,10 +249,6 @@ func TestGeminiToolCallNameStoreOrderNeverExceedsEntries(t *testing.T) {
 	}
 }
 
-// ─── helpers ───
-
-// translateToolOnlyResult sends the shape a client produces when it answers a
-// tool call: the result alone, with no assistant turn repeating the call.
 func translateToolOnlyResult(t *testing.T, toolCallID string) []byte {
 	t.Helper()
 	body := `{"model":"gemini-test","messages":[

@@ -6,8 +6,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// poolRotationDB builds a repo holding an active pool, plus a settings row with
-// the given providerStrategies JSON.
 func poolRotationDB(t *testing.T, settingsJSON string) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -36,7 +34,6 @@ func poolRotationDB(t *testing.T, settingsJSON string) *db.Repo {
 	return repo
 }
 
-// insertPools adds n active pools and returns their ids.
 func insertPools(t *testing.T, repo *db.Repo, n int) []string {
 	t.Helper()
 	ids := make([]string, 0, n)

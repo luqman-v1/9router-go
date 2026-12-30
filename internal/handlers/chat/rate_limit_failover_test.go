@@ -14,28 +14,16 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// retryInfoBody is the shape Google answers a spent Gemini/Antigravity quota
-// with: the wait rides on a google.rpc.RetryInfo detail, not on a field the
-// router already parsed.
 func retryInfoBody(delay string) string {
 	return `{"error":{"code":429,"message":"Resource has been exhausted","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"` + delay + `"}]}}`
 }
 
-// rateLimitedBody carries a 429 with no wait instruction at all.
 const rateLimitedBody = `{"error":{"message":"rate limited"}}`
 
-// isoRetryAfterBody carries the wait as an absolute timestamp, the shape
-// extractRetryAfter has always understood.
 func isoRetryAfterBody(d time.Duration) string {
 	return retryAfterBody(time.Now(), d)
 }
 
-// deltaRetryAfterBody carries the wait as a duration instead of an instant.
-//
-// An instant decays while the router processes the failure: on a loaded
-// machine the wait it asks for can be gone before the router reads it, and a
-// test that asserts on the wait then fails on the machine's speed, not on the
-// behaviour. A duration is the same wait however long the handling takes.
 func deltaRetryAfterBody(d time.Duration) string {
 	return `{"error":{"message":"rate limited","retryAfter":"` + d.String() + `"}}`
 }
@@ -99,6 +87,44 @@ func TestRetryAfterWait_Extraction(t *testing.T) {
 			// clock, so allow a second of slack either way.
 			if diff := got - tt.want; diff < -time.Second || diff > time.Second {
 				t.Errorf("retryAfterWait = %v, want %v (+/-1s)", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRetryInfoDelay_SnakeCase(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want time.Duration
+	}{
+		{"detail snake_case", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retry_delay":"60s"}]}}`, 60 * time.Second},
+		{"metadata snake_case", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","metadata":{"retry_delay":"45s"}}]}}`, 45 * time.Second},
+		{"detail camelCase wins", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s","retry_delay":"90s"}]}}`, 30 * time.Second},
+		{"detail snake_case fallback when camelCase invalid", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"invalid","retry_delay":"75s"}]}}`, 75 * time.Second},
+		{"metadata snake_case fallback", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","metadata":{"retryDelay":"","retry_delay":"50s"}}]}}`, 50 * time.Second},
+		// Mixed carriers across details: an existing valid camelCase value in a
+		// later detail still wins over a snake_case value in an earlier one,
+		// matching upstream parseStructuredRetryDelayField precedence.
+		{"mixed detail snake then metadata camel", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retry_delay":"90s"},{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"retryDelay":"30s"}}]}}`, 30 * time.Second},
+		{"mixed metadata snake then detail camel", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"retry_delay":"90s"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s"}]}}`, 30 * time.Second},
+		// With every camelCase carrier empty the snake_case tier decides in
+		// document order, so the earlier detail's 90s wins.
+		{"mixed both camel empty falls to snake in document order", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retry_delay":"90s"},{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"retryDelay":"","retry_delay":"45s"}}]}}`, 90 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := retryInfoDelay([]byte(tt.body))
+			if !ok || got != tt.want {
+				t.Errorf("retryInfoDelay() = (%v, %v), want (%v, true)", got, ok, tt.want)
+			}
+			ue := &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(tt.body)}
+			gotWait, okWait := retryAfterWait(ue)
+			if !okWait || gotWait != tt.want {
+				t.Errorf("retryAfterWait() = (%v, %v), want (%v, true)", gotWait, okWait, tt.want)
+			}
+			if gotCooldown := retryableCooldownSec(http.StatusTooManyRequests, 2*time.Second, ue, ""); gotCooldown != int(tt.want/time.Second) {
+				t.Errorf("retryableCooldownSec() = %d, want %d", gotCooldown, int(tt.want/time.Second))
 			}
 		})
 	}

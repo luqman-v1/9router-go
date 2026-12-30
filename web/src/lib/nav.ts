@@ -31,7 +31,7 @@ export type NavEntry = NavLink | NavAccordion
 
 export interface NavGroup {
   id: string
-  /** Absent for the top group, which renders without a heading. */
+  /** Absent: the group renders without a heading. */
   label?: string
   entries: NavEntry[]
 }
@@ -71,14 +71,14 @@ const NAV_ID_PATTERN = /^[a-z0-9-]{1,32}$/
 
 export const NAV_GROUPS: NavGroup[] = [
   {
-    id: 'main',
+    id: 'general',
+    label: 'General',
     entries: [
       { kind: 'link', id: 'endpoint', label: 'Endpoint & Key', icon: 'api' },
       { kind: 'link', id: 'connections', label: 'Providers', icon: 'dns' },
       { kind: 'link', id: 'combos', label: 'Combo & Vision Adapter', icon: 'layers' },
       { kind: 'link', id: 'analytics', label: 'Usage', icon: 'bar_chart' },
       { kind: 'link', id: 'quota', label: 'Quota Tracker', icon: 'data_usage' },
-      { kind: 'link', id: 'token-saver', label: 'Token Saver', icon: 'savings' },
       { kind: 'link', id: 'cli-tools', label: 'CLI Tools', icon: 'terminal' },
     ],
   },
@@ -86,6 +86,10 @@ export const NAV_GROUPS: NavGroup[] = [
     id: 'advanced-features',
     label: 'Advanced Features',
     entries: [
+      { kind: 'link', id: 'playground', label: 'Playground', icon: 'play_circle' },
+      { kind: 'link', id: 'chaos', label: 'Chaos Mode', icon: 'bolt' },
+      { kind: 'link', id: 'token-saver', label: 'Token Saver', icon: 'savings' },
+      { kind: 'link', id: 'models', label: 'Models', icon: 'tune' },
       { kind: 'link', id: 'security', label: 'Security', icon: 'shield_lock' },
       { kind: 'link', id: 'jailbreak', label: 'Persona', icon: 'masks' },
       PLANS_LINK,
@@ -111,6 +115,7 @@ export const NAV_GROUPS: NavGroup[] = [
         ],
       },
       { kind: 'link', id: 'proxy-pools', label: 'Proxy Pools', icon: 'lan' },
+      { kind: 'link', id: 'model-breakers', label: 'Model Breakers', icon: 'bolt' },
       { kind: 'link', id: 'skills', label: 'Skills', icon: 'extension' },
       // Console Log and Settings sit last on purpose: they are the two entries
       // an operator reaches for after everything else, and Settings is the one

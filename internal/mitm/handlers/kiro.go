@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// inlineImageMime maps Kiro image format to MIME type.
 var inlineImageMime = map[string]string{
 	"png":  "image/png",
 	"jpeg": "image/jpeg",

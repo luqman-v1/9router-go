@@ -24,12 +24,10 @@ import (
 	"9router/proxy/internal/updater"
 )
 
-// clinePassUsageURL is a var so tests can point it at an httptest server.
 var clinePassUsageURL = "https://api.cline.bot/api/v1/users/me/plan/usage-limits"
 
 const clinePassPlan = "ClinePass"
 
-// clinePassWindows fixes the label and order of the three reported windows.
 var clinePassWindows = []struct {
 	kind  string
 	label string
@@ -122,9 +120,6 @@ func clinePassUsageHeaders(accessToken, apiKey string) map[string]string {
 	return headers
 }
 
-// clinePassQuotaRow renders one percent-used window. claudeWindowRow already
-// produces exactly that shape (used/total 100/remaining/resetAt), so the
-// mapping is shared rather than duplicated.
 func clinePassQuotaRow(percentUsed, resetsAt any) map[string]any {
 	used := usageNum(percentUsed, 0)
 	return claudeWindowRow(&used, resetsAt)

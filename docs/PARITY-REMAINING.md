@@ -186,7 +186,7 @@ Memblokir:
 | Item | Bukti belum ada |
 |:---|:---|
 | reset grant free tier (`consumeClaudeResetGrant`, `?cedar_ember=1`, route `claude-reset`) | `grep consumeClaudeResetGrant` → 0 |
-| guard `ANTHROPIC_AUTH_TOKEN` di cli-tools claude-settings | `grep ANTHROPIC_AUTH_TOKEN` → 0 |
+| guard `ANTHROPIC_AUTH_TOKEN` di cli-tools claude-settings | ✅ **selesai** (port `c4690307`) |
 | decloak suffix-fallback (`b65d2d0a`) | ✅ **selesai** (`3292e247`) |
 | `x-claude-code-session-id` / beta merge / rate-limit forward | ✅ **selesai** (`17fe9f8b`) |
 

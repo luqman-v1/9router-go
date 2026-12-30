@@ -13,6 +13,8 @@ import (
 
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
+
+	"github.com/google/uuid"
 )
 
 func TestFreebuff_EnsureMarker(t *testing.T) {
@@ -46,13 +48,13 @@ func TestFreebuff_EnsureMarker(t *testing.T) {
 	// 3. Already marked system prompt - should be idempotent
 	b3 := map[string]any{
 		"messages": []any{
-			map[string]any{"role": "system", "content": "You are Buffy, the strategic coding assistant.\n\nCustom prompt"},
+			map[string]any{"role": "system", "content": freebuffSystemMarker + "\n\nCustom prompt"},
 		},
 	}
 	ensureFreebuffMarker(b3)
 	msgs3 := b3["messages"].([]any)
 	m3 := msgs3[0].(map[string]any)
-	if m3["content"] != "You are Buffy, the strategic coding assistant.\n\nCustom prompt" {
+	if m3["content"] != freebuffSystemMarker+"\n\nCustom prompt" {
 		t.Errorf("unexpected re-marker: %v", m3["content"])
 	}
 
@@ -124,7 +126,7 @@ func TestFreebuff_RootAgentIdForModel(t *testing.T) {
 	cases := map[string]string{
 		"deepseek/deepseek-v4-flash":      "base3-free-deepseek-flash",
 		"deepseek/deepseek-v4-pro":        "base3-free-deepseek",
-		"deepseek/deepseek-v4-flash-fast": "base3-fast",
+		"deepseek/deepseek-v4-flash-fast": "base3-fast-free-deepseek-flash",
 		"z-ai/glm-5.2":                    "base3-free-glm",
 		"z-ai/glm-5.3-flash":              "base3-free-glm-5-3-flash",
 		"mimo/mimo-v2.5":                  "base3-free-mimo",
@@ -154,7 +156,7 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == freebuffSessionPath:
+		case r.URL.Path == freebuffAdmissionPath:
 			atomic.AddInt64(&sessionCalls, 1)
 			if r.Header.Get("Authorization") != "Bearer test-fb-token" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -197,32 +199,52 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 			var body map[string]any
 			_ = json.Unmarshal(bodyBytes, &body)
 
-			// Assert codebuff_metadata
-			meta, ok := body["codebuff_metadata"].(map[string]any)
+			// The CLI nests the metadata under a "codebuff" key, with
+			// "codebuff_metadata" inside it.
+			codebuff, ok := body["codebuff"].(map[string]any)
 			if !ok {
-				t.Errorf("missing codebuff_metadata")
+				t.Errorf("missing codebuff block")
 			} else {
-				if meta["run_id"] != "run-xyz-123" {
-					t.Errorf("expected run_id run-xyz-123, got %v", meta["run_id"])
+				meta, ok := codebuff["codebuff_metadata"].(map[string]any)
+				if !ok {
+					t.Errorf("missing codebuff.codebuff_metadata")
+				} else {
+					if meta["run_id"] != "run-xyz-123" {
+						t.Errorf("expected run_id run-xyz-123, got %v", meta["run_id"])
+					}
+					if meta["freebuff_instance_id"] != "fb-inst-999" {
+						t.Errorf("expected freebuff_instance_id fb-inst-999, got %v", meta["freebuff_instance_id"])
+					}
+					if meta["surface"] != "cli" {
+						t.Errorf("expected surface cli, got %v", meta["surface"])
+					}
+					if meta["freebuff_multi_session"] != "1" {
+						t.Errorf("expected freebuff_multi_session 1, got %v", meta["freebuff_multi_session"])
+					}
+					// client_id cloaking: bare "9router-" branding must never leak
+					// upstream; default requests carry an unbranded random id.
+					clientID, _ := meta["client_id"].(string)
+					if clientID == "" {
+						t.Errorf("expected non-empty client_id")
+					}
+					if strings.HasPrefix(clientID, "9router-") {
+						t.Errorf("client_id must not carry router branding, got %v", clientID)
+					}
 				}
-				if meta["freebuff_instance_id"] != "fb-inst-999" {
-					t.Errorf("expected freebuff_instance_id fb-inst-999, got %v", meta["freebuff_instance_id"])
-				}
-				if meta["surface"] != "cli" {
-					t.Errorf("expected surface cli, got %v", meta["surface"])
-				}
-				if meta["freebuff_multi_session"] != "1" {
-					t.Errorf("expected freebuff_multi_session 1, got %v", meta["freebuff_multi_session"])
-				}
-				// client_id cloaking: bare "9router-" branding must never leak
-				// upstream; default requests carry an unbranded random id.
-				clientID, _ := meta["client_id"].(string)
-				if clientID == "" {
-					t.Errorf("expected non-empty client_id")
-				}
-				if strings.HasPrefix(clientID, "9router-") {
-					t.Errorf("client_id must not carry router branding, got %v", clientID)
-				}
+			}
+
+			// The CLI tags itself and declares its version on every request.
+			if got := r.Header.Get(freebuffClientHeader); got != freebuffClientHeaderValue {
+				t.Errorf("expected %s=%s, got %q", freebuffClientHeader, freebuffClientHeaderValue, got)
+			}
+			if got := r.Header.Get(freebuffClientVersionHeader); got != freebuffCLIVersion {
+				t.Errorf("expected %s=%s, got %q", freebuffClientVersionHeader, freebuffCLIVersion, got)
+			}
+			if got := r.Header.Get(freebuffEnvHeader); !strings.HasPrefix(got, "v1;") {
+				t.Errorf("expected %s to start with v1;, got %q", freebuffEnvHeader, got)
+			}
+			if got := r.Header.Get("User-Agent"); got != freebuffChatUserAgent {
+				t.Errorf("expected User-Agent %q, got %q", freebuffChatUserAgent, got)
 			}
 
 			// Assert system prompt
@@ -304,13 +326,15 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 		t.Errorf("expected 2 startRun calls total, got %d", startRunCalls)
 	}
 
-	// Third call: a stored per-account fingerprintId must be reused verbatim
-	// as client_id (CLI-shaped), not replaced by a random id.
+	// Third call: the stored per-account fingerprintId must NOT be reused as
+	// the client_id. The CLI mints a fresh per-run id there, and reusing the
+	// account's device fingerprint would collapse every request from one
+	// account into a single long-lived client.
 	var cloakedClientID string
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == freebuffSessionPath:
+		case r.URL.Path == freebuffAdmissionPath:
 			_, _ = w.Write([]byte(`{"status":"active","instanceId":"fb-inst-999","expiresAt":"2030-01-01T00:00:00Z"}`))
 		case r.URL.Path == freebuffRunPath:
 			var req map[string]any
@@ -324,7 +348,8 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 			bodyBytes, _ := io.ReadAll(r.Body)
 			var body map[string]any
 			_ = json.Unmarshal(bodyBytes, &body)
-			meta, _ := body["codebuff_metadata"].(map[string]any)
+			codebuff, _ := body["codebuff"].(map[string]any)
+			meta, _ := codebuff["codebuff_metadata"].(map[string]any)
 			cloakedClientID, _ = meta["client_id"].(string)
 			_, _ = w.Write([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
 		default:
@@ -337,8 +362,11 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 	if err := ForwardFreebuff(recorder3, req); err != nil {
 		t.Fatalf("third ForwardFreebuff failed: %v", err)
 	}
-	if cloakedClientID != "fp-account-123" {
-		t.Errorf("expected client_id 'fp-account-123', got %q", cloakedClientID)
+	if cloakedClientID == "" {
+		t.Errorf("expected a non-empty client_id")
+	}
+	if cloakedClientID == "fp-account-123" {
+		t.Errorf("client_id must not reuse the account fingerprint, got %q", cloakedClientID)
 	}
 }
 
@@ -378,7 +406,7 @@ func TestForwardFreebuff_InvalidJSON(t *testing.T) {
 
 func TestFreebuff_RequestSession_ModelLocked_Recovery(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffAdmissionPath {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -415,7 +443,7 @@ func TestFreebuff_RequestSession_ModelLocked_Recovery(t *testing.T) {
 
 func TestFreebuff_RequestSession_ModelLocked_ConflictError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffAdmissionPath {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -476,7 +504,7 @@ func TestFreebuff_RequestSession_ModelLocked_ConflictError(t *testing.T) {
 
 func TestForwardFreebuff_ModelLocked_Writes409(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == freebuffSessionPath {
+		if r.URL.Path == freebuffAdmissionPath {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{
@@ -536,7 +564,7 @@ func TestForwardFreebuff_ModelLocked_Writes409(t *testing.T) {
 
 func TestFreebuff_RequestSession_EmptyInstanceID(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffAdmissionPath {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -562,5 +590,88 @@ func TestFreebuff_RequestSession_EmptyInstanceID(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "freebuff session returned empty instanceId") {
 		t.Errorf("unexpected error message: %v", err)
+	}
+}
+
+// The admission call must carry a CLI-minted instance id: the release binary
+// answers a multi-session POST without one with 400 "Desktop purchase
+// admission requires an instance id", and the purchase is bound to the id the
+// client sent.
+func TestFreebuff_AdmissionCarriesInstanceID(t *testing.T) {
+	var gotInstance, gotAttempt, gotModel, gotVersion string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != freebuffAdmissionPath || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		gotInstance = r.Header.Get(freebuffInstanceHeader)
+		gotAttempt = r.Header.Get(freebuffDesktopAttemptHeader)
+		gotModel = r.Header.Get("x-freebuff-model")
+		gotVersion = r.Header.Get(freebuffClientVersionHeader)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"active","instanceId":"srv-1","expiresAt":"2099-01-01T00:00:00Z"}`))
+	}))
+	defer srv.Close()
+
+	token, model := "tok-admission", "m-admission"
+	clearFreebuffSession(token, model)
+	sess, err := requestFreebuffSession(context.Background(), srv.Client(), srv.URL, token, model, nil)
+	if err != nil {
+		t.Fatalf("admission failed: %v", err)
+	}
+	if sess == nil || sess.InstanceID != "srv-1" {
+		t.Fatalf("unexpected session: %+v", sess)
+	}
+	if !strings.HasPrefix(gotInstance, freebuffInstancePrefix) {
+		t.Fatalf("instance id = %q, want the %q prefix", gotInstance, freebuffInstancePrefix)
+	}
+	if _, err := uuid.Parse(strings.TrimPrefix(gotInstance, freebuffInstancePrefix)); err != nil {
+		t.Errorf("instance id %q does not carry a uuid: %v", gotInstance, err)
+	}
+	// The attempt header carries the bare uuid; the prefixed form is answered
+	// invalid_attempt_id upstream.
+	if gotAttempt != strings.TrimPrefix(gotInstance, freebuffInstancePrefix) {
+		t.Errorf("desktop attempt id = %q, want the bare uuid of %q", gotAttempt, gotInstance)
+	}
+	if gotModel != model {
+		t.Errorf("x-freebuff-model = %q, want %q", gotModel, model)
+	}
+	if gotVersion != freebuffCLIVersion {
+		t.Errorf("client version = %q, want %q", gotVersion, freebuffCLIVersion)
+	}
+}
+
+// Freebuff answers a non-official client with 403 third_party_client_warning
+// and records a strike against the account. The refusal is terminal: it must be
+// surfaced with the upstream's own wording, not passed on as a bare 403 that a
+// caller may treat as retryable.
+func TestFreebuff_ThirdPartyRefusalIsTerminal(t *testing.T) {
+	body := `{"error":"third_party_client_warning","message":"Freebuff free mode only works through the official Freebuff CLI.","strikes":1,"strikeLimit":5}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != freebuffAdmissionPath {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	token, model := "tok-third-party", "m-third-party"
+	clearFreebuffSession(token, model)
+	sess, err := requestFreebuffSession(context.Background(), srv.Client(), srv.URL, token, model, nil)
+	if sess != nil {
+		t.Fatalf("expected no session, got %+v", sess)
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected a 403 UpstreamError, got %v", err)
+	}
+	if !strings.Contains(string(ue.Body), "official Freebuff CLI") {
+		t.Errorf("refusal body lost the upstream explanation: %s", ue.Body)
+	}
+	if !strings.Contains(string(ue.Body), "strike 1") {
+		t.Errorf("refusal body does not report the strike: %s", ue.Body)
 	}
 }

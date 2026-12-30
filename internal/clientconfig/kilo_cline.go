@@ -1,13 +1,5 @@
 package clientconfig
 
-// Kilo Code and Cline CLI. docs/specs/client-schema-matrix.md §3.6, §3.7.
-//
-// Cline is the one client that takes the bare origin rather than the /v1 form,
-// and it is the only one of the nine with two files whose reset has to happen
-// together. Both facts are tested rather than commented, because both are the
-// kind that a reader would assume the other way round.
-
-// kiloProviderKey is the auth entry Kilo Code reads.
 const kiloProviderKey = "openai-compatible"
 
 type kiloAdapter struct{ baseAdapter }
@@ -50,10 +42,8 @@ func (a kiloAdapter) Reset(opts Options) (Result, error) {
 	}}}, nil)
 }
 
-// clineProviderKey is what the provider fields are set to and back from.
 const clineProviderKey = "openai"
 
-// clineNativeProvider is what Reset restores; Cline's own provider id.
 const clineNativeProvider = "cline"
 
 type clineAdapter struct{ baseAdapter }
@@ -123,8 +113,6 @@ func (a clineAdapter) Reset(opts Options) (Result, error) {
 	}, nil)
 }
 
-// clineIsOurs reports whether globalState.json still selects the openai
-// provider this adapter writes.
 func clineIsOurs(file TargetFile) bool {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {

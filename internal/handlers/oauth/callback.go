@@ -2,14 +2,179 @@ package oauth
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"9router/proxy/internal/handlerutil"
 )
 
-// callbackPage is a self-contained OAuth landing page. Providers redirect the
-// user's browser here (e.g. /callback?code=... or /callback#access_token=...)
-// after login; there is no server-side session, so the page extracts the
-// values client-side and asks the user to paste them into the dashboard modal.
-// Served without API key (browsers carry none). All DOM writes use
-// textContent — query values are never injected as HTML (XSS-safe).
+const (
+	callbackRelayTTL         = 5 * time.Minute
+	callbackRelayMaxEntries  = 64
+	callbackRelayMaxValueLen = 4096
+)
+
+type callbackRelayEntry struct {
+	raw       string
+	errorCode string
+	errorDesc string
+	at        time.Time
+}
+
+type callbackRelay struct {
+	mu      sync.Mutex
+	entries map[string]callbackRelayEntry
+	// reconnect binds an OAuth state to the connection row a reconnect flow
+	// was initiated for, so the exchange can prove the operator started it.
+	reconnect map[string]reconnectFlowEntry
+}
+
+type reconnectFlowEntry struct {
+	connectionID string
+	at           time.Time
+}
+
+func newCallbackRelay() *callbackRelay {
+	return &callbackRelay{
+		entries:   make(map[string]callbackRelayEntry),
+		reconnect: make(map[string]reconnectFlowEntry),
+	}
+}
+
+var defaultCallbackRelay = newCallbackRelay()
+
+func (r *callbackRelay) pruneLocked(now time.Time) {
+	for k, e := range r.entries {
+		if now.Sub(e.at) > callbackRelayTTL {
+			delete(r.entries, k)
+		}
+	}
+}
+
+func (r *callbackRelay) evictOldestLocked() {
+	var oldestKey string
+	var oldestAt time.Time
+	for k, e := range r.entries {
+		if oldestKey == "" || e.at.Before(oldestAt) {
+			oldestKey = k
+			oldestAt = e.at
+		}
+	}
+	if oldestKey != "" {
+		delete(r.entries, oldestKey)
+	}
+}
+
+func (r *callbackRelay) record(state, raw, errCode, errDesc string) {
+	if state == "" || (raw == "" && errCode == "") {
+		return
+	}
+	if len(state) > callbackRelayMaxValueLen || len(raw) > callbackRelayMaxValueLen || len(errCode) > callbackRelayMaxValueLen || len(errDesc) > callbackRelayMaxValueLen {
+		return
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneLocked(now)
+	if _, exists := r.entries[state]; !exists && len(r.entries) >= callbackRelayMaxEntries {
+		r.evictOldestLocked()
+	}
+	r.entries[state] = callbackRelayEntry{
+		raw:       raw,
+		errorCode: errCode,
+		errorDesc: errDesc,
+		at:        now,
+	}
+}
+
+func (r *callbackRelay) take(state string) (callbackRelayEntry, bool) {
+	if state == "" {
+		return callbackRelayEntry{}, false
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneLocked(now)
+	entry, ok := r.entries[state]
+	if !ok {
+		return callbackRelayEntry{}, false
+	}
+	delete(r.entries, state)
+	return entry, true
+}
+
+func (r *callbackRelay) bindReconnect(state, connectionID string) {
+	if state == "" || connectionID == "" {
+		return
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, e := range r.reconnect {
+		if now.Sub(e.at) > callbackRelayTTL {
+			delete(r.reconnect, k)
+		}
+	}
+	if _, exists := r.reconnect[state]; !exists && len(r.reconnect) >= callbackRelayMaxEntries {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, e := range r.reconnect {
+			if oldestKey == "" || e.at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = e.at
+			}
+		}
+		if oldestKey != "" {
+			delete(r.reconnect, oldestKey)
+		}
+	}
+	r.reconnect[state] = reconnectFlowEntry{connectionID: connectionID, at: now}
+}
+
+func (r *callbackRelay) takeReconnect(state string) (string, bool) {
+	if state == "" {
+		return "", false
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.reconnect[state]
+	if !ok {
+		return "", false
+	}
+	delete(r.reconnect, state)
+	if now.Sub(entry.at) > callbackRelayTTL {
+		return "", false
+	}
+	return entry.connectionID, true
+}
+
+func extractCallbackRaw(q url.Values, rawQuery string) string {
+	code := firstNonEmpty(q.Get("code"), q.Get("access_token"), q.Get("token"), q.Get("refreshToken"), q.Get("refresh_token"))
+	extra := 0
+	for k, vals := range q {
+		val := firstNonEmpty(vals...)
+		if val == "" {
+			continue
+		}
+		switch k {
+		case "state":
+		case "code", "access_token", "token", "refreshToken", "refresh_token":
+			if val != code {
+				extra++
+			}
+		default:
+			extra++
+		}
+	}
+	if code != "" && extra == 0 {
+		return code
+	}
+	return strings.TrimLeft(rawQuery, "?#&")
+}
+
 const callbackPage = `<!DOCTYPE html>
 <html lang="id">
 <head>
@@ -73,6 +238,8 @@ ol li{margin:4px 0}
       if(window.opener){
         var callbackData={code:code,state:state,error:err||"",errorDescription:errDesc||""};
         var origins=[location.origin,"http://localhost:1455"];
+        var peerHost=location.hostname==="localhost"?"127.0.0.1":(location.hostname==="127.0.0.1"?"localhost":"");
+        if(peerHost){origins.push(location.protocol+"//"+peerHost+(location.port?":"+location.port:""))}
         origins.forEach(function(origin){
           try{window.opener.postMessage({type:"oauth_callback",data:callbackData},origin)}catch(e){}
         });
@@ -130,12 +297,23 @@ ol li{margin:4px 0}
 </body>
 </html>`
 
-// HandleCallbackPage serves the public OAuth landing page.
-// GET /callback — no auth required (provider redirects carry no API key).
 func (h *OAuthHandler) HandleCallbackPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
+	}
+	if r.Method == http.MethodGet {
+		q := r.URL.Query()
+		state := q.Get("state")
+		errCode := firstNonEmpty(q.Get("error"), q.Get("error_code"), q.Get("errorCode"))
+		errDesc := firstNonEmpty(q.Get("error_description"), q.Get("error_desc"), q.Get("message"))
+		var raw string
+		if errCode == "" {
+			raw = extractCallbackRaw(q, r.URL.RawQuery)
+		}
+		if state != "" && (errCode != "" || raw != "") {
+			h.callbackStore().record(state, raw, errCode, errDesc)
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -145,4 +323,25 @@ func (h *OAuthHandler) HandleCallbackPage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_, _ = w.Write([]byte(callbackPage))
+}
+
+func (h *OAuthHandler) HandleCallbackResult(w http.ResponseWriter, r *http.Request) {
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	if state == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing state")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	entry, ok := h.callbackStore().take(state)
+	if !ok {
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"found": false})
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"found":     true,
+		"state":     state,
+		"raw":       entry.raw,
+		"error":     entry.errorCode,
+		"errorDesc": entry.errorDesc,
+	})
 }

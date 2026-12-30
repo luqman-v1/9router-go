@@ -3,13 +3,13 @@
 package integration
 
 import (
+	"context"
+
 	"net/http"
 	"strings"
 	"testing"
 )
 
-// codexSchemaErrorEvent is the shape the Codex backend uses for a rejected
-// tool schema: the failure arrives as an event on an HTTP 200 stream.
 const codexSchemaErrorEvent = `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid schema for function 'Artifact': '^\\p{Cc}...' is not a 'regex'"}}`
 
 // codexEnv boots a gateway whose codex connection points at a fake upstream
@@ -24,7 +24,7 @@ func codexEnv(t *testing.T, handler http.HandlerFunc) *Env {
 
 	priority := 1
 	data := `{"apiKey":"sk-codex","baseUrl":"` + up.URL + `/responses"}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-codex", "codex", "apikey", "Codex Integration", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-codex", "codex", "apikey", "Codex Integration", &priority, data); err != nil {
 		t.Fatalf("create codex connection: %v", err)
 	}
 	return env

@@ -18,8 +18,6 @@ type fusionAnswer struct {
 	text  string
 }
 
-// flattenToolHistory converts tool turns to prose so panel models keep context
-// without emitting tool_calls. Matches JS flattenToolHistory in combo.js.
 func flattenToolHistory(msgs []any) []any {
 	out := make([]any, 0, len(msgs))
 	for _, m := range msgs {
@@ -64,9 +62,24 @@ func flattenToolHistory(msgs []any) []any {
 	return out
 }
 
-// buildJudgePrompt builds the fusion judge system prompt from panel answers.
-// Sources are anonymized so the judge weighs substance, not model reputation.
-// Matches JS buildJudgePrompt in combo.js.
+func stripToolsForNonToolModel(body []byte) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	delete(obj, "tools")
+	delete(obj, "tool_choice")
+	delete(obj, "functions")
+	if msgs, ok := obj["messages"].([]any); ok && len(msgs) > 0 {
+		obj["messages"] = flattenToolHistory(msgs)
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 func buildJudgePrompt(answers []fusionAnswer) string {
 	var panel strings.Builder
 	for i, a := range answers {
@@ -154,7 +167,7 @@ func collectPanel(ctx context.Context, calls []func(context.Context) *fusionResu
 // aborts the upstream HTTP request when the panel moves on without us.
 func (h *ChatHandler) makePanelCall(body []byte, entry, comboName string) func(context.Context) *fusionResult {
 	return func(ctx context.Context) *fusionResult {
-		modelInfo := h.resolveModelEntry(entry)
+		modelInfo := h.resolveModelEntry(ctx, entry)
 		if modelInfo == nil {
 			return &fusionResult{model: entry, err: fmt.Errorf("unresolved model: %s", entry)}
 		}
@@ -164,10 +177,11 @@ func (h *ChatHandler) makePanelCall(body []byte, entry, comboName string) func(c
 		if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
 			connData = &ConnectionData{
 				APIKey:      cfg.DefaultAPIKey,
+				Provider:    modelInfo.Provider,
 				ProxyPoolID: h.ResolveProviderProxyPoolID(modelInfo.Provider),
 			}
 		} else {
-			conn, cData, err := h.getBestConnection(modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
+			conn, cData, err := h.getBestConnectionWithContext(ctx, modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 			if err != nil {
 				return &fusionResult{model: entry, err: err}
 			}
@@ -187,11 +201,15 @@ func (h *ChatHandler) makePanelCall(body []byte, entry, comboName string) func(c
 		}
 
 		rec := &responseBuffer{header: http.Header{}}
-		fwdErr := h.tryForwardWithConnection(forwardRequestParams{
+		fusionParams := forwardRequestParams{
 			Ctx: ctx, W: rec, Provider: modelInfo.Provider, Model: modelInfo.Model,
 			ConnectionID: connID, ConnData: connData, Body: upstreamJSON, Attempts: 1,
 			IsStream: false, TranslateResponse: false, Endpoint: "/v1/chat/completions",
-		})
+		}
+		fwdErr := h.tryForwardWithConnection(fusionParams)
+		if fwdErr != nil {
+			fwdErr = h.walkPoolOnFreeTierRefusalFor(fusionParams, connID, "", "", fwdErr)
+		}
 		if fwdErr != nil {
 			return &fusionResult{model: entry, err: fwdErr}
 		}
@@ -200,7 +218,6 @@ func (h *ChatHandler) makePanelCall(body []byte, entry, comboName string) func(c
 	}
 }
 
-// responseBuffer is a minimal http.ResponseWriter that captures output in memory.
 type responseBuffer struct {
 	header http.Header
 	body   bytes.Buffer
@@ -211,7 +228,6 @@ func (b *responseBuffer) Header() http.Header         { return b.header }
 func (b *responseBuffer) Write(p []byte) (int, error) { return b.body.Write(p) }
 func (b *responseBuffer) WriteHeader(code int)        { b.code = code }
 
-// extractPanelText extracts the content text from a chat completion JSON response.
 func extractPanelText(body []byte) string {
 	var resp struct {
 		Choices []struct {
@@ -229,8 +245,6 @@ func extractPanelText(body []byte) string {
 	return resp.Choices[0].Message.Content
 }
 
-// appendUserTurn appends a user message with the given content to the messages
-// or input array. Restores stream flag from original body.
 func appendUserTurn(body []byte, content string) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {

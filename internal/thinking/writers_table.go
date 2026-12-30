@@ -6,9 +6,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// writerCtx carries what a per-format writer needs: the body to write into,
-// the intent (already clamped to minimal when the model cannot disable), and
-// the capability facts the dialect depends on.
 type writerCtx struct {
 	body       map[string]any
 	eff        *Intent
@@ -18,6 +15,7 @@ type writerCtx struct {
 	display    string
 	caps       providers.Capabilities
 	provider   string
+	model      string
 }
 
 // formatWriters maps a thinking format to the writer that emits its dialect.
@@ -115,16 +113,6 @@ func writeOpenAIResponses(c *writerCtx) {
 	applyOpenAIResponsesOutputFloor(c, lvl)
 }
 
-// applyOpenAIResponsesOutputFloor ensures the level-sized output floor
-// for the Responses wire. Reasoning on the Responses API is billed out of
-// max_output_tokens, and a client budget that is too small is eaten whole
-// by reasoning before any answer is produced. The raise honours
-// max_output_tokens when the client sent it, falling back to max_tokens —
-// responses_request.go maps the former onto the latter before dispatch,
-// so whichever the client used, only that spelling is raised. The floor
-// is level budget + headroom, capped at caps.MaxOutput, matching
-// applyOpenAIOutputFloor. Disabled requests never reach here (the early
-// return above).
 func applyOpenAIResponsesOutputFloor(c *writerCtx, lvl string) {
 	floor := BudgetForLevel(lvl) + claudeThinkingOutputHeadroom
 	if floor <= 0 {
@@ -155,13 +143,20 @@ func writeClaudeAdaptive(c *writerCtx) {
 		c.body["thinking"] = map[string]any{"type": "disabled"}
 		return
 	}
-	// Permanently adaptive models (e.g. Fable 5.1) take effort directly.
+	// Models that can disable thinking need the explicit adaptive switch.
+	// Permanently adaptive models such as Fable 5.1 accept effort directly. Claude
+	// ones still get the switch when it carries a requested display: display
+	// defaults to "omitted" there, so dropping it hides the thinking text. A
+	// thinking-off request (clamped to minimal) asks for no thinking text.
+	// Port of decolua/9router f3e1f716 thinkingUnified.js applyFormat claude-adaptive.
+	lvl := ToLevel(c.eff)
 	if c.canDisable {
 		c.body["thinking"] = withDisplay(map[string]any{"type": "adaptive"}, c.display)
+	} else if c.display != "" && lvl != "minimal" && strings.Contains(strings.ToLower(c.model), "claude") {
+		c.body["thinking"] = map[string]any{"type": "adaptive", "display": normalizeDisplay(c.display)}
 	} else {
 		delete(c.body, "thinking")
 	}
-	lvl := ToLevel(c.eff)
 	effort := "high"
 	switch lvl {
 	case "minimal":
@@ -183,14 +178,6 @@ func writeClaudeAdaptive(c *writerCtx) {
 	}
 }
 
-// ensureClaudeOutputFloor raises the client's output budget to
-// min(floor, caps.MaxOutput) when it is absent or smaller. All three
-// output spellings are honoured: max_tokens, max_completion_tokens and
-// max_output_tokens are the same budget in different dialects, so the
-// raise must win whichever one the client set — and only that one. When
-// the client sent none of them, max_tokens is the one to raise: it is
-// the Claude Messages canonical. A disabled request never reaches here
-// (the early return above).
 func ensureClaudeOutputFloor(body map[string]any, floor int, caps providers.Capabilities) {
 	limit := floor
 	if caps.MaxOutput > 0 && caps.MaxOutput < limit {
@@ -217,9 +204,6 @@ func ensureClaudeOutputFloor(body map[string]any, floor int, caps providers.Capa
 // open-sse/translator/formats/maxTokens.js).
 const claudeThinkingOutputHeadroom = 1024
 
-// Applied to the claude-budget writer's budget floor: a budget is a floor on
-// reasoning, never the answer that follows it, so the output needs the same
-// headroom the adaptive writer ensures for an effort.
 func ensureClaudeBudgetOutputFloor(body map[string]any, budget int, caps providers.Capabilities) {
 	ensureClaudeOutputFloor(body, budget+claudeThinkingOutputHeadroom, caps)
 }
@@ -267,8 +251,6 @@ func writeGeminiBudget(c *writerCtx) {
 	}
 }
 
-// writeZai emits the Z.ai dialect: Z.ai ignores thinking.disabled, so
-// enable_thinking:false is the only way to switch thinking off.
 func writeZai(c *writerCtx) {
 	if c.none && c.canDisable {
 		c.body["enable_thinking"] = false
@@ -333,8 +315,6 @@ func writeKimi(c *writerCtx) {
 	}
 }
 
-// writeMinimax emits the MiniMax dialect: M3 is adaptive, M2.x cannot
-// disable (the clamp above covers that case).
 func writeMinimax(c *writerCtx) {
 	typ := "adaptive"
 	if c.none && c.canDisable {
@@ -374,10 +354,6 @@ func writeStep(c *writerCtx) {
 	}
 }
 
-// writeTokenRouter emits the TokenRouter dialect: its enum is
-// low/medium/high/xhigh/max, so "none" and "auto" are omitted. A model that
-// cannot disable is not omitted: the clamp already turned the disable into
-// the lowest effort, and that effort is what the request carries.
 func writeTokenRouter(c *writerCtx) {
 	if c.none && c.canDisable {
 		return
@@ -396,19 +372,45 @@ func writeTokenRouter(c *writerCtx) {
 	}
 }
 
-// writeKiro writes no field: the Kiro envelope carries the effort in its own
-// schema, not in a body field. This port does not implement that injection
-// (the Kiro translator documents it as not ported), so a Kiro request runs at
-// the model's default effort. The format exists so the pass still strips the
-// reasoning dialects on that lane instead of forwarding a field the Kiro
-// envelope does not carry.
-func writeKiro(c *writerCtx) {}
+// Kiro thinking-budget bounds, from open-sse/config/kiroConstants.js.
+const (
+	// KiroThinkingBudgetDefault is the budget Kiro itself uses when the client
+	// expresses thinking without a size.
+	KiroThinkingBudgetDefault = 16000
+	// KiroThinkingBudgetMax is the ceiling Kiro ignores or rejects above.
+	KiroThinkingBudgetMax = 32000
+)
 
-// writeCommandcode emits the CommandCode dialect: the native CLI sends
-// reasoning_effort inside the params of the /alpha/generate envelope. Go's
-// flat OpenAI body has no params object — buildCommandcodeBody wraps it
-// later and copies the whitelisted top-level keys into params — so the field
-// is written at the top level.
+// writeKiro emits the reasoning request as a concrete thinking budget on
+// additionalModelRequestFields, the one place the Kiro envelope reads it
+// (upstream 3e57bfc2). Kiro answers 200 with no reasoning content when the
+// request carries thinking.type "adaptive" or output_config.effort, so an
+// enabled budget is the only shape that reaches the client at all.
+//
+// The OpenAI body carries no Kiro field of its own: internal/translator copies
+// this key onto the envelope. Models whose effort path is "reasoning" (GPT-5.6)
+// or unsupported (4.5 and older, which reject the fields outright) keep their
+// existing behaviour — nothing is injected.
+func writeKiro(c *writerCtx) {
+	if c.none || providers.ResolveKiroEffortPath(c.model) != "output_config" {
+		return
+	}
+	budget, ok := ToBudget(c.eff, nil)
+	if !ok {
+		return
+	}
+	if budget <= 0 {
+		// auto: upstream's no-budget sentinel means Kiro's own default.
+		budget = KiroThinkingBudgetDefault
+	}
+	if budget > KiroThinkingBudgetMax {
+		budget = KiroThinkingBudgetMax
+	}
+	c.body["additionalModelRequestFields"] = map[string]any{
+		"thinking": map[string]any{"type": "enabled", "budget_tokens": budget},
+	}
+}
+
 func writeCommandcode(c *writerCtx) {
 	if params, ok := c.body["params"].(map[string]any); ok {
 		if c.none && c.canDisable {

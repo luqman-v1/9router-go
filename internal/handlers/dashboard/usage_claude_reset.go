@@ -13,13 +13,10 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// claudeProfileURL fetches the OAuth profile including organization UUID.
 var claudeProfileURL = "https://api.anthropic.com/api/oauth/profile"
 
-// claudeResetClaimBase is the base URL for the reset_rate_limits endpoint.
 var claudeResetClaimBase = "https://api.anthropic.com"
 
-// claudeResetTarget resolves connection details for Claude reset credits.
 type claudeResetTarget struct {
 	ConnectionID string
 	AccessToken  string
@@ -40,6 +37,11 @@ func (h *DashboardHandler) resolveClaudeResetTarget(w http.ResponseWriter, r *ht
 	}
 	if conn == nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
+		return claudeResetTarget{}, false
+	}
+	// A turned-off connection is never read or redeemed against upstream
+	// (9router-pro v0.5.109-pro.16, operator behaviour).
+	if refuseTurnedOffConnection(w, conn) {
 		return claudeResetTarget{}, false
 	}
 	if conn.Provider != "claude" {
@@ -73,7 +75,7 @@ func (h *DashboardHandler) resolveClaudeResetTarget(w http.ResponseWriter, r *ht
 			}
 			data["providerSpecificData"] = psd
 			if updatedData, err := json.Marshal(data); err == nil && h.Repo != nil {
-				_ = h.Repo.UpdateConnectionData(conn.ID, string(updatedData))
+				_ = h.Repo.UpdateConnectionData(r.Context(), conn.ID, string(updatedData))
 			}
 		}
 	}
@@ -110,7 +112,6 @@ func fetchClaudeOrgUUID(ctx context.Context, accessToken string) (string, error)
 	return resp.Organization.UUID, nil
 }
 
-// HandleListClaudeResetCredits handles GET /api/usage/{connectionId}/claude-reset-credits.
 func (h *DashboardHandler) HandleListClaudeResetCredits(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.resolveClaudeResetTarget(w, r)
 	if !ok {
@@ -203,7 +204,6 @@ func (h *DashboardHandler) HandleListClaudeResetCredits(w http.ResponseWriter, r
 	})
 }
 
-// HandleConsumeClaudeResetCredit handles POST /api/usage/{connectionId}/claude-reset-credits/consume.
 func (h *DashboardHandler) HandleConsumeClaudeResetCredit(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.resolveClaudeResetTarget(w, r)
 	if !ok {
@@ -278,7 +278,7 @@ func (h *DashboardHandler) HandleConsumeClaudeResetCredit(w http.ResponseWriter,
 	}
 
 	if h.Repo != nil {
-		if err := h.Repo.ResetConnectionHealthState(target.ConnectionID); err != nil {
+		if err := h.Repo.ResetConnectionHealthState(r.Context(), target.ConnectionID); err != nil {
 			log.Warn("failed to reset connection health state", "connId", target.ConnectionID, "error", err)
 		}
 	}

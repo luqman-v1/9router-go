@@ -174,6 +174,20 @@ func TestOpencodeFreeTierRefusal_ClassifiesGateShapes(t *testing.T) {
 			want:     true,
 		},
 		{
+			name:     "429 free usage limit on the ACP lane",
+			provider: "opencode-acp",
+			status:   http.StatusTooManyRequests,
+			body:     `{"error":{"message":"opencode-acp: free tier refused this egress (FreeUsageLimitError): opencode-acp free tier limit reached for this egress"}}`,
+			want:     true,
+		},
+		{
+			name:     "429 without the usage-limit token on the ACP lane is a real rate limit",
+			provider: "opencode-acp",
+			status:   http.StatusTooManyRequests,
+			body:     `{"error":{"message":"opencode-acp: opencode-acp quota exhausted: too many requests"}}`,
+			want:     false,
+		},
+		{
 			name:     "429 without the usage-limit token is a real rate limit",
 			provider: "opencode",
 			status:   http.StatusTooManyRequests,

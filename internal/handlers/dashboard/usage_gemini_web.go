@@ -8,15 +8,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// gemini-web quota.
-//
-// The site publishes the account's allowance in two windows — a rolling
-// five-hour one and a weekly one — and the dashboard draws them as two rows.
-// The numbers come from the executor, which speaks the site's own RPCs; this
-// file only renders what it returns.
-//
-// The provider is a cookie provider, not an API-key one, so the credential
-// read here is the same cookie the chat path sends.
 func fetchGeminiWebUsage(ctx context.Context, apiKey string) usageResult {
 	cookie := executor.GeminiWebCookieHeader(apiKey)
 	if strings.TrimSpace(cookie) == "" {

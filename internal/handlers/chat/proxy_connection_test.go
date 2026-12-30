@@ -2,9 +2,11 @@ package chat
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 
 	"9router/proxy/internal/db"
+	internalproxy "9router/proxy/internal/proxy"
 )
 
 func TestGetClientForConnection_ProxyPool(t *testing.T) {
@@ -54,18 +56,11 @@ func TestGetClientForConnection_ProxyPool(t *testing.T) {
 		t.Fatal("expected new client with custom proxy transport, got default client")
 	}
 
-	transport, ok := client.Transport.(*http.Transport)
-	if !ok || transport == nil {
-		t.Fatal("expected *http.Transport")
-	}
-
-	req, _ := http.NewRequest("GET", "https://api.openai.com/v1/models", nil)
-	proxyURL, err := transport.Proxy(req)
-	if err != nil {
-		t.Fatalf("proxy resolve error: %v", err)
-	}
-	if proxyURL == nil || proxyURL.String() != "http://user:pass@proxy.example.com:8080" {
-		t.Errorf("expected proxy URL http://user:pass@proxy.example.com:8080, got %v", proxyURL)
+	// The router's own proxy discovery, which unwraps the transport wrappers
+	// this gateway installs instead of asserting the chain's outer shape.
+	proxyURL := internalproxy.ProxyURLForTarget(client, &url.URL{Scheme: "https", Host: "api.openai.com"})
+	if proxyURL != "http://user:pass@proxy.example.com:8080" {
+		t.Errorf("expected proxy URL http://user:pass@proxy.example.com:8080, got %q", proxyURL)
 	}
 }
 

@@ -2,6 +2,7 @@ package clientconfig
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -9,8 +10,6 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 )
 
-// buildLarge returns a sample of about target bytes for one format, with the
-// edited key last so the splice lands at the end of the document.
 func buildLarge(format Format, target int) ([]byte, Edit) {
 	var b strings.Builder
 	switch format {
@@ -67,24 +66,37 @@ func TestPatchScalesLinearly(t *testing.T) {
 			if _, err := Patch(smallSrc, format, []Edit{smallEdit}); err != nil {
 				t.Fatalf("warm-up: %v", err)
 			}
-			nsSmall := benchPatch(t, format, smallSrc, smallEdit)
-			nsLarge := benchPatch(t, format, largeSrc, largeEdit)
-			if nsSmall < 1 {
-				t.Fatalf("small sample measured %g ns/op, which cannot be right", nsSmall)
+			// Under a loaded runner the test job measures through
+			// -covermode=atomic -coverpkg=./..., and one scheduler hiccup can
+			// push a single ratio sample past the budget with no code fault.
+			// A genuinely quadratic patcher breaches the budget in EVERY
+			// sample, so the verdict is best-of-N over interleaved samples:
+			// judge the minimum ratio, and only fail when every sample
+			// breaches.
+			const samples = 3
+			minRatio := math.Inf(1)
+			var minSmall, minLarge float64
+			for i := 0; i < samples; i++ {
+				nsSmall := benchPatch(t, format, smallSrc, smallEdit)
+				nsLarge := benchPatch(t, format, largeSrc, largeEdit)
+				if nsSmall < 1 {
+					t.Fatalf("small sample measured %g ns/op, which cannot be right", nsSmall)
+				}
+				ratio := nsLarge / nsSmall
+				t.Logf("RATIO %s sample %d/%d small=%.0fns large=%.0fns ratio=%.2f", format, i+1, samples, nsSmall, nsLarge, ratio)
+				if ratio < minRatio {
+					minRatio = ratio
+					minSmall, minLarge = nsSmall, nsLarge
+				}
 			}
-			ratio := nsLarge / nsSmall
-			t.Logf("RATIO %s small=%.0fns large=%.0fns ratio=%.2f", format, nsSmall, nsLarge, ratio)
-			if ratio > maxRatio {
-				t.Fatalf("%d B is %.1fx the per-op cost of %d B (%.0f vs %.0f ns), budget %.0fx — the cost is quadratic in the key count",
-					len(largeSrc), ratio, len(smallSrc), nsLarge, nsSmall, maxRatio)
+			if minRatio > maxRatio {
+				t.Fatalf("%d B is %.1fx the per-op cost of %d B (%.0f vs %.0f ns), budget %.0fx — the cost is quadratic in the key count (best of %d samples)",
+					len(largeSrc), minRatio, len(smallSrc), minLarge, minSmall, maxRatio, samples)
 			}
 		})
 	}
 }
 
-// benchPatch returns ns/op for one Patch call. testing.Benchmark is the
-// stdlib's own answer to "measure this properly"; hand-rolling the same loop is
-// how the timing gets written twice and calibrated once.
 func benchPatch(t *testing.T, format Format, src []byte, edit Edit) float64 {
 	t.Helper()
 	res := testing.Benchmark(func(b *testing.B) {

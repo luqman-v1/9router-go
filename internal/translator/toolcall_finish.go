@@ -76,9 +76,6 @@ func NormalizeToolCallFinish(body []byte) []byte {
 	return out
 }
 
-// hasEligibleChoice reports whether any choice of the body carries a "stop" or
-// empty finish_reason on a message with at least one named tool call — the
-// exact vLLM shape that needs the patch.
 func hasEligibleChoice(choices []any) bool {
 	for _, c := range choices {
 		choice, ok := c.(map[string]any)

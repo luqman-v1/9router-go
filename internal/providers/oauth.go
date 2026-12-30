@@ -1,12 +1,14 @@
 package providers
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/handlerutil"
@@ -30,15 +32,26 @@ type OAuthConnectionData struct {
 // OAuthTokenResponse is the JSON response from a token refresh endpoint.
 type OAuthTokenResponse struct {
 	AccessToken string `json:"access_token"`
-	ExpiresIn   int    `json:"expires_in"`
-	Scope       string `json:"scope,omitempty"`
-	TokenType   string `json:"token_type,omitempty"`
+	// Rotating providers (kimi-coding, qoder, codebuddy, cline) hand back a
+	// new refresh grant on every refresh; dropping it strands the stored one.
+	RefreshToken string `json:"refresh_token,omitempty"`
+	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope,omitempty"`
+	TokenType    string `json:"token_type,omitempty"`
 }
 
 // KnownOAuthConfigs maps provider IDs to their OAuth client configuration for token refresh.
 // Client secrets should be set via environment variables.
 var KnownOAuthConfigs = map[string]OAuthClientConfig{
 	"antigravity": {
+		ClientID:     envOr("ANTIGRAVITY_OAUTH_CLIENT_ID", "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"),
+		ClientSecret: envOr("ANTIGRAVITY_OAUTH_CLIENT_SECRET", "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"),
+		TokenURL:     "https://oauth2.googleapis.com/token",
+	},
+	// agy-acp signs in with the same Google OAuth client as antigravity: the
+	// agy CLI accepts those consumer tokens. Its own entry keeps refresh
+	// working for agy-acp connections without touching antigravity rows.
+	"agy-acp": {
 		ClientID:     envOr("ANTIGRAVITY_OAUTH_CLIENT_ID", "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"),
 		ClientSecret: envOr("ANTIGRAVITY_OAUTH_CLIENT_SECRET", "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"),
 		TokenURL:     "https://oauth2.googleapis.com/token",
@@ -83,6 +96,11 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 		ClientSecret: envOr("QODER_CN_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
 	},
+	"qoder-team": {
+		ClientID:     envOr("QODER_TEAM_OAUTH_CLIENT_ID", ""),
+		ClientSecret: envOr("QODER_TEAM_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
+	},
 	"codebuddy-cn": {
 		ClientID:     envOr("CODEBUDDY_CN_OAUTH_CLIENT_ID", ""),
 		ClientSecret: envOr("CODEBUDDY_CN_OAUTH_CLIENT_SECRET", ""),
@@ -97,6 +115,23 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 		ClientID:     envOr("CLINE_OAUTH_CLIENT_ID", ""),
 		ClientSecret: envOr("CLINE_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://api.cline.bot/api/v1/auth/refresh",
+	},
+	// Google AI Ultra plan (per-user quota) — the client Google's own
+	// plan-enabled clients register. The grant is DPoP-bound, so its
+	// refresher lives in internal/proxy/oauth/google_ai_plan.go and is
+	// registered there before RegisterAll walks this map.
+	//
+	// Both credentials default empty and come from the environment, the way
+	// kimi-coding, qoder, codebuddy-* and cline do: GitHub push protection
+	// rejects the public client id and the client secret as new literals
+	// (upstream ships both in its JS registry file), so an operator sets
+	// GOOGLE_AI_PLAN_OAUTH_CLIENT_ID / _SECRET from that file. The sign-in
+	// handler names both when they are missing rather than building a
+	// consent URL Google would refuse.
+	"google-ai-plan": {
+		ClientID:     envOr("GOOGLE_AI_PLAN_OAUTH_CLIENT_ID", ""),
+		ClientSecret: envOr("GOOGLE_AI_PLAN_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://oauth2.googleapis.com/token",
 	},
 	"clinepass": {
 		ClientID:     envOr("CLINE_OAUTH_CLIENT_ID", ""),
@@ -145,22 +180,46 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+const maxOAuthRefreshBodyBytes = 1 << 20
+
+var oauthRefreshClient = &http.Client{Timeout: 15 * time.Second}
+
 // RefreshToken performs an OAuth token refresh for the given provider configuration.
 // Returns the new access token and expires_in duration.
 func RefreshToken(cfg OAuthClientConfig, refreshToken string) (*OAuthTokenResponse, error) {
+	return RefreshTokenWithContext(context.Background(), cfg, refreshToken)
+}
+
+// RefreshTokenWithContext performs an OAuth token refresh bound to ctx.
+// Returns the new access token and expires_in duration.
+func RefreshTokenWithContext(ctx context.Context, cfg OAuthClientConfig, refreshToken string) (*OAuthTokenResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	values := url.Values{
 		"client_id":     {cfg.ClientID},
-		"client_secret": {cfg.ClientSecret},
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {refreshToken},
 	}
-	resp, err := http.PostForm(cfg.TokenURL, values)
+	// Omit an empty client_secret the way internal/proxy/oauth standard.go
+	// does: public-client providers (kimi-coding, qoder, cline) are sent the
+	// parameter only when a secret is actually configured.
+	if cfg.ClientSecret != "" {
+		values.Set("client_secret", cfg.ClientSecret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(values.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("OAuth refresh request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := oauthRefreshClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("OAuth refresh POST: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOAuthRefreshBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read OAuth response: %w", err)
 	}
@@ -188,7 +247,6 @@ func ParseOAuthConnection(data map[string]any) *OAuthConnectionData {
 	}
 }
 
-// IsExpired checks if the OAuth token is expired or will expire within 60 seconds.
 func (o *OAuthConnectionData) IsExpired() bool {
 	if o.ExpiresAt == "" {
 		return false
@@ -200,7 +258,6 @@ func (o *OAuthConnectionData) IsExpired() bool {
 	return time.Now().After(exp.Add(-60 * time.Second))
 }
 
-// BuildRefreshPayload builds the URL-encoded form body for a token refresh request.
 func (c *OAuthClientConfig) BuildRefreshPayload(refreshToken string) string {
 	return url.Values{
 		"client_id":     {c.ClientID},
@@ -222,10 +279,15 @@ func ParseRefreshResponse(body []byte) (*OAuthTokenResponse, error) {
 	return &resp, nil
 }
 
-// BuildConnectionUpdate builds a partial ConnectionData map for DB update.
 func (r *OAuthTokenResponse) BuildConnectionUpdate() map[string]any {
-	return map[string]any{
+	update := map[string]any{
 		"accessToken": r.AccessToken,
 		"expiresAt":   time.Now().Add(time.Duration(r.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
+	// Only when rotated: omitting the key keeps the refresh token already
+	// stored on the connection instead of overwriting it with nothing.
+	if r.RefreshToken != "" {
+		update["refreshToken"] = r.RefreshToken
+	}
+	return update
 }

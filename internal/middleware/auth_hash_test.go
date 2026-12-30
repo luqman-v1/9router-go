@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/keikey"
 )
 
-// newHashTestRepo builds a database with the real schema and no seeded keys,
-// so each test owns exactly the rows it inserts. The raw handle is returned
-// because legacy fixtures must insert plaintext rows directly.
 func newHashTestRepo(t *testing.T) (*db.Repo, *sql.DB, func()) {
 	t.Helper()
 	tmpFile, err := os.CreateTemp("", "test_auth_hash_*.sqlite")
@@ -51,8 +48,6 @@ func insertKey(t *testing.T, database *sql.DB, id, key string, active int) {
 	}
 }
 
-// authRequest runs one request through RequireApiKey and reports the status
-// plus whatever key object reached the next handler.
 func authRequest(t *testing.T, repo *db.Repo, key string) (int, any) {
 	t.Helper()
 	var captured any
@@ -70,8 +65,6 @@ func authRequest(t *testing.T, repo *db.Repo, key string) (int, any) {
 	return rec.Code, captured
 }
 
-// storeHashedKey creates a key and immediately converts its row to the F-6
-// shape: verifier, lookup hash, display value, blank plaintext.
 func storeHashedKey(t *testing.T, repo *db.Repo, id, secret string) {
 	t.Helper()
 	if err := repo.CreateApiKey(id, secret, "n", "m"); err != nil {

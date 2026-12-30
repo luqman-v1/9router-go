@@ -38,6 +38,23 @@ const (
 	kimiResponsesPath = "/responses"
 )
 
+// kimiPlatformBaseURL is the Moonshot platform host a non-sk-kimi- API key
+// must use (upstream decolua/9router 107ee2be: the coding endpoint rejects
+// platform keys). Var so the lane tests can point it at a fake upstream.
+var kimiPlatformBaseURL = providers.KimiPlatformBaseURL
+
+func isKimiPlatformAPIKey(req *Request) bool {
+	return req != nil && req.AuthType == "apikey" &&
+		providers.IsKimiPlatformAPIKeyShape(req.APIKey)
+}
+
+func kimiPlatformLanePath(lanePath string) string {
+	if lanePath == kimiResponsesPath {
+		return "/v1/responses"
+	}
+	return "/v1/chat/completions"
+}
+
 // ForwardKimi handles requests for the kimi and kimi-coding providers.
 //
 // A client-supplied reasoning_effort is normalized onto the values Kimi's
@@ -55,11 +72,6 @@ func ForwardKimi(w http.ResponseWriter, req *Request) error {
 	return forwardKimiChat(w, req, body)
 }
 
-// kimiTargetFormat reports which lane a request must travel on. Both lanes
-// answer on the same key, so a client that already speaks one of them is
-// forwarded as-is; only a format the model does not declare falls back to the
-// model's target lane. An id the registry does not publish takes the Responses
-// lane, which every Kimi Code model serves natively.
 func kimiTargetFormat(ctx context.Context, model string) string {
 	formats, declared := providers.GetModelFormats("kimi", model)
 	if !declared {
@@ -86,25 +98,22 @@ func kimiModel(body []byte) string {
 	return stripOpenCodePrefix(reqObj.Model, "kimi-coding", "kimi", "kmc", "km")
 }
 
-// kimiBaseURL resolves the https://api.kimi.com/coding/v1 prefix of the
-// request's base URL: the registry default or a connection override, whichever
-// lane that base URL named.
 func kimiBaseURL(cfg *providers.ProviderConfig) string {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	base = strings.TrimSuffix(base, kimiChatPath)
 	return strings.TrimSuffix(base, kimiResponsesPath)
 }
 
-// kimiConfig copies the provider config and points it at the chosen lane. The
-// registry header map is shared by every request, so the copy is what keeps a
-// lane swap from writing through to the registry entry.
 func kimiConfig(req *Request, lanePath string) providers.ProviderConfig {
 	cfg := *req.Config
+	if isKimiPlatformAPIKey(req) {
+		cfg.BaseURL = kimiPlatformBaseURL + kimiPlatformLanePath(lanePath)
+		return cfg
+	}
 	cfg.BaseURL = kimiBaseURL(&cfg) + lanePath
 	return cfg
 }
 
-// forwardKimiChat serves the /coding/v1/chat/completions lane.
 func forwardKimiChat(w http.ResponseWriter, req *Request, body []byte) error {
 	if clientFormatFor(reqCtx(req)) == providers.FormatOpenAIResponses {
 		// A /v1/responses client that landed here because its model does not
@@ -135,9 +144,6 @@ func forwardKimiChat(w http.ResponseWriter, req *Request, body []byte) error {
 	return jsonResponse(req.Ctx, w, bytes.NewReader(data), req.TranslateResp, req.ResponseBuf)
 }
 
-// forwardKimiResponses serves the /coding/v1/responses lane Kimi Code serves
-// natively. A Responses client is forwarded untouched; a Chat Completions caller
-// is converted, because the Responses endpoint has no other entry point.
 func forwardKimiResponses(w http.ResponseWriter, req *Request, cleanModel string, body []byte) error {
 	if clientFormatFor(reqCtx(req)) != providers.FormatOpenAIResponses {
 		transformed, _, err := buildResponsesBody(body)

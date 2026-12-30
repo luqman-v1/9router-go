@@ -12,8 +12,6 @@ import (
 // the level set is a function of the model's capabilities, refined by a
 // model-name pattern table and by whether thinking can be switched off.
 
-// Shared level sets (deduped), verified against provider docs and the wire in
-// thinkingUnified.applyFormat.
 var (
 	levelBase    = []string{"none", "low", "medium", "high"}                     // qwen, step, hunyuan, gemini-budget
 	levelOnOff   = []string{"none", "thinking"}                                  // zai (binary), minimax (adaptive)
@@ -31,18 +29,28 @@ var (
 	levelClaudeNoXHigh = []string{"none", "low", "medium", "high", "max"}
 )
 
-// codexGPT56Levels is the shared set for the GPT-5.6 Codex family.
+var openaiMaxEffortModel = regexp.MustCompile(`(?i)(?:^|/)gpt-(?:5\.6|6)(?:[.-]|$)`)
+
+func isOpenAICompatibleNode(provider string) bool {
+	return strings.HasPrefix(provider, "openai-compatible-")
+}
+
 func codexGPT56Levels() []string {
 	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 }
 
-// codexGPT56UltraLevels is the GPT-5.6 sol/terra set, which adds "ultra".
+// codexGPT63AstraLevels adds the "persistent" effort (upstream
+// decolua/9router@1424248de) on top of the advertised astra set; Codex
+// manages long-running turns locally, so the level maps to the wire effort
+// "disabled" on the codex lane.
+func codexGPT63AstraLevels() []string {
+	return []string{"low", "medium", "high", "xhigh", "max", "persistent"}
+}
+
 func codexGPT56UltraLevels() []string {
 	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 }
 
-// formatLevels maps the wire thinking format to its selectable levels and is the
-// source of truth for the picker's options (thinkingLevels.js:19).
 var formatLevels = map[string][]string{
 	"openai":          levelOpenAI,
 	"claude-adaptive": levelBudgetX,
@@ -54,9 +62,11 @@ var formatLevels = map[string][]string{
 	"kimi":            levelMax,
 	"deepseek":        levelHiMax,
 	"commandcode":     levelCMDCode,
-	// Same level set: the Provider API's chat lane carries the identical
-	// reasoning_effort vocabulary, and its Messages lane resolves through the
-	// claude-adaptive capability the way every Anthropic wire does.
+	// Same level set: the Provider API's chat lane carries the same
+	// reasoning_effort vocabulary except the disable: it refuses "none" and
+	// most models refuse its "off", so sanitizeCommandcodeGoatChatBody drops
+	// the field on the wire; its Messages lane
+	// resolves through the claude-adaptive capability like every Anthropic wire.
 	"commandcode-goat": levelCMDCode,
 	"minimax":          levelOnOff,
 	"hunyuan":          levelBase,
@@ -64,16 +74,12 @@ var formatLevels = map[string][]string{
 	"nous":             levelBase,
 }
 
-// thinkingPattern is a model-name override, more precise than the format
-// default. An empty Provider applies to every provider.
 type thinkingPattern struct {
 	Provider string
 	Pattern  string
 	Levels   []string
 }
 
-// patternThinking is ordered; the first match wins
-// (thinkingLevels.js:38).
 var patternThinking = []thinkingPattern{
 	// Gemini Omni accepts only HIGH and LOW — AI Studio answers 400 "protocol
 	// error 3: 'medium' is not a supported thinking level for this model.
@@ -92,6 +98,9 @@ var patternThinking = []thinkingPattern{
 	// thinking cannot be disabled. Upstream carries the same override
 	// (thinkingLevels.js:44).
 	{Pattern: "*gemini*argon*", Levels: []string{"low", "medium", "high"}},
+	// Gemini Helium: LOW/MEDIUM/HIGH/XHIGH — successor to Hydrogen and on the
+	// same gemini-level wire. Thinking cannot be disabled.
+	{Pattern: "*gemini*helium*", Levels: []string{"low", "medium", "high", "xhigh"}},
 	// Gemini 4 Hydrogen: LOW/MEDIUM/HIGH/XHIGH — adds an xhigh tier above Argon.
 	// Thinking cannot be disabled, so "none" is stripped by CanDisableThinking.
 	{Pattern: "*gemini*hydrogen*", Levels: []string{"low", "medium", "high", "xhigh"}},
@@ -106,6 +115,7 @@ var patternThinking = []thinkingPattern{
 	{Pattern: "*gemini-3.6*", Levels: []string{"low", "medium", "high"}},
 	{Pattern: "*claude*4.6*", Levels: levelClaudeNoXHigh},
 	{Pattern: "*claude*4-6*", Levels: levelClaudeNoXHigh},
+	{Provider: "codex", Pattern: "*gpt-6.3-astra*", Levels: codexGPT63AstraLevels()},
 	{Provider: "codex", Pattern: "*gpt-6*", Levels: codexGPT56Levels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-sol*", Levels: codexGPT56UltraLevels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-terra*", Levels: codexGPT56UltraLevels()},
@@ -127,6 +137,15 @@ var patternThinking = []thinkingPattern{
 	// mimo-v2.5-pro on opencode-go rejects reasoning_effort "max" (probed live);
 	// v2.5 accepts it.
 	{Pattern: "*mimo*v2.5-pro*", Levels: []string{"none", "low", "medium", "high", "xhigh"}},
+	{Provider: "opencode-go", Pattern: "*muse-ember*", Levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}},
+	{Provider: "openrouter", Pattern: "*muse-ember*", Levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}},
+	{Pattern: "*muse-ember*", Levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}},
+	// Command Code (Provider API): deepseek-v4.1-flash* supports none/low/high/max
+	// (omitting medium/xhigh), while deepseek-v4-pro / v4-flash take none/high/max.
+	{Provider: "commandcode-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
+	{Provider: "cmc-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
+	{Provider: "commandcode-goat", Pattern: "*deepseek-v4*", Levels: []string{"none", "high", "max"}},
+	{Provider: "cmc-goat", Pattern: "*deepseek-v4*", Levels: []string{"none", "high", "max"}},
 	// DeepSeek v4.* (Alibaba MaaS, probed live): effort low|medium|high|xhigh|max
 	// all 200 via output_config.effort; "none" is a 400 on the anthropic route
 	// (disable thinking instead). none kept for the picker = disable.
@@ -159,20 +178,23 @@ var patternThinking = []thinkingPattern{
 	{Provider: "codebuddy-cn", Pattern: "hy4-preview", Levels: []string{"high"}},
 	// codebuddy-intl rides the same gateway catalog, so its deepseek levels match.
 	{Provider: "codebuddy-intl", Pattern: "deepseek-v4*", Levels: []string{"low", "high", "xhigh"}},
+	// MiniMax direct API-key lane: M4 takes the five adaptive efforts and
+	// cannot switch thinking off; older models keep their wire defaults.
+	// Provider-qualified so a same-named model on another lane (minimax-code
+	// M3) keeps its own set. Upstream 7bf4dac6.
+	{Provider: "minimax", Pattern: "MiniMax-M4", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
+	{Provider: "minimax-cn", Pattern: "MiniMax-M4", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M3.1
 	// always thinks (no none) and offers the five efforts; M3 is switchable
 	// with none/high only. The M2.7 pair takes no pattern and falls through to
 	// the claude-adaptive set minus none, because canDisable is false.
-	// Provider-qualified and case-insensitive glob matching, so both the
-	// canonical id and the published alias resolve to the same set.
+	// Provider-qualified and case-insensitive glob matching; the published
+	// aliases (mmc/mmg) match these rows through the canonical-provider check
+	// in GetThinkingLevels, so no per-alias duplicates are needed.
 	{Provider: "minimax-code", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
 	{Provider: "minimax-code-global", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code-global", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
-	{Provider: "mmc", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
-	{Provider: "mmc", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
-	{Provider: "mmg", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
-	{Provider: "mmg", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
 }
 
 // codexModelThinkingLevels mirrors the per-model `thinkingLevels` field of the
@@ -181,18 +203,19 @@ var patternThinking = []thinkingPattern{
 // lives here. GPT-6 Sol/Luna are "responses-lite": they take an effort but
 // neither "none" nor "minimal".
 var codexModelThinkingLevels = map[string][]string{
-	"gpt-6-sol":   {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6-luna":  {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6.1-sol": {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6-sol":     {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6-luna":    {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.1-sol":   {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.2-sol":   {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.3-astra": codexGPT63AstraLevels(),
 	// The `[1m]` ids resolve to their base model upstream (upstreamModelId),
 	// so they keep the base model's level set.
-	"gpt-6-sol[1m]":  {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6-luna[1m]": {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6-sol[1m]":     {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6-luna[1m]":    {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.2-sol[1m]":   {"low", "medium", "high", "xhigh", "max"},
+	"gpt-6.3-astra[1m]": codexGPT63AstraLevels(),
 }
 
-// codexModelLevels returns the registry-declared levels for a Codex model, with
-// any trailing "(level)" override stripped first — the suffix is a 9router
-// request override, not part of the model id.
 func codexModelLevels(provider, model string) []string {
 	if provider != "codex" {
 		return nil
@@ -216,18 +239,31 @@ func GetThinkingLevels(provider, model string) []string {
 	// A registry-declared per-model set wins over everything, then the pattern
 	// table, then the wire format's default — the order upstream resolves in.
 	levels := codexModelLevels(provider, model)
+	patternMatched := false
 	if levels == nil {
 		levels = formatLevels[caps.ThinkingFormat]
 		if levels == nil {
 			levels = levelBase
 		}
 		for _, entry := range patternThinking {
-			if entry.Provider != "" && entry.Provider != provider {
+			// Pattern rows are keyed by canonical provider id; a published
+			// alias ("mmc") matches its canonical rows ("minimax-code") so
+			// the alias lane resolves the same set.
+			if entry.Provider != "" && entry.Provider != provider && entry.Provider != ResolveAlias(provider) {
 				continue
 			}
 			if matchThinkingGlob(entry.Pattern, model) {
 				levels = entry.Levels
+				patternMatched = true
 				break
+			}
+		}
+		// OpenAI-compatible nodes expose GPT-5.6 / GPT-6 with the "max" effort,
+		// unlike the built-in openai lane which clamps "max" to "xhigh".
+		if !patternMatched && isOpenAICompatibleNode(provider) {
+			baseID, _ := splitThinkingSuffix(model)
+			if openaiMaxEffortModel.MatchString(baseID) {
+				levels = codexGPT56Levels()
 			}
 		}
 	}
@@ -237,7 +273,6 @@ func GetThinkingLevels(provider, model string) []string {
 	return append([]string(nil), levels...)
 }
 
-// withoutLevel returns levels without the given level.
 func withoutLevel(levels []string, drop string) []string {
 	out := make([]string, 0, len(levels))
 	for _, l := range levels {

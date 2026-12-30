@@ -4,36 +4,31 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	json "encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
 	"unicode"
 )
 
-// ZCode plan-lane usage — the start-plan grant buckets behind the two plan
-// models, read the way the standalone zcode bridge reads them
-// (zcode-bridge/quota.js). GET /api/v1/zcode-plan/billing/balance answers
-// both the plan definitions and the per-entitlement balances with daily /
-// one-time periods; billing/current is the definitions-only fallback.
-//
-// The balance endpoint refuses any request without a `x-device-mid` UUID
-// (code 3001 parameter error) and the `app_version`/`platform` query —
-// verified live 2026-11-01. `current` wants bare auth only: the control
-// face empties its payload.
-
 const (
 	zcodeBalancePath = "/api/v1/zcode-plan/billing/balance"
 	zcodeCurrentPath = "/api/v1/zcode-plan/billing/current"
+	// zcodePreviewPath lists the plans this account may claim (the source of
+	// the dashboard's claimable badge and claim chooser).
+	zcodePreviewPath = "/api/v1/zcode-plan/billing/preview"
+	// zcodeClaimPath claims one plan. The release app sends {plan_id} plus the
+	// Aliyun captcha headers when its verification preflight is enabled.
+	zcodeClaimPath = "/api/v1/zcode-plan/billing/claim"
 )
 
-// zcodeBillingOrigin is a var, not a const, so a test can point the fetcher at
-// an httptest server. Same shape as antigravityDashboardBaseURL: the paths
-// above stay constants, only the host moves.
+// zcodePlanAppVersion is the app version the plan endpoints are queried with.
+// It is the one the usage read already sends; upstream compares the declared
+// version against its latest release and refuses claims from stale clients.
+const zcodePlanAppVersion = "3.16.3"
+
 var zcodeBillingOrigin = "https://zcode.z.ai"
 
-// fetchZcodeUsage reads one connection's grant buckets and renders the
-// normalized {plan, quotas} shape the dashboard parser consumes: one row
-// per model, plans summed the way bridge quota.js byModel() does.
 func fetchZcodeUsage(ctx context.Context, jwt, deviceID string) usageResult {
 	jwt = strings.TrimSpace(jwt)
 	if jwt == "" {
@@ -69,20 +64,163 @@ func fetchZcodeUsage(ctx context.Context, jwt, deviceID string) usageResult {
 			}
 		}
 	}
-	if len(plans) == 0 && len(balances) == 0 {
-		return usageResult{plan: "ZCode", message: "ZCode connected. No plan grants reported for this account.", bare: true}
-	}
 
 	quotas := zcodeQuotaRows(plans, balances)
-	if len(quotas) == 0 {
-		return usageResult{plan: "ZCode", message: "ZCode connected. No usage rows reported.", bare: true}
+	// The claimable campaign (e.g. Weekend Build) lives on a separate
+	// endpoint, and its preview is the ONLY place an unclaimed campaign
+	// appears: an account that has never claimed has no balance rows at
+	// all, so the preview must ride along even when quotas is empty —
+	// otherwise the tracker reports "No plan grants" and hides the very
+	// campaign the operator could claim. Its failure still must not hide
+	// the quota rows (or the empty-state message) below.
+	var claimable []zcodeClaimablePlan
+	if c, err := zcodeClaimable(ctx, jwt, deviceID); err == nil {
+		claimable = c
 	}
-	return usageResult{plan: "ZCode", quotas: quotas}
+	if len(quotas) == 0 {
+		res := usageResult{
+			plan:    "ZCode",
+			message: "ZCode connected. No plan grants reported for this account.",
+			bare:    true,
+		}
+		if len(claimable) > 0 {
+			res.extra = map[string]any{"claimable": claimable}
+		}
+		return res
+	}
+	res := usageResult{plan: "ZCode", quotas: quotas}
+	if len(claimable) > 0 {
+		res.extra = map[string]any{"claimable": claimable}
+	}
+	return res
 }
 
-// zcodeBillingGet performs one billing GET with the auth (and optional
-// control) face, unwrapping the {code,msg,data} envelope. A non-zero code
-// inside a 200 is an error carrying the envelope's own message.
+type zcodeClaimablePlan struct {
+	PlanID       string  `json:"planId"`
+	Name         string  `json:"name"`
+	Description  string  `json:"description,omitempty"`
+	Priority     float64 `json:"priority"`
+	TotalTokens  float64 `json:"totalTokens"`
+	AllowanceDay float64 `json:"allowanceDay,omitempty"`
+	Period       string  `json:"period,omitempty"`
+}
+
+func zcodeClaimable(ctx context.Context, jwt, deviceID string) ([]zcodeClaimablePlan, error) {
+	q := "?app_version=" + zcodePlanAppVersion + "&platform=linux-amd64"
+	body, _, err := zcodeBillingGet(ctx, zcodePreviewPath+q, jwt, zcodeDeviceMid(deviceID))
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := body["plans"].([]any)
+	out := make([]zcodeClaimablePlan, 0, len(rows))
+	for _, raw := range rows {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := strings.TrimSpace(usageStr(m["plan_id"]))
+		if id == "" {
+			continue
+		}
+		p := zcodeClaimablePlan{
+			PlanID:      id,
+			Name:        zcodePlanLabel(usageStr(m["name"])),
+			Description: strings.TrimSpace(usageStr(m["description"])),
+			Priority:    usageNum(m["priority"], 0),
+		}
+		ents, _ := m["entitlements"].([]any)
+		for _, e := range ents {
+			ent, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			p.TotalTokens += usageNum(ent["grant_units"], 0)
+			if p.AllowanceDay == 0 {
+				p.AllowanceDay = usageNum(ent["allowance_day"], 0)
+			}
+			if p.Period == "" {
+				p.Period = strings.ToLower(usageStr(ent["period"]))
+			}
+		}
+		if p.Name == "" {
+			p.Name = id
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+type zcodeClaimResult struct {
+	Claimed bool   `json:"claimed"`
+	PlanID  string `json:"planId"`
+	Code    int64  `json:"code"`
+	Message string `json:"message,omitempty"`
+}
+
+func zcodeClaim(ctx context.Context, jwt, deviceID, planID string) (zcodeClaimResult, int, error) {
+	res := zcodeClaimResult{PlanID: planID}
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return res, http.StatusBadRequest, fmt.Errorf("planId is required")
+	}
+	headers := map[string]string{
+		"Authorization":       "Bearer " + jwt,
+		"Accept":              "application/json",
+		"Content-Type":        "application/json",
+		"X-ZCode-App-Version": zcodePlanAppVersion,
+		"X-Platform":          "linux-amd64",
+	}
+	if mid := zcodeDeviceMid(deviceID); mid != "" {
+		headers["X-Device-Mid"] = mid
+	}
+	payload, _ := json.Marshal(map[string]string{"plan_id": planID})
+	status, _, out, err := usageDo(ctx, http.MethodPost, zcodeBillingOrigin+zcodeClaimPath, headers, payload)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return res, status, fmt.Errorf("ZCode authentication expired. Please re-authorize this connection.") //nolint:staticcheck // user-facing message; the dashboard renders it verbatim
+	}
+	if err != nil {
+		return res, status, err
+	}
+	env := usageJSON(out)
+	if env == nil {
+		return res, status, fmt.Errorf("HTTP %d", status)
+	}
+	res.Code = int64(usageNum(env["code"], -1))
+	res.Message = strings.TrimSpace(usageStr(env["msg"]))
+	if res.Message == "" {
+		res.Message = strings.TrimSpace(usageStr(env["message"]))
+	}
+	if status < 200 || status >= 300 {
+		if res.Message == "" {
+			res.Message = fmt.Sprintf("HTTP %d", status)
+		}
+		return res, status, fmt.Errorf("%s", res.Message)
+	}
+	if res.Code != 0 {
+		if res.Message == "" {
+			res.Message = fmt.Sprintf("code %d", res.Code)
+		}
+		return res, status, fmt.Errorf("%s", res.Message)
+	}
+	data, _ := env["data"].(map[string]any)
+	if data == nil || data["plan"] == nil {
+		return res, status, fmt.Errorf("claim answer carried no plan")
+	}
+	res.Claimed = true
+	return res, status, nil
+}
+
+func zcodePlanLabel(name string) string {
+	name = strings.TrimSpace(name)
+	for _, prefix := range []string{"ZCODE ", "ZCode "} {
+		name = strings.TrimPrefix(name, prefix)
+	}
+	if name != "" && name == strings.ToUpper(name) {
+		name = zcodeTitleCase(name)
+	}
+	return name
+}
+
 func zcodeBillingGet(ctx context.Context, path, jwt, deviceMid string) (map[string]any, int, error) {
 	headers := map[string]string{
 		"Authorization": "Bearer " + jwt,
@@ -113,8 +251,6 @@ func zcodeBillingGet(ctx context.Context, path, jwt, deviceMid string) (map[stri
 	return data, status, nil
 }
 
-// zcodePlanRows splits a balance/current payload into its plan definitions
-// and per-entitlement balance rows.
 func zcodePlanRows(data map[string]any) ([]map[string]any, []map[string]any) {
 	if data == nil {
 		return nil, nil
@@ -133,9 +269,6 @@ func zcodePlanRows(data map[string]any) ([]map[string]any, []map[string]any) {
 	return toMaps(plans), toMaps(balances)
 }
 
-// zcodeQuotaRows merges plan entitlements and balance rows into per-model
-// dashboard rows — the Go twin of bridge quota.js mergeRows + byModel:
-// every grant is kept, keyed by model id, usage summed across plans.
 func zcodeQuotaRows(plans, balances []map[string]any) map[string]any {
 	// Entitlement metadata keyed by entitlement_id: show_name, grant and
 	// period for rows the balance list does not carry.
@@ -263,14 +396,7 @@ func zcodeQuotaRows(plans, balances []map[string]any) map[string]any {
 			// "GLM-5.3 (Start Plan)" — short plan label, drop the vendor
 			// prefix noise the upstream plan names carry, and quiet a
 			// plan whose own name is all-caps ("ZCODE WEEKEND BUILD").
-			plan := b.planName
-			for _, prefix := range []string{"ZCODE ", "ZCode "} {
-				plan = strings.TrimPrefix(plan, prefix)
-			}
-			if plan != "" && plan == strings.ToUpper(plan) {
-				plan = zcodeTitleCase(plan)
-			}
-			name = fmt.Sprintf("%s (%s)", b.display, plan)
+			name = fmt.Sprintf("%s (%s)", b.display, zcodePlanLabel(b.planName))
 		}
 		// The dashboard's generic parser names each row after its map key,
 		// so the pretty name is the key. The internal model id rides along
@@ -319,8 +445,6 @@ func zcodeTitleCase(s string) string {
 	return strings.Join(words, " ")
 }
 
-// zcodeCapabilityModels reads the `model:` prefixed capability entries —
-// the model ids an entitlement bills.
 func zcodeCapabilityModels(row map[string]any) []string {
 	caps, _ := row["capabilities"].([]any)
 	models := make([]string, 0, len(caps))
@@ -336,10 +460,6 @@ func zcodeCapabilityModels(row map[string]any) []string {
 	return models
 }
 
-// zcodeDeviceMid picks the billing device UUID: the connection's stored
-// deviceId when present, else a stable per-connection fallback. The gateway
-// uuid.parse's the value — it must look like a UUID, which the fallback
-// guarantees by seeding a hex string from the caller's id.
 func zcodeDeviceMid(deviceID string) string {
 	if id := strings.TrimSpace(deviceID); id != "" {
 		return id

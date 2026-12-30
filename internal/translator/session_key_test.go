@@ -166,8 +166,6 @@ func isSessionKeyName(name string) bool {
 	return lower == "sessionkey" || strings.HasSuffix(lower, "sessionkey")
 }
 
-// usesWallClockOnly reports whether expr formats a time.Now() value and never
-// reaches for the uniqueness counter.
 func usesWallClockOnly(expr ast.Expr) bool {
 	fromClock := false
 	ast.Inspect(expr, func(n ast.Node) bool {

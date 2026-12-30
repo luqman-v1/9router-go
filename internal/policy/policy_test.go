@@ -8,7 +8,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// stubPlans is a PlanSource that answers from a map, or fails on demand.
 type stubPlans struct {
 	plans map[string]db.Plan
 	err   error

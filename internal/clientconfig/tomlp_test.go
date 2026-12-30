@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// T1–T12: the TOML half of §7.2.
-
 const tomlCodex = `# head comment
 [model_providers.9router]
 base_url = "https://api.example.com/v1" # keep me

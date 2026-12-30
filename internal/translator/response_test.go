@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// --- extractReasoningText ---
-
 func TestExtractReasoningText(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -27,8 +25,6 @@ func TestExtractReasoningText(t *testing.T) {
 		})
 	}
 }
-
-// --- formatSSE ---
 
 func TestFormatSSE(t *testing.T) {
 	event := map[string]any{
@@ -55,8 +51,6 @@ func TestFormatSSE(t *testing.T) {
 		t.Errorf("delta mismatch: %v", parsed["delta"])
 	}
 }
-
-// --- TranslateOpenAIToClaudeStream edge cases ---
 
 func TestTranslateOpenAIToClaudeStream_EdgeCases(t *testing.T) {
 	t.Run("empty input returns nil", func(t *testing.T) {
@@ -196,12 +190,10 @@ func TestTranslateOpenAIToClaudeStream_EdgeCases(t *testing.T) {
 	})
 }
 
-// --- TranslateOpenAIToClaude (non-stream) ---
-
 func TestTranslateOpenAIToClaude(t *testing.T) {
 	t.Run("basic text response", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-123","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"Hello!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
-		out, _, err := TranslateOpenAIToClaude(input)
+		out, _, err := TranslateOpenAIToClaude(input, PricingSeed{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -225,7 +217,7 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 
 	t.Run("response with reasoning", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-r","model":"o3-mini","choices":[{"index":0,"message":{"role":"assistant","content":"Answer","reasoning_content":"Let me think..."},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":20}}`)
-		out, _, err := TranslateOpenAIToClaude(input)
+		out, _, err := TranslateOpenAIToClaude(input, PricingSeed{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -240,7 +232,7 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 
 	t.Run("response with tool calls", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-t","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"Read","arguments":"{\"path\":\"/tmp\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
-		out, _, err := TranslateOpenAIToClaude(input)
+		out, _, err := TranslateOpenAIToClaude(input, PricingSeed{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -257,14 +249,14 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 	})
 
 	t.Run("empty response returns error", func(t *testing.T) {
-		_, _, err := TranslateOpenAIToClaude([]byte(""))
+		_, _, err := TranslateOpenAIToClaude([]byte(""), PricingSeed{})
 		if err == nil {
 			t.Error("expected error for empty input")
 		}
 	})
 
 	t.Run("no choices returns error", func(t *testing.T) {
-		_, _, err := TranslateOpenAIToClaude([]byte(`{"id":"chatcmpl-empty","model":"gpt-4o","choices":[]}`))
+		_, _, err := TranslateOpenAIToClaude([]byte(`{"id":"chatcmpl-empty","model":"gpt-4o","choices":[]}`), PricingSeed{})
 		if err == nil {
 			t.Error("expected error for zero choices")
 		}
@@ -272,7 +264,7 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 
 	t.Run("claude message body passes through", func(t *testing.T) {
 		input := []byte(`{"id":"msg_01","type":"message","role":"assistant","model":"minimax-m3.1-flash","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":12,"output_tokens":5}}`)
-		out, u, err := TranslateOpenAIToClaude(input)
+		out, u, err := TranslateOpenAIToClaude(input, PricingSeed{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -285,7 +277,7 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 	})
 
 	t.Run("claude error envelope still fails translation", func(t *testing.T) {
-		_, _, err := TranslateOpenAIToClaude([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}`))
+		_, _, err := TranslateOpenAIToClaude([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}`), PricingSeed{})
 		if err == nil {
 			t.Error("expected error for a claude error envelope")
 		}
@@ -293,7 +285,7 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 
 	t.Run("proxy_ prefix stripped", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-proxy","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_p","type":"function","function":{"name":"proxy_Bash","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
-		out, _, err := TranslateOpenAIToClaude(input)
+		out, _, err := TranslateOpenAIToClaude(input, PricingSeed{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -307,7 +299,7 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 
 	t.Run("usage returned to caller", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-usage","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":8}}`)
-		_, u, _ := TranslateOpenAIToClaude(input)
+		_, u, _ := TranslateOpenAIToClaude(input, PricingSeed{})
 		if u == nil {
 			t.Fatal("expected usage returned")
 		}
@@ -316,8 +308,6 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 		}
 	})
 }
-
-// --- Provider alias edge: knownProviders used by TranslateOpenAIToClaudeStream ---
 
 func TestTranslateOpenAIToClaudeStream_Defaults(t *testing.T) {
 	// When chunk has empty ID and model
@@ -330,12 +320,10 @@ func TestTranslateOpenAIToClaudeStream_Defaults(t *testing.T) {
 	}
 }
 
-// --- TranslateOpenAIToClaude with reasoning_tokens in usage details ---
-
 func TestTranslateOpenAIToClaude_CompletionTokensDetails(t *testing.T) {
 	t.Run("captures reasoning_tokens from non-stream response", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-detail","model":"o3-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":99,"completion_tokens_details":{"reasoning_tokens":80}}}`)
-		_, u, err := TranslateOpenAIToClaude(input)
+		_, u, err := TranslateOpenAIToClaude(input, PricingSeed{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -352,6 +340,60 @@ func TestTranslateOpenAIToClaude_CompletionTokensDetails(t *testing.T) {
 			t.Errorf("expected reasoning_tokens 80, got %d", u.ReasoningTokens())
 		}
 	})
+}
+
+// The finish chunk emits each tool_use block with its input_json_delta and
+// content_block_stop. EnsureStreamClosed then closes a stream whose usage
+// trailer never arrived (Kiro sends none), and used to re-emit the same blocks:
+// a content_block_delta after content_block_stop is an event Claude Code
+// rejects as "The response stream was malformed".
+func TestEnsureStreamClosedDoesNotReemitFlushedTools(t *testing.T) {
+	key := NewSessionKey("tool-close-once")
+	defer ClearStreamState(key)
+
+	var out []byte
+	for _, chunk := range []string{
+		`{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"t1","type":"function","function":{"name":"read","arguments":"{\"p\":1}"}}]},"finish_reason":null}]}`,
+		`{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+	} {
+		b, err := TranslateOpenAIToClaudeStreamSession(key, []byte(chunk))
+		if err != nil {
+			t.Fatalf("translate: %v", err)
+		}
+		out = append(out, b...)
+	}
+	out = append(out, EnsureStreamClosed(key)...)
+	body := string(out)
+
+	if n := strings.Count(body, "event: content_block_start"); n != 1 {
+		t.Errorf("content_block_start count = %d, want 1\n%s", n, body)
+	}
+	if n := strings.Count(body, "event: content_block_stop"); n != 1 {
+		t.Errorf("content_block_stop count = %d, want 1\n%s", n, body)
+	}
+	if i, j := strings.Index(body, "event: content_block_stop"), strings.LastIndex(body, `"input_json_delta"`); i < 0 || j > i {
+		t.Errorf("a delta leaked after content_block_stop\n%s", body)
+	}
+	if !strings.Contains(body, "event: message_stop") {
+		t.Errorf("stream not closed with message_stop\n%s", body)
+	}
+}
+
+// A stream that dies before any finish_reason still owes the client its tool
+// blocks: exactly once.
+func TestEnsureStreamClosedEmitsToolsOnceWhenNoFinish(t *testing.T) {
+	key := NewSessionKey("tool-close-premature")
+	defer ClearStreamState(key)
+
+	b, err := TranslateOpenAIToClaudeStreamSession(key, []byte(
+		`{"id":"c2","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"t2","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":null}]}`))
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	body := string(b) + string(EnsureStreamClosed(key))
+	if n := strings.Count(body, "event: content_block_stop"); n != 1 {
+		t.Errorf("content_block_stop count = %d, want 1\n%s", n, body)
+	}
 }
 
 func TestTranslateOpenAIToClaudeStream_CompletionTokensDetails(t *testing.T) {

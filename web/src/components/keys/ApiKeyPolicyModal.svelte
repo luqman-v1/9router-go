@@ -17,6 +17,8 @@
   // 0 rather than blank: the operator sees "no limit" without guessing.
   let rpm = $state(apiKey.rateLimitRpm ?? 0)
   let tpm = $state(apiKey.rateLimitTpm ?? 0)
+  let rph = $state(apiKey.rateLimitRph ?? 0)
+  let rpd = $state(apiKey.rateLimitRpd ?? 0)
   let concurrency = $state(apiKey.rateLimitConcurrency ?? 0)
   // The lifetime budget and the concurrency wait are the two governance columns
   // the modal gained alongside the per-window rates. Both read 0 as "unset":
@@ -317,6 +319,8 @@
       }
       const policy: APIKeyPolicy = {
         rateLimitRpm: nonNegative(rpm),
+        rateLimitRph: nonNegative(rph),
+        rateLimitRpd: nonNegative(rpd),
         rateLimitTpm: nonNegative(tpm),
         rateLimitConcurrency: nonNegative(concurrency),
         tokenQuota: quota,
@@ -368,7 +372,12 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
+  onclick={(e) => {
+    if (e.target === e.currentTarget) onClose()
+  }}
+>
   <div class="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-surface-2 border border-border shadow-2xl">
     <div class="sticky top-0 bg-surface-2 border-b border-border px-6 py-4 flex items-center justify-between z-10">
       <div class="min-w-0">
@@ -475,6 +484,32 @@
               min="0"
               step="1"
               bind:value={tpm}
+              class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div>
+            <label for="pol-rph" class="block font-semibold text-text-muted mb-1">
+              Requests / hour
+            </label>
+            <input
+              id="pol-rph"
+              type="number"
+              min="0"
+              step="1"
+              bind:value={rph}
+              class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div>
+            <label for="pol-rpd" class="block font-semibold text-text-muted mb-1">
+              Requests / day
+            </label>
+            <input
+              id="pol-rpd"
+              type="number"
+              min="0"
+              step="1"
+              bind:value={rpd}
               class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
             />
           </div>

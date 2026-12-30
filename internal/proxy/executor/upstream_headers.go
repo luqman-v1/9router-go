@@ -15,7 +15,6 @@ import (
 
 const anthropicRateLimitPrefix = "anthropic-ratelimit-"
 
-// exactForwardedHeaders are copied verbatim.
 var exactForwardedHeaders = map[string]bool{
 	"retry-after":    true,
 	"x-should-retry": true,

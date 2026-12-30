@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/proc"
 )
 
-// isolate points DATA_DIR at a temp directory so the tests never read or write
-// the operator's real pid file.
 func isolate(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -191,7 +189,6 @@ func TestLogTailMissingFile(t *testing.T) {
 	}
 }
 
-// writePIDFile puts content in the pid file, creating the run directory.
 func writePIDFile(t *testing.T, content string) {
 	t.Helper()
 	if err := os.MkdirAll(Dir(), 0755); err != nil {
@@ -202,8 +199,6 @@ func writePIDFile(t *testing.T, content string) {
 	}
 }
 
-// livePID starts a process that stays alive for the duration of the test, so
-// liveness checks have a real positive to answer.
 func livePID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=TestDaemonLivePIDHelper")
@@ -227,7 +222,6 @@ func TestDaemonLivePIDHelper(t *testing.T) {
 	time.Sleep(30 * time.Second)
 }
 
-// deadPID returns a PID that is not running, so liveness has a real negative.
 func deadPID(t *testing.T) int {
 	t.Helper()
 	for pid := 4_000_000; pid < 4_002_000; pid++ {

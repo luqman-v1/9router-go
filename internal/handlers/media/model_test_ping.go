@@ -4,19 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"9router/proxy/internal/handlerutil"
-	"9router/proxy/internal/translator"
+	"9router/proxy/internal/providers"
 )
 
 // The dashboard's per-model Test button pings a model through the same endpoint
@@ -31,8 +29,6 @@ import (
 // is read from the response a real client of that endpoint would see rather
 // than from a private copy of the forwarding logic.
 
-// testModelTimeout bounds one probe. A provider that never answers (no chat
-// lane, a STT model handed an upload it cannot read) must not hold the button.
 const testModelTimeout = 45 * time.Second
 
 const (
@@ -51,14 +47,17 @@ type testModelRequest struct {
 
 // HandleTestModel handles POST /api/models/test — the dashboard's per-model
 // Test button. Body: {"model":"<provider>/<model>","kind":"<service kind>"},
-// where an absent kind means a plain LLM chat probe.
+// where an absent kind or the explicit "llm" kind means a plain LLM chat probe:
+// upstream's Add Custom Model dialog sends "llm" for its default Chat / LLM
+// type (decolua/9router 850eb573), and the upstream route defaults an omitted
+// kind to "llm" (e414975d). Both spellings must reach the same chat lane.
 func (h *MediaHandler) HandleTestModel(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusBadRequest, testModelResult{Error: "failed to read body"})
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req testModelRequest
 	if err := json.Unmarshal(body, &req); err != nil || req.Model == "" {
@@ -73,17 +72,6 @@ func (h *MediaHandler) HandleTestModel(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, h.probeModel(r, req.Model, req.Kind))
 }
 
-// ProbeModelForHealth runs one probe for the model-health scheduler.
-//
-// It is the same probe the dashboard's Test button runs, reached through a
-// method rather than the HTTP handler so the scheduler does not have to build
-// a request and parse a response to ask one question. The verdict is
-// identical, which is the point: a model the scheduler judges dead is a model
-// the operator would also see fail.
-//
-// The kind is always the LLM default. The scheduler watches chat models —
-// image, audio and video rows are filtered out before they become candidates
-// — so there is no kind to dispatch on here.
 func (h *MediaHandler) ProbeModelForHealth(ctx context.Context, model string) testModelResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/models/test", nil)
 	if err != nil {
@@ -119,7 +107,6 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 	return result
 }
 
-// dispatchProbe hands the probe to the handler that owns the kind.
 func (h *MediaHandler) dispatchProbe(rec *httptest.ResponseRecorder, probe *http.Request, kind string) {
 	switch kind {
 	case "embedding":
@@ -140,17 +127,18 @@ func (h *MediaHandler) dispatchProbe(rec *httptest.ResponseRecorder, probe *http
 }
 
 // isProbeKind reports whether the dashboard asked for something this handler
-// knows how to probe. "" is the LLM default and is always probeable.
+// knows how to probe. "" is this port's LLM sentinel; "llm" is the explicit
+// spelling upstream's dashboard sends. Both are always probeable and fall
+// through to the chat lane in probeFor/dispatchProbe/verdictForKind, matching
+// upstream pingModelByKind, which probes an unrecognized kind as chat.
 func isProbeKind(kind string) bool {
 	switch kind {
-	case "", "embedding", "image", "tts", "stt", "video", "systemone":
+	case "", "llm", "embedding", "image", "tts", "stt", "video", "systemone":
 		return true
 	}
 	return false
 }
 
-// probePath names the endpoint a probe is dispatched through, so a failure
-// reads as "the wrong lane" instead of an anonymous probe.
 func probePath(kind string) string {
 	switch kind {
 	case "embedding":
@@ -169,16 +157,11 @@ func probePath(kind string) string {
 	return "/chat/completions"
 }
 
-// probePayload is a probe body plus the content type it must be sent with.
-// Multipart probes carry their own type, which is why it is not a constant.
 type probePayload struct {
 	body        io.Reader
 	contentType string
 }
 
-// probeFor builds the request the named kind would receive from a real client.
-// The payloads ask something the provider can actually answer: a probe that
-// asks for nothing answers a working credential with a false failure.
 func probeFor(kind, model string) probePayload {
 	switch kind {
 	case "embedding":
@@ -201,6 +184,24 @@ func probeFor(kind, model string) probePayload {
 		_ = mw.Close()
 		return probePayload{body: buf, contentType: mw.FormDataContentType()}
 	case "systemone":
+		provider := ""
+		modelID := model
+		if idx := strings.Index(model, "/"); idx >= 0 {
+			provider = model[:idx]
+			modelID = model[idx+1:]
+		}
+		if providers.GetProviderModelPayloadShape(provider, modelID) == "fields" {
+			return jsonProbe(map[string]any{
+				"model": model,
+				"state": "Customer: I was charged twice for my order this morning.",
+				"fields": map[string]any{
+					"probe": map[string]any{
+						"type":         "text",
+						"instructions": "Extract the billing issue reported by the customer.",
+					},
+				},
+			})
+		}
 		return jsonProbe(map[string]any{
 			"model": model,
 			"state": "Customer: I was charged twice for my order this morning.",
@@ -228,9 +229,6 @@ func jsonProbe(payload map[string]any) probePayload {
 	return probePayload{body: bytes.NewReader(encoded), contentType: "application/json"}
 }
 
-// silentWAV builds a 250 ms silent 16 kHz mono WAV. A provider rejects an
-// empty or wrong-format upload, and that rejection would report the credential
-// as broken when the model itself is fine.
 func silentWAV() []byte {
 	const (
 		sampleRate    = 16000
@@ -271,7 +269,6 @@ type testModelResult struct {
 	ResetAt   string `json:"resetAt,omitempty"`
 }
 
-// readProbeResult decides pass or fail from the probe response.
 func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResult {
 	status := rec.Code
 	body, _ := io.ReadAll(io.LimitReader(rec.Body, probeBodyReadCap))
@@ -320,456 +317,4 @@ func hasReceivedFirstToken(body []byte) bool {
 		}
 	}
 	return false
-}
-
-// cooldownMarkers are the exact sentences the gateway itself emits when every
-// account for a provider is parked. Both are produced by this codebase and
-// neither is a provider's wording, so matching on them cannot sweep in an
-// upstream quota message.
-var cooldownMarkers = []string{
-	// getBestConnection, when no account is selectable and none is excluded
-	// for another reason (internal/handlers/chat/connections.go).
-	"(all in cooldown, earliest reset ",
-	// The combo lane, when every combo entry came back retryable
-	// (internal/handlers/chat/combo.go).
-	"all connections for this provider are rate-limited",
-}
-
-// cooldownVerdict reports whether a probe error means "this account is parked,
-// nothing was ever asked of the model", and when the park lifts.
-//
-// The classification is deliberately a whitelist of gateway-authored sentences
-// and is status-agnostic: the same selector error reaches the dashboard as a
-// 502 on the chat lane and as a 404 on every media lane, because the media
-// handlers answer their own pre-forward failures. Gating on one status would
-// leave embedding, image, tts, stt, video and systemone providers painting
-// untested models red while the account is in cooldown.
-//
-// It is also deliberately NOT a deny-list of rate-limit-ish words. A
-// model-scoped quota refusal (a 429 the router records per-model rather than
-// account-wide) never clears by waiting, and labelling it "blocked" would
-// promise the operator a reset that cannot come.
-func cooldownVerdict(errText string) (resetAt string, blocked bool) {
-	for _, marker := range cooldownMarkers {
-		if !strings.Contains(errText, marker) {
-			continue
-		}
-		return extractEarliestReset(errText), true
-	}
-	return "", false
-}
-
-// extractEarliestReset pulls the RFC3339 stamp out of the selector's cooldown
-// sentence. It returns "" when the text carries no stamp, which is the honest
-// answer: the operator learns the account is parked, not when it frees up.
-//
-// The parse is the real validation. A bare token cut would hand back whatever
-// ran up to the next delimiter, and probeDetail truncates at probeTextLimit,
-// so a long provider name can leave a half-written stamp at the end of the
-// body. Anything that does not parse is discarded rather than displayed.
-func extractEarliestReset(errText string) string {
-	const marker = "earliest reset "
-	idx := strings.Index(errText, marker)
-	if idx == -1 {
-		return ""
-	}
-	for _, field := range strings.Fields(errText[idx+len(marker):]) {
-		candidate := strings.Trim(field, ");,\r\n\t")
-		if _, err := time.Parse(time.RFC3339, candidate); err == nil {
-			return candidate
-		}
-	}
-	return ""
-}
-
-// verdictForKind answers "did this endpoint return the thing it is for".
-func verdictForKind(kind string, parsed probeBody, status int) testModelResult {
-	switch kind {
-	case "embedding":
-		if !parsed.hasEmbedding() {
-			return testModelResult{Status: status, Error: "Provider returned no embedding data"}
-		}
-	case "image":
-		if !parsed.hasImages() {
-			return testModelResult{Status: status, Error: "Provider returned no image data for this model"}
-		}
-	case "video":
-		// A video job endpoint answers with the job it created, not with media:
-		// an id, a status, or a remote url. Only a body carrying none of those
-		// is a probe that found nothing.
-		if !parsed.hasVideoJob() {
-			return testModelResult{Status: status, Error: "Provider returned no video job for this model"}
-		}
-	case "tts":
-		if !parsed.hasAudio() {
-			return testModelResult{Status: status, Error: "Provider returned no audio for this model"}
-		}
-	case "stt":
-		if !parsed.hasText() {
-			return testModelResult{Status: status, Error: "Provider returned no transcription text for this model"}
-		}
-	case "systemone":
-		if !parsed.hasAnswers() {
-			return testModelResult{Status: status, Error: "Provider returned no answers for this model"}
-		}
-	default:
-		return chatVerdict(parsed, status)
-	}
-	return testModelResult{OK: true, Status: status}
-}
-
-// chatVerdict reads the Chat Completions shape. The rejections matter in order:
-// an error envelope under HTTP 200 (a gateway in front of the provider
-// answering for it), a provider-reported status that is not success, then no
-// completion at all. A length-limited reasoning reply is a pass: that model
-// spent its budget on chain-of-thought and said so, which is a working
-// connection (issue #3010).
-func chatVerdict(parsed probeBody, status int) testModelResult {
-	if msg, ok := parsed.errorMessage(); ok {
-		return testModelResult{Status: status, Error: truncateDetail(msg, probeTextLimit)}
-	}
-	if ps, ok := parsed.providerStatusError(); ok {
-		return testModelResult{
-			Status: status,
-			Error:  "Provider status " + ps.status + ": " + truncateDetail(ps.text, probeTextLimit),
-		}
-	}
-	choice, ok := parsed.firstChoice()
-	if !ok {
-		return testModelResult{Status: status, Error: "Provider returned no completion choices for this model"}
-	}
-	if choice.finishReason == "length" && choice.reasoningOnly() {
-		return testModelResult{OK: true, Status: status, Note: "reasoning-only response (length-limited)"}
-	}
-	return testModelResult{OK: true, Status: status}
-}
-
-// probeBody is a probe response decoded per kind on demand, so one probe never
-// pays for a field only another kind reads.
-type probeBody struct {
-	raw    []byte
-	object map[string]jsontext.Value
-}
-
-func parseProbeBody(raw []byte) probeBody {
-	// Cline and Clinepass wrap a non-streaming reply in {"success":true,"data":…}.
-	// The wrapper carries no choices, so without unwrapping a working provider
-	// reads as an empty completion.
-	raw = translator.UnwrapClineEnvelope(raw)
-	body := probeBody{raw: raw}
-	if json.Unmarshal(raw, &body.object) != nil {
-		body.object = nil
-	}
-	return body
-}
-
-func (b probeBody) hasEmbedding() bool {
-	items, ok := b.array("data")
-	if !ok {
-		return false
-	}
-	var vectors []struct {
-		Embedding []float64 `json:"embedding"`
-	}
-	if json.Unmarshal(items, &vectors) != nil {
-		return false
-	}
-	return len(vectors) > 0 && len(vectors[0].Embedding) > 0
-}
-
-func (b probeBody) hasImages() bool {
-	items, ok := b.array("data")
-	if !ok {
-		return false
-	}
-	var entries []struct {
-		URL     string         `json:"url"`
-		B64JSON jsontext.Value `json:"b64_json"`
-	}
-	if json.Unmarshal(items, &entries) != nil || len(entries) == 0 {
-		return false
-	}
-	first := entries[0]
-	return first.URL != "" || len(first.B64JSON) > 0
-}
-
-// hasVideoJob reports a created video job: an id, a queued status, or a URL to
-// the finished recording. A job endpoint returns the job, never a data array.
-func (b probeBody) hasVideoJob() bool {
-	if b.hasImages() {
-		return true
-	}
-	return b.fieldString("id") != "" ||
-		b.fieldString("video_url") != "" ||
-		b.fieldString("url") != "" ||
-		b.fieldString("status") != ""
-}
-
-// hasAudio accepts both speech shapes: the binary recording the handler streams
-// straight through, and the {"audio":"base64"} envelope a provider returns
-// under response_format=json.
-func (b probeBody) hasAudio() bool {
-	if b.object == nil {
-		// An audio/wav body is the answer: the handler streams the recording
-		// itself, so there is no JSON envelope to read a field out of.
-		return len(bytes.TrimSpace(b.raw)) > 0
-	}
-	return b.fieldString("audio") != ""
-}
-
-func (b probeBody) hasText() bool {
-	return strings.TrimSpace(b.fieldString("text")) != ""
-}
-
-func (b probeBody) hasAnswers() bool {
-	raw, ok := b.field("answers")
-	if !ok || raw[0] != '{' {
-		return false
-	}
-	var answers map[string]jsontext.Value
-	if json.Unmarshal(raw, &answers) != nil {
-		return false
-	}
-	return len(answers) > 0
-}
-
-// errorMessage reports an `error` field carried under HTTP 200. The field is
-// either a string or an object carrying a message.
-func (b probeBody) errorMessage() (string, bool) {
-	raw, ok := b.field("error")
-	if !ok || len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return "", false
-	}
-	if msg := b.fieldString("error"); msg != "" {
-		return msg, true
-	}
-	var obj struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal(raw, &obj) == nil && obj.Message != "" {
-		return obj.Message, true
-	}
-	return string(raw), true
-}
-
-type providerStatus struct {
-	status string
-	text   string
-}
-
-// providerStatusError reports a provider that answered 200 carrying a status of
-// its own that is not success — a gateway in front of it reporting the upstream
-// failure without changing the status line.
-func (b probeBody) providerStatusError() (providerStatus, bool) {
-	status := b.fieldString("status")
-	switch status {
-	case "", "200", "0":
-		return providerStatus{}, false
-	}
-	for _, key := range []string{"msg", "message"} {
-		if msg := b.fieldString(key); msg != "" {
-			return providerStatus{status: status, text: msg}, true
-		}
-	}
-	return providerStatus{}, false
-}
-
-// field returns a top-level field's raw JSON, so a reader can tell an absent
-// field from a null one without decoding the whole envelope.
-func (b probeBody) field(key string) (jsontext.Value, bool) {
-	if b.object == nil {
-		return nil, false
-	}
-	raw, ok := b.object[key]
-	return raw, ok
-}
-
-// fieldString reads a top-level string field, returning "" for a field that is
-// missing or holds another type.
-func (b probeBody) fieldString(key string) string {
-	raw, ok := b.field(key)
-	if !ok {
-		return ""
-	}
-	var value string
-	if json.Unmarshal(raw, &value) != nil {
-		return ""
-	}
-	return value
-}
-
-type probeChoice struct {
-	content      string
-	reasoning    string
-	toolCalls    []jsontext.Value
-	finishReason string
-}
-
-func (b probeBody) firstChoice() (probeChoice, bool) {
-	choices, ok := b.array("choices")
-	if !ok {
-		return probeChoice{}, false
-	}
-	var items []struct {
-		FinishReason string `json:"finish_reason"`
-		Message      struct {
-			Content          any              `json:"content"`
-			Reasoning        jsontext.Value   `json:"reasoning"`
-			ReasoningContent jsontext.Value   `json:"reasoning_content"`
-			Thinking         jsontext.Value   `json:"thinking"`
-			ThinkingContent  jsontext.Value   `json:"thinking_content"`
-			ToolCalls        []jsontext.Value `json:"tool_calls"`
-		} `json:"message"`
-	}
-	if json.Unmarshal(choices, &items) != nil || len(items) == 0 {
-		return probeChoice{}, false
-	}
-
-	first := items[0]
-	choice := probeChoice{
-		finishReason: first.FinishReason,
-		content:      probeText(first.Message.Content),
-		toolCalls:    first.Message.ToolCalls,
-	}
-	for _, raw := range []jsontext.Value{
-		first.Message.Reasoning,
-		first.Message.ReasoningContent,
-		first.Message.Thinking,
-		first.Message.ThinkingContent,
-	} {
-		if text := jsonTextString(raw); text != "" {
-			choice.reasoning = text
-			break
-		}
-	}
-	return choice, true
-}
-
-// jsonTextString unquotes a raw JSON value that holds a string, returning ""
-// for null, an object or an array — none of which is a reasoning trace.
-func jsonTextString(raw jsontext.Value) string {
-	var value string
-	if json.Unmarshal(raw, &value) != nil {
-		return ""
-	}
-	return value
-}
-
-// reasoningOnly reports a message that spent its whole budget thinking and said
-// nothing — a truncated answer on a working connection, not an empty one.
-func (c probeChoice) reasoningOnly() bool {
-	return c.reasoning != "" && strings.TrimSpace(c.content) == "" && len(c.toolCalls) == 0
-}
-
-// probeText flattens content, which is a string on OpenAI and an array of typed
-// blocks on a Claude-shaped reply the gateway forwards unchanged.
-func probeText(content any) string {
-	switch v := content.(type) {
-	case string:
-		return v
-	case []any:
-		var text strings.Builder
-		for _, block := range v {
-			m, ok := block.(map[string]any)
-			if !ok {
-				continue
-			}
-			if str, ok := m["text"].(string); ok {
-				text.WriteString(str)
-			}
-		}
-		return text.String()
-	}
-	return ""
-}
-
-// array reads a top-level array field and returns its raw JSON.
-func (b probeBody) array(key string) (jsontext.Value, bool) {
-	raw, ok := b.field(key)
-	if !ok || len(raw) == 0 || raw[0] != '[' {
-		return nil, false
-	}
-	return raw, true
-}
-
-// probeErrorText picks the most specific message out of an error payload: the
-// gateway's {"error":{"message":…}} envelope first, then the flatter shapes a
-// provider or a proxied error page produces, and the raw body last. Raw HTML
-// error pages (upstream 4xx/5xx or a proxied Cloudflare/WAF page) are collapsed
-// to plain text so the dashboard never renders a '<!DOCTYPE html>' chip.
-func probeErrorText(raw []byte, parsed probeBody) string {
-	if msg, ok := parsed.errorMessage(); ok {
-		return msg
-	}
-	for _, key := range []string{"msg", "message", "detail"} {
-		if msg := parsed.fieldString(key); msg != "" {
-			return msg
-		}
-	}
-	return sanitizeHTMLBody(strings.TrimSpace(string(raw)))
-}
-
-// sanitizeHTMLBody collapses an HTML error page to a short, human-readable
-// string. Non-HTML bodies pass through unchanged.
-func sanitizeHTMLBody(s string) string {
-	if !looksLikeHTML(s) {
-		return s
-	}
-	lower := strings.ToLower(s)
-	if strings.Contains(lower, "cloudflare") && strings.Contains(lower, "attention required") {
-		return "Cloudflare WAF challenge (Attention Required!)"
-	}
-	if title := extractTitle(s); title != "" {
-		return title
-	}
-	return stripTags(s)
-}
-
-// looksLikeHTML reports whether s is an HTML document (doctype or <html root).
-func looksLikeHTML(s string) bool {
-	lower := strings.ToLower(strings.TrimSpace(s))
-	return strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html")
-}
-
-// extractTitle returns the trimmed text inside the first <title>...</title>,
-// case-insensitive, or "" when none is present.
-func extractTitle(s string) string {
-	lower := strings.ToLower(s)
-	const open = "<title>"
-	start := strings.Index(lower, open)
-	if start == -1 {
-		return ""
-	}
-	start += len(open)
-	end := strings.Index(lower[start:], "</title>")
-	if end == -1 {
-		return ""
-	}
-	return strings.TrimSpace(s[start : start+end])
-}
-
-var htmlTag = regexp.MustCompile(`<[^>]*>`)
-
-// stripTags removes every HTML tag, collapsing runs of whitespace to single
-// spaces so the result reads as plain text.
-func stripTags(s string) string {
-	return strings.Join(strings.Fields(htmlTag.ReplaceAllString(s, " ")), " ")
-}
-
-// probeDetail renders the ": <detail>" tail of an HTTP failure, truncated so a
-// proxied HTML error page cannot fill a dashboard row.
-func probeDetail(detail string) string {
-	detail = truncateDetail(detail, probeTextLimit)
-	if detail == "" {
-		return ""
-	}
-	return ": " + detail
-}
-
-func truncateDetail(s string, limit int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= limit {
-		return s
-	}
-	return s[:limit] + "…"
 }

@@ -20,39 +20,27 @@ import (
 
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/translator"
 )
 
-// Vertex AI.
-//
-// The registry entries for vertex and vertex-partner carried a base URL and
-// nothing else — no executor, no format. Every request POSTed an OpenAI body at
-// https://aiplatform.googleapis.com/v1, which serves neither lane.
-//
-// Two auth shapes reach this host, and they put the credential in different
-// places:
-//
-//   - a Service Account JSON key (the `apiKey` field holds the JSON) mints a
-//     Bearer token by signing a JWT assertion with the SA's RS256 key;
-//   - a raw API key rides in the query string (`?key=`) and never in a header.
-//
-// The URL differs too: Gemini models need the project-scoped
-// /publishers/google/models path, while partner models (Llama, Mistral, GLM,
-// DeepSeek, Qwen) use the OpenAI-compatible
-// /endpoints/openapi/chat/completions path and require a project.
-
 const (
 	vertexGoogleTokenURL = "https://oauth2.googleapis.com/token"
 	vertexCloudScope     = "https://www.googleapis.com/auth/cloud-platform"
+
+	// vertexDefaultAPIVersion is the Vertex Gemini path version every existing
+	// connection expects. A connection may opt into v1beta1 through its data
+	// (`vertexApiVersion`) for surfaces Vertex only serves there — Imagen,
+	// newer Gemini features. Upstream: DefaultAPIVersion in
+	// relay/channel/vertex/url_builder.go.
+	vertexDefaultAPIVersion = "v1"
 
 	// vertexTokenSkew re-mints slightly before expiry so a request is never
 	// sent with a token that dies in flight.
 	vertexTokenSkew = 5 * time.Minute
 )
 
-// vertexServiceAccount is the subset of a GCP service-account key needed to
-// mint a token.
 type vertexServiceAccount struct {
 	Type        string `json:"type"`
 	ProjectID   string `json:"project_id"`
@@ -60,7 +48,6 @@ type vertexServiceAccount struct {
 	PrivateKey  string `json:"private_key"`
 }
 
-// vertexADC is a `gcloud auth application-default login` credential.
 type vertexADC struct {
 	Type         string `json:"type"`
 	ClientID     string `json:"client_id"`
@@ -79,7 +66,6 @@ var (
 	vertexTokenCache = map[string]vertexCachedToken{}
 )
 
-// parseVertexServiceAccount returns the SA key when the credential is one.
 func parseVertexServiceAccount(apiKey string) *vertexServiceAccount {
 	if !strings.HasPrefix(strings.TrimSpace(apiKey), "{") {
 		return nil
@@ -94,7 +80,6 @@ func parseVertexServiceAccount(apiKey string) *vertexServiceAccount {
 	return &sa
 }
 
-// parseVertexADC returns the ADC credential when the key is one.
 func parseVertexADC(apiKey string) *vertexADC {
 	if !strings.HasPrefix(strings.TrimSpace(apiKey), "{") {
 		return nil
@@ -109,7 +94,6 @@ func parseVertexADC(apiKey string) *vertexADC {
 	return &adc
 }
 
-// vertexTokenFor mints (or reuses) a Bearer token for a service account.
 func vertexTokenFor(ctx context.Context, client *http.Client, sa *vertexServiceAccount) (string, error) {
 	key := sa.ClientEmail
 	vertexTokenMu.Lock()
@@ -137,7 +121,6 @@ func vertexTokenFor(ctx context.Context, client *http.Client, sa *vertexServiceA
 	return tok, nil
 }
 
-// vertexADCRefresh exchanges an ADC refresh token for an access token.
 func vertexADCRefresh(ctx context.Context, client *http.Client, adc *vertexADC) (string, error) {
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
@@ -182,7 +165,6 @@ func vertexPostToken(ctx context.Context, client *http.Client, form url.Values) 
 	return payload.AccessToken, payload.ExpiresIn, nil
 }
 
-// vertexJWTAssertion signs the RS256 assertion Google exchanges for a token.
 func vertexJWTAssertion(sa *vertexServiceAccount) (string, error) {
 	// The key arrives with literal \n from a JSON-in-JSON paste.
 	pemText := strings.ReplaceAll(sa.PrivateKey, `\n`, "\n")
@@ -221,7 +203,42 @@ func vertexJWTAssertion(sa *vertexServiceAccount) (string, error) {
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// ForwardVertex serves both vertex and vertex-partner.
+func vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix string) (string, error) {
+	modelSeg, err := proxy.ModelURLSegment(model)
+	if err != nil {
+		return "", err
+	}
+	if projectID == "" {
+		return fmt.Sprintf("https://aiplatform.googleapis.com/%s/publishers/google/models/%s:%s%s",
+			apiVersion, modelSeg, action, streamSuffix), nil
+	}
+	return fmt.Sprintf("https://aiplatform.googleapis.com/%s/projects/%s/locations/%s/publishers/google/models/%s:%s%s",
+		apiVersion, projectID, location, modelSeg, action, streamSuffix), nil
+}
+
+type vertexConnectionSettings struct {
+	ProjectID  string
+	Location   string
+	APIVersion string
+}
+
+func readVertexConnectionSettings(connData map[string]any) vertexConnectionSettings {
+	out := vertexConnectionSettings{APIVersion: vertexDefaultAPIVersion}
+	if connData == nil {
+		return out
+	}
+	if s, ok := connData["projectId"].(string); ok {
+		out.ProjectID = strings.TrimSpace(s)
+	}
+	if s, ok := connData["location"].(string); ok {
+		out.Location = strings.TrimSpace(s)
+	}
+	if s, ok := connData["vertexApiVersion"].(string); ok && strings.TrimSpace(s) != "" {
+		out.APIVersion = strings.TrimSpace(s)
+	}
+	return out
+}
+
 func ForwardVertex(w http.ResponseWriter, req *Request) error {
 	ctx := req.Ctx
 	if ctx == nil {
@@ -231,16 +248,10 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 	sa := parseVertexServiceAccount(req.APIKey)
 	adc := parseVertexADC(req.APIKey)
 
-	projectID := ""
-	location := ""
-	if req.ConnData != nil {
-		if s, ok := req.ConnData["projectId"].(string); ok {
-			projectID = strings.TrimSpace(s)
-		}
-		if s, ok := req.ConnData["location"].(string); ok {
-			location = strings.TrimSpace(s)
-		}
-	}
+	settings := readVertexConnectionSettings(req.ConnData)
+	projectID := settings.ProjectID
+	location := settings.Location
+	apiVersion := settings.APIVersion
 	if sa != nil && projectID == "" {
 		projectID = sa.ProjectID
 	}
@@ -275,7 +286,9 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 	var sendBody []byte
 	if req.Provider == "vertex-partner" {
 		// Partner models are the OpenAI-compatible surface, so the body needs
-		// no translation and the project is mandatory.
+		// no translation and the project is mandatory. The version stays the
+		// OpenAI-compatible endpoint's own: it is not the Gemini path this
+		// setting exists to switch.
 		if projectID == "" {
 			return fmt.Errorf("ForwardVertex: vertex-partner requires a project id")
 		}
@@ -285,7 +298,7 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 		}
 		sendBody = req.Body
 	} else {
-		geminiBody, err := translator.TranslateOpenAIToGeminiWithSession(req.Body, req.SessionID)
+		geminiBody, err := translator.TranslateOpenAIToGeminiWithSession(req.Body, req.SessionID, req.APIKeyID)
 		if err != nil {
 			return fmt.Errorf("ForwardVertex: translate to Gemini: %w", err)
 		}
@@ -303,24 +316,23 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 			if location == "" {
 				location = "us-central1"
 			}
-			targetURL = fmt.Sprintf("https://aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/google/models/%s:%s%s",
-				projectID, location, model, action, streamSuffix)
-		} else {
-			if location == "" {
-				location = "global"
+		} else if location == "" {
+			location = "global"
+		}
+		builtURL, urlErr := vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix)
+		if urlErr != nil {
+			return &proxy.UpstreamError{
+				StatusCode: http.StatusUnprocessableEntity,
+				Body:       jsonErrorBody(urlErr.Error(), "invalid_request_error", http.StatusUnprocessableEntity),
+				Local:      true,
 			}
-			if projectID != "" {
-				targetURL = fmt.Sprintf("https://aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/google/models/%s:%s%s",
-					projectID, location, model, action, streamSuffix)
+		}
+		targetURL = builtURL
+		if bearer == "" && rawKey != "" {
+			if strings.Contains(targetURL, "?") {
+				targetURL += "&key=" + url.QueryEscape(rawKey)
 			} else {
-				targetURL = fmt.Sprintf("https://aiplatform.googleapis.com/v1/publishers/google/models/%s:%s%s", model, action, streamSuffix)
-			}
-			if rawKey != "" {
-				if strings.Contains(targetURL, "?") {
-					targetURL += "&key=" + url.QueryEscape(rawKey)
-				} else {
-					targetURL += "?key=" + url.QueryEscape(rawKey)
-				}
+				targetURL += "?key=" + url.QueryEscape(rawKey)
 			}
 		}
 	}
@@ -338,6 +350,11 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 	}
 	if req.IsStream && httpReq.Header.Get("Accept-Encoding") == "" {
 		httpReq.Header.Set("Accept-Encoding", "identity")
+	}
+	// Operator Custom Headers are applied last so they win over the defaults
+	// above, matching ForwardOpenAI's order.
+	for k, v := range providers.ApplyHeaderOverrides(nil, req.Config.HeaderOverrides) {
+		httpReq.Header.Set(k, v)
 	}
 	client := req.Client
 	if client == nil {
@@ -368,7 +385,6 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 	return err
 }
 
-// vertexModel strips 9router's provider prefix and effort suffixes.
 func vertexModel(model string) string {
 	if _, after, ok := strings.Cut(model, "/"); ok {
 		model = after

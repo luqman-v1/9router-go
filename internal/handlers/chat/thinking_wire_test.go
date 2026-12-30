@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/thinking"
 )
 
-// wireHandler returns a ChatHandler with no repo: providerThinkingMode is ""
-// and decode failures pass through.
 func wireHandler() *ChatHandler {
 	return &ChatHandler{}
 }

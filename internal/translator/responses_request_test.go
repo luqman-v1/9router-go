@@ -58,8 +58,6 @@ func partTexts(t *testing.T, msg map[string]any) []any {
 	return parts
 }
 
-// --- input normalization ---
-
 func TestResponsesToChatRequest_StringInput(t *testing.T) {
 	messages := messagesOf(t, `{"input":"hello there"}`)
 
@@ -153,8 +151,6 @@ func TestResponsesToChatRequest_MaxTokensNotOverwritten(t *testing.T) {
 	}
 }
 
-// --- content conversion ---
-
 func TestResponsesToChatRequest_ContentBlockMapping(t *testing.T) {
 	messages := messagesOf(t, `{"input":[{"type":"message","role":"user","content":[
 		{"type":"input_text","text":"describe"},
@@ -208,8 +204,6 @@ func TestResponsesToChatRequest_StringContentPassesThrough(t *testing.T) {
 		t.Errorf("content = %v, want the plain string preserved", got)
 	}
 }
-
-// --- tool calls ---
 
 func TestResponsesToChatRequest_ConsecutiveToolCallsShareOneMessage(t *testing.T) {
 	messages := messagesOf(t, `{"input":[
@@ -309,8 +303,6 @@ func TestResponsesToChatRequest_CustomToolCallIsRecorded(t *testing.T) {
 	}
 }
 
-// --- reasoning ---
-
 func TestResponsesToChatRequest_ReasoningAttachesToFollowingAssistant(t *testing.T) {
 	messages := messagesOf(t, `{"input":[
 		{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking hard"}],"encrypted_content":"blob"},
@@ -369,8 +361,6 @@ func TestResponsesToChatRequest_MultipleReasoningItemsJoin(t *testing.T) {
 		t.Errorf("reasoning_content = %v, want the parts joined by a newline", got)
 	}
 }
-
-// --- tools ---
 
 func TestResponsesToChatRequest_FunctionToolConverted(t *testing.T) {
 	converted := convertedBody(t, `{"input":"hi","tools":[
@@ -484,5 +474,34 @@ func TestResponsesToChatRequest_NoToolsLeavesFieldAbsent(t *testing.T) {
 	converted := convertedBody(t, `{"input":"hi"}`)
 	if _, ok := converted["tools"]; ok {
 		t.Error("tools must stay absent when the request declared none")
+	}
+}
+
+func TestResponsesToChatRequest_HostedWebSearchChoiceRelaxesToAuto(t *testing.T) {
+	converted := convertedBody(t, `{"input":"hi","tools":[
+		{"type":"web_search"},
+		{"type":"function","name":"get_weather","parameters":{"type":"object"}}
+	],"tool_choice":{"type":"web_search"}}`)
+
+	if got := converted["tool_choice"]; got != "auto" {
+		t.Errorf("tool_choice = %v, want auto (a hosted pin has no Chat equivalent)", got)
+	}
+	tools := converted["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("got %d tools, want 1 (the hosted declaration dropped, the function kept)", len(tools))
+	}
+}
+
+func TestResponsesToChatRequest_FunctionChoicePassesThrough(t *testing.T) {
+	converted := convertedBody(t, `{"input":"hi","tools":[
+		{"type":"function","name":"get_weather","parameters":{"type":"object"}}
+	],"tool_choice":{"type":"function","name":"get_weather"}}`)
+
+	choice, ok := converted["tool_choice"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_choice = %v, want the caller's function pin preserved", converted["tool_choice"])
+	}
+	if choice["type"] != "function" || choice["name"] != "get_weather" {
+		t.Errorf("tool_choice = %v, want the function pin intact", choice)
 	}
 }

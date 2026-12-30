@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +32,7 @@ func seedProvidersClient(t *testing.T, repo *db.Repo) {
 		{"c-long", "trae", "oauth", "abcdefghijklmnopqrstuvwxyz0123456789ABCD", "secret-trae"},
 	}
 	for _, s := range seed {
-		if err := repo.CreateProviderConnection(s.id, s.provider, s.authType, s.name, s.key); err != nil {
+		if err := repo.CreateProviderConnection(context.Background(), s.id, s.provider, s.authType, s.name, s.key); err != nil {
 			t.Fatalf("seed %s: %v", s.id, err)
 		}
 	}
@@ -173,10 +175,10 @@ func TestSanitizeProviderConnection_LastErrorString(t *testing.T) {
 	h := NewDashboardHandler(repo)
 
 	connID := "c-err"
-	if err := repo.CreateProviderConnection(connID, "codex", "oauth", "Codex Err", "secret-codex"); err != nil {
+	if err := repo.CreateProviderConnection(context.Background(), connID, "codex", "oauth", "Codex Err", "secret-codex"); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
-	if err := repo.LockConnectionRateLimit(connID, time.Now().Add(time.Minute), 1, 429, "Rate limit reached"); err != nil {
+	if err := repo.LockConnectionRateLimit(context.Background(), connID, time.Now().Add(time.Minute), 1, 429, "Rate limit reached"); err != nil {
 		t.Fatalf("lock rate limit: %v", err)
 	}
 
@@ -214,7 +216,7 @@ func TestHiddenProvidersStayOutOfTheQuotaList(t *testing.T) {
 		// four hidden entries are TTS-only.
 		{"c-mmf", "mmf", "apikey"},
 	} {
-		if err := repo.CreateProviderConnection(s.id, s.provider, s.authType, s.id, "sk-"+s.provider); err != nil {
+		if err := repo.CreateProviderConnection(context.Background(), s.id, s.provider, s.authType, s.id, "sk-"+s.provider); err != nil {
 			t.Fatalf("seed %s: %v", s.provider, err)
 		}
 	}
@@ -233,5 +235,115 @@ func TestHiddenProvidersStayOutOfTheQuotaList(t *testing.T) {
 	}
 	if len(opts) != 2 {
 		t.Errorf("providerOptions = %v, want the two visible providers only", opts)
+	}
+}
+
+// agy-acp shares Antigravity's Google quota RPCs (usage.go), but its own
+// connection rows are only listed when the usage allowlist names the provider.
+// Without that entry the quota tracker never renders an ACP row at all, even
+// though /api/usage/{id} can answer for it.
+func TestProvidersClientIncludesAGYACP(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+	if err := repo.CreateProviderConnection(context.Background(), "agcpy-1", "agy-acp", "oauth", "Antigravity CLI", "sk-agcpy"); err != nil {
+		t.Fatalf("seed agy-acp: %v", err)
+	}
+
+	out := getProvidersClient(t, setupProvidersClientRouter(h), "")
+	rawOpts, _ := out["providerOptions"].([]any)
+	if !slices.Contains(rawOpts, "agy-acp") {
+		t.Errorf("providerOptions = %v, want agy-acp", rawOpts)
+	}
+	conns, _ := out["connections"].([]any)
+	var found bool
+	for _, c := range conns {
+		m, _ := c.(map[string]any)
+		if m["id"] == "agcpy-1" && m["provider"] == "agy-acp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("agy-acp connection missing from quota tracker list: %v", conns)
+	}
+	tot, _ := out["totals"].(map[string]any)
+	if tot["eligibleConnections"] != float64(1) {
+		t.Errorf("eligibleConnections = %v, want 1", tot["eligibleConnections"])
+	}
+}
+
+func TestProvidersClientFilters_CooldownAndStatus(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+
+	ids := []string{"c-unlocked", "c-expired", "c-locked", "c-ratelimited", "c-exhausted"}
+	for _, id := range ids {
+		if err := repo.CreateProviderConnection(context.Background(), id, "codex", "oauth", id, "secret-"+id); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+
+	if err := repo.LockConnectionModel(context.Background(), "c-unlocked", "gpt-5", 3600, 1); err != nil {
+		t.Fatalf("lock c-unlocked: %v", err)
+	}
+	if err := repo.UnlockConnectionModel(context.Background(), "c-unlocked", "gpt-5"); err != nil {
+		t.Fatalf("unlock c-unlocked: %v", err)
+	}
+	if err := repo.LockConnectionModel(context.Background(), "c-expired", "gpt-5", -3600, 1); err != nil {
+		t.Fatalf("lock c-expired: %v", err)
+	}
+	if err := repo.LockConnectionModel(context.Background(), "c-locked", "gpt-5", 3600, 1); err != nil {
+		t.Fatalf("lock c-locked: %v", err)
+	}
+	if err := repo.LockConnectionRateLimit(context.Background(), "c-ratelimited", time.Now().Add(time.Hour), 1, 429, "Rate limit reached"); err != nil {
+		t.Fatalf("lock c-ratelimited: %v", err)
+	}
+	if err := repo.UpdateConnectionData(context.Background(), "c-exhausted", `{"testStatus":"unavailable","lastError":"credit insufficient balance: balance=0"}`); err != nil {
+		t.Fatalf("update c-exhausted: %v", err)
+	}
+
+	r := setupProvidersClientRouter(h)
+
+	activeOut := getProvidersClient(t, r, "?accountStatus=active")
+	activeConns, _ := activeOut["connections"].([]any)
+	gotActive := map[string]bool{}
+	for _, raw := range activeConns {
+		m, _ := raw.(map[string]any)
+		id, _ := m["id"].(string)
+		gotActive[id] = true
+		if m["effectiveStatus"] != "active" {
+			t.Errorf("%s effectiveStatus = %v, want %q", id, m["effectiveStatus"], "active")
+		}
+		if m["isEffectivelyActive"] != true {
+			t.Errorf("%s isEffectivelyActive = %v, want true", id, m["isEffectivelyActive"])
+		}
+	}
+	wantActive := map[string]bool{"c-unlocked": true, "c-expired": true}
+	if len(gotActive) != len(wantActive) {
+		t.Fatalf("active filter returned %v, want %v", gotActive, wantActive)
+	}
+	for id := range wantActive {
+		if !gotActive[id] {
+			t.Errorf("active filter missing %s (got %v)", id, gotActive)
+		}
+	}
+
+	inactiveOut := getProvidersClient(t, r, "?accountStatus=inactive")
+	inactiveConns, _ := inactiveOut["connections"].([]any)
+	gotInactive := map[string]bool{}
+	for _, raw := range inactiveConns {
+		m, _ := raw.(map[string]any)
+		id, _ := m["id"].(string)
+		gotInactive[id] = true
+	}
+	wantInactive := map[string]bool{"c-locked": true, "c-ratelimited": true, "c-exhausted": true}
+	if len(gotInactive) != len(wantInactive) {
+		t.Fatalf("inactive filter returned %v, want %v", gotInactive, wantInactive)
+	}
+	for id := range wantInactive {
+		if !gotInactive[id] {
+			t.Errorf("inactive filter missing %s (got %v)", id, gotInactive)
+		}
 	}
 }

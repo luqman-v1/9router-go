@@ -2,6 +2,7 @@ package providers
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -245,8 +246,8 @@ func TestGetProviderModelKind(t *testing.T) {
 	}{
 		{provider: "nvidia", model: "fastpitch", want: "tts"},
 		{provider: "nvidia", model: "tacotron2", want: "tts"},
-		{provider: "nvidia", model: "nvidia/nv-embedqa-e5-v5", want: "embedding"},
-		{provider: "nvidia", model: "nv-embedqa-e5-v5", want: "embedding"},
+		{provider: "nvidia", model: "nvidia/nvclip", want: "embedding"},
+		{provider: "nvidia", model: "nvclip", want: "embedding"},
 		{provider: "nvidia", model: "nvidia/parakeet-ctc-1.1b-asr", want: "stt"},
 		{provider: "nvidia", model: "parakeet-ctc-1.1b-asr", want: "stt"},
 		{provider: "nvidia", model: "minimaxai/minimax-m3", want: ""},
@@ -508,5 +509,68 @@ func TestWithAnthropicBeta_KeepsOneCanonicalKey(t *testing.T) {
 	}
 	if headers["Anthropic-Beta"] != "another-flag" {
 		t.Error("the input map must not be mutated")
+	}
+}
+
+func TestKnownProviders_Helbi(t *testing.T) {
+	cfg, ok := KnownProviders["helbi"]
+	if !ok {
+		t.Fatal("expected KnownProviders to contain helbi")
+	}
+	if cfg.BaseURL != "https://api.helbi.id/v1/chat/completions" {
+		t.Errorf("helbi BaseURL = %q", cfg.BaseURL)
+	}
+	if cfg.AuthScheme != "bearer" || cfg.AuthHeader != "Authorization" {
+		t.Errorf("helbi auth = %s/%s, want bearer/Authorization", cfg.AuthScheme, cfg.AuthHeader)
+	}
+	meta, ok := ProviderRegistry["helbi"]
+	if !ok {
+		t.Fatal("expected ProviderRegistry to contain helbi")
+	}
+	if meta.Category != CategoryAPIKey {
+		t.Errorf("helbi category = %q, want %q (API Key Providers)", meta.Category, CategoryAPIKey)
+	}
+	if meta.ModelsFetcher == nil || meta.ModelsFetcher.URL != "https://api.helbi.id/v1/models" {
+		t.Errorf("helbi modelsFetcher = %+v, want the live /v1/models catalogue", meta.ModelsFetcher)
+	}
+	if got := ModelsListURL("helbi"); got != "https://api.helbi.id/v1/models" {
+		t.Errorf("ModelsListURL(helbi) = %q", got)
+	}
+	if got := GetProviderAlias("helbi"); got != "helbi" {
+		t.Errorf("GetProviderAlias(helbi) = %q, want helbi", got)
+	}
+}
+
+func TestKnownProviders_DeepRelay(t *testing.T) {
+	cfg, ok := KnownProviders["deeprelay"]
+	if !ok {
+		t.Fatal("expected KnownProviders to contain deeprelay")
+	}
+	if cfg.BaseURL != "https://api.deeprelay.ai/v1/chat/completions" {
+		t.Errorf("deeprelay BaseURL = %q", cfg.BaseURL)
+	}
+	if cfg.AuthScheme != "bearer" || cfg.AuthHeader != "Authorization" {
+		t.Errorf("deeprelay auth = %s/%s, want bearer/Authorization", cfg.AuthScheme, cfg.AuthHeader)
+	}
+	if got := ResolveAlias("dr"); got != "deeprelay" {
+		t.Errorf("ResolveAlias(dr) = %q, want deeprelay", got)
+	}
+	if _, ok := ProviderRegistry["deeprelay"]; !ok {
+		t.Error("expected ProviderRegistry to contain deeprelay")
+	}
+	if !slices.Contains(GetProviderModels("deeprelay"), "deeprelay/deepseek-v4-pro") {
+		t.Errorf("deeprelay catalog missing deepseek-v4-pro: %v", GetProviderModels("deeprelay"))
+	}
+	if got := GetProviderModelKind("deeprelay", "deeprelay/qwen3-embedding-8b"); got != "embedding" {
+		t.Errorf("embedding kind = %q, want embedding", got)
+	}
+	if got := GetProviderModelKind("deeprelay", "deeprelay/seedream-4.0"); got != "image" {
+		t.Errorf("image kind = %q, want image", got)
+	}
+	if got := GetProviderModelKind("deeprelay", "deeprelay/wan2.7-t2v"); got != "video" {
+		t.Errorf("video kind = %q, want video", got)
+	}
+	if got := GetProviderModelKind("deeprelay", "deeprelay/deepseek-v4-pro"); got != "" {
+		t.Errorf("chat model kind = %q, want empty", got)
 	}
 }

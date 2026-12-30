@@ -3,12 +3,14 @@ package dashboard
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	json "encoding/json/v2"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -16,9 +18,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// setupSettingsTestDB extends the shared dashboard schema with the tables the
-// backup export walks (providerNodes/proxyPools are created elsewhere in prod).
-// DATA_DIR is isolated per test so the CLI-token files never touch ~/.9router.
 func setupSettingsTestDB(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -112,6 +111,74 @@ func TestHandleUpdateSettings_RejectsANonNumericQuota(t *testing.T) {
 	}
 	if got := raw["defaultRpm"]; got != float64(100) {
 		t.Errorf("defaultRpm = %v, want the stored number", got)
+	}
+}
+
+// TestHandleUpdateSettings_BlankOidcClientSecretPreservesStored pins the
+// issue #1749 contract: the SSO form sends oidcClientSecret only when the
+// operator typed a new value, and a blank value in a PUT must not wipe the
+// stored secret — UpdateSettingsRaw merges key by key, so the handler has
+// to drop the blank key before the write.
+func TestHandleUpdateSettings_BlankOidcClientSecretPreservesStored(t *testing.T) {
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	const storedSecret = "super-secret-idp-client-value"
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"oidcClientSecret": storedSecret,
+		"oidcIssuerUrl":    "https://idp.example.com",
+	}); err != nil {
+		t.Fatalf("seed settings: %v", err)
+	}
+
+	put := func(body string) (int, string) {
+		req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+
+	tests := []struct {
+		name       string
+		body       string
+		wantSecret string
+	}{
+		{
+			name:       "a blank secret keeps the stored value",
+			body:       `{"oidcClientSecret":"","oidcClientId":"rotated-client-id"}`,
+			wantSecret: storedSecret,
+		},
+		{
+			name:       "a whitespace-only secret keeps the stored value",
+			body:       `{"oidcClientSecret":"   ","oidcClientId":"rotated-client-id"}`,
+			wantSecret: storedSecret,
+		},
+		{
+			name:       "a non-empty secret replaces the stored value",
+			body:       `{"oidcClientSecret":"rotated-secret","oidcClientId":"rotated-client-id"}`,
+			wantSecret: "rotated-secret",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if code, body := put(tt.body); code != http.StatusOK {
+				t.Fatalf("PUT /api/settings: status = %d, want 200: %s", code, body)
+			}
+			raw, err := repo.GetSettingsRaw()
+			if err != nil {
+				t.Fatalf("read settings: %v", err)
+			}
+			if raw["oidcClientSecret"] != tt.wantSecret {
+				t.Errorf("oidcClientSecret = %#v, want %#v", raw["oidcClientSecret"], tt.wantSecret)
+			}
+			// The other fields in the same payload still land.
+			if raw["oidcClientId"] != "rotated-client-id" {
+				t.Errorf("oidcClientId = %#v, want %q", raw["oidcClientId"], "rotated-client-id")
+			}
+		})
 	}
 }
 
@@ -724,4 +791,65 @@ func TestHandleImportDatabase_ClientContract(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandleProxyTest_ValidatesTestURLAndHonorsContext(t *testing.T) {
+	t.Run("rejects invalid testUrl scheme with 400", func(t *testing.T) {
+		repo, cleanup := setupSettingsTestDB(t)
+		defer cleanup()
+		h := NewDashboardHandler(repo)
+
+		for _, badURL := range []string{"file:///etc/passwd", "not-a-url", "ftp://example.com"} {
+			body := `{"proxyUrl":"http://127.0.0.1:8080","testUrl":"` + badURL + `"}`
+			req := httptest.NewRequest(http.MethodPost, "/api/settings/proxy-test", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+
+			h.HandleProxyTest(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("testUrl %q: status = %d, want 400: %s", badURL, rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "Invalid test URL") {
+				t.Fatalf("testUrl %q: expected Invalid test URL message, got %s", badURL, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("honors canceled request context", func(t *testing.T) {
+		unblock := make(chan struct{})
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-unblock:
+			}
+		}))
+		t.Cleanup(func() {
+			close(unblock)
+			proxySrv.Close()
+		})
+
+		repo, cleanup := setupSettingsTestDB(t)
+		defer cleanup()
+		h := NewDashboardHandler(repo)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+
+		body := `{"proxyUrl":"` + proxySrv.URL + `","testUrl":"http://example.com","timeoutMs":3000}`
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/proxy-test", strings.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+
+		start := time.Now()
+		h.HandleProxyTest(rec, req)
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			t.Fatalf("HandleProxyTest ignored request context, took %v", elapsed)
+		}
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "context deadline exceeded") {
+			t.Fatalf("expected context deadline exceeded in body, got %s", rec.Body.String())
+		}
+	})
 }

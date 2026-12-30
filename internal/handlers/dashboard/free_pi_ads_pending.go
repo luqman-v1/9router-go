@@ -1,15 +1,10 @@
 package dashboard
 
-// The served-creative table. Kept apart from the ad HTTP client because it is
-// the mechanism that makes an impression verifiable, not part of talking to the
-// ad network.
-
 import (
 	"sync"
 	"time"
 )
 
-// freePiPendingAd is a creative handed to a client and not yet reported on.
 type freePiPendingAd struct {
 	ad        freePiAd
 	expiresAt time.Time
@@ -20,8 +15,6 @@ var (
 	freePiPending = make(map[string]freePiPendingAd, freePiAdEntries)
 )
 
-// freePiStorePendingAd records a served creative, evicting expired entries and
-// the oldest if still at capacity.
 func freePiStorePendingAd(connID string, ad freePiAd) {
 	freePiAdMu.Lock()
 	defer freePiAdMu.Unlock()
@@ -45,9 +38,6 @@ func freePiStorePendingAd(connID string, ad freePiAd) {
 	freePiPending[connID] = freePiPendingAd{ad: ad, expiresAt: now.Add(freePiAdTTL)}
 }
 
-// freePiTakePendingAd consumes a pending creative, returning it only when it
-// matches adID and has not expired. Consuming on read is what makes a second
-// report for the same ad impossible: one serving, one impression.
 func freePiTakePendingAd(connID, adID string) (freePiAd, bool) {
 	freePiAdMu.Lock()
 	defer freePiAdMu.Unlock()
@@ -68,7 +58,6 @@ func freePiTakePendingAd(connID, adID string) (freePiAd, bool) {
 	return pending.ad, true
 }
 
-// freePiResetAdsForTest clears the served-creative table.
 func freePiResetAdsForTest() {
 	freePiAdMu.Lock()
 	defer freePiAdMu.Unlock()

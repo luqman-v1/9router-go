@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// The usage readers used to swallow every row-level failure and return the
-// surviving rows with a nil error, so a mid-iteration scan failure or a
-// truncated cursor reached the dashboard as a shorter-but-successful list. The
-// dashboard aggregated whatever arrived, so a broken read was indistinguishable
-// from "this provider had no traffic". Each case below plants a row that cannot
-// be scanned and asserts the failure reaches the caller.
-
 func TestGetUsageDailyRecent_ScanFailureIsNotSilent(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	defer cleanup()

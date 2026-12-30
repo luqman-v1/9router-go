@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/translator"
 )
 
 func TestKiroUpstreamBody_ConvertsOpenAIToConversationState(t *testing.T) {
@@ -108,8 +109,6 @@ func TestKiroUpstreamBody_StripsProviderPrefixAndSuffixes(t *testing.T) {
 	}
 }
 
-// kiroEventFrame builds one AWS EventStream frame. The reader in internal/providers
-// verifies both CRCs, so the fixture has to write them.
 func kiroEventFrame(eventType, payload string) []byte {
 	return providers.EncodeEventFrame(map[string]string{":event-type": eventType}, []byte(payload))
 }
@@ -278,5 +277,75 @@ func TestHandleKiroStream_IntegrityGateOnEmitsCompleteToolCall(t *testing.T) {
 	}
 	if !strings.Contains(body, `"finish_reason":"tool_calls"`) {
 		t.Errorf("tool turn must finish with tool_calls: %s", body)
+	}
+}
+
+// A /v1/messages client asked for Anthropic SSE. Kiro's frames are synthesized
+// as chat chunks, so they must be translated on the way out — a
+// chat.completion.chunk body is not something an Anthropic client can read.
+func TestHandleKiroStream_ClaudeClientGetsAnthropicSSE(t *testing.T) {
+	stream := kiroEventFrame("assistantResponseEvent", `{"content":"KIRO-OK"}`)
+
+	rec := httptest.NewRecorder()
+	req := &Request{Ctx: context.Background(), ClaudeClient: true, IsStream: true}
+	if err := handleKiroStream(rec, req, bytes.NewReader(stream)); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("handleKiroStream: %v", err)
+	}
+
+	body := rec.Body.String()
+	for _, want := range []string{"event: message_start", "event: content_block_delta", "event: message_stop", "KIRO-OK"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "chat.completion.chunk") || strings.Contains(body, "[DONE]") {
+		t.Errorf("chat-shaped SSE reached a Claude client:\n%s", body)
+	}
+}
+
+// The non-streaming fold reads these same chunks with sseToOpenAIJSON, so the
+// Claude translation must stay off when the client is not streaming.
+func TestHandleKiroNonStream_ClaudeClientStillFoldsToClaudeJSON(t *testing.T) {
+	stream := kiroEventFrame("assistantResponseEvent", `{"content":"KIRO-OK"}`)
+
+	rec := httptest.NewRecorder()
+	req := &Request{Ctx: context.Background(), ClaudeClient: true, TranslateResp: true}
+	if err := handleKiroNonStream(rec, req, bytes.NewReader(stream)); err != nil {
+		t.Fatalf("handleKiroNonStream: %v", err)
+	}
+
+	body := rec.Body.String()
+	if strings.Contains(body, "event: ") || strings.Contains(body, "chat.completion") {
+		t.Errorf("non-streaming answer must be one folded JSON document: %s", body)
+	}
+	if !strings.Contains(body, "KIRO-OK") {
+		t.Errorf("answer text missing: %s", body)
+	}
+}
+
+// Kiro sends no token counts. contextUsageEvent reports the share of the
+// model's context window the turn filled, and that is the input figure usage
+// should carry instead of a zero the caller replaces with a body-size guess.
+func TestHandleKiroStream_ContextUsageBecomesPromptTokens(t *testing.T) {
+	stream := kiroEventFrame("assistantResponseEvent", `{"content":"ok"}`)
+	stream = append(stream, kiroEventFrame("contextUsageEvent", `{"contextUsagePercentage":25}`)...)
+	stream = append(stream, kiroEventFrame("meteringEvent", `{"unit":"credit","unitPlural":"credits","usage":4.3}`)...)
+
+	ctx := context.Background()
+	// The live chat path leaves ModelName empty; the model comes from the body.
+	req := &Request{Ctx: ctx, Body: []byte(`{"model":"kr/claude-opus-5-5-thinking"}`)}
+	if err := handleKiroStream(httptest.NewRecorder(), req, bytes.NewReader(stream)); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("handleKiroStream: %v", err)
+	}
+	usage := translator.GetAndClearUsage(ctx)
+	if usage == nil {
+		t.Fatal("no usage recorded")
+	}
+	window := providers.GetCapabilitiesForModel("kiro", "claude-opus-5-5").ContextWindow
+	if window == 0 {
+		t.Skip("catalog has no context window for kiro claude-opus-5-5")
+	}
+	if want := window / 4; usage.PromptTokens != want {
+		t.Errorf("PromptTokens = %d, want %d (25%% of %d)", usage.PromptTokens, want, window)
 	}
 }

@@ -2,8 +2,6 @@ package translator
 
 import "fmt"
 
-// startReasoning opens a reasoning output item on first use, so a stream that
-// reasons before answering gets its summary part announced exactly once.
 func (s *ResponsesState) startReasoning(out *[]ResponsesEvent, idx int) {
 	if s.ReasoningID != "" {
 		return
@@ -34,7 +32,6 @@ func (s *ResponsesState) startReasoning(out *[]ResponsesEvent, idx int) {
 	s.ReasoningPartAdded = true
 }
 
-// emitReasoningDelta streams a slice of reasoning text.
 func (s *ResponsesState) emitReasoningDelta(out *[]ResponsesEvent, text string) {
 	if text == "" {
 		return
@@ -49,8 +46,6 @@ func (s *ResponsesState) emitReasoningDelta(out *[]ResponsesEvent, text string) 
 	})
 }
 
-// closeReasoning finalizes the reasoning item. Idempotent: the answer text and
-// the finish frame both call it.
 func (s *ResponsesState) closeReasoning(out *[]ResponsesEvent) {
 	if s.ReasoningID == "" || s.ReasoningDone {
 		return
@@ -95,9 +90,19 @@ func (s *ResponsesState) closeReasoning(out *[]ResponsesEvent) {
 	s.recordCompletedOutputItem(s.ReasoningIndex, item)
 }
 
-// emitTextContent streams answer text, lazily opening the message item and its
-// content part so a tool-only turn never announces an empty message.
 func (s *ResponsesState) emitTextContent(out *[]ResponsesEvent, idx int, content string) {
+	// Prepend any Markdown opener held back from the previous chunk, then hold
+	// back a trailing incomplete opener so a split fence/bold run is emitted in
+	// one piece. The held suffix is flushed on closeMessage.
+	emit, hold := holdMarkdownBoundary(s.MsgHoldBuf[idx] + content)
+	s.MsgHoldBuf[idx] = hold
+	s.emitMarkdownContent(out, idx, emit)
+}
+
+func (s *ResponsesState) emitMarkdownContent(out *[]ResponsesEvent, idx int, content string) {
+	if content == "" {
+		return
+	}
 	if !s.MsgItemAdded[idx] {
 		s.MsgItemAdded[idx] = true
 		s.emit(out, "response.output_item.added", map[string]any{
@@ -140,12 +145,23 @@ func (s *ResponsesState) emitTextContent(out *[]ResponsesEvent, idx int, content
 	s.MsgTextBuf[idx] += content
 }
 
-// closeMessage finalizes the message item carrying the buffered answer text.
 func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
-	if !s.MsgItemAdded[idx] || s.MsgItemDone[idx] {
+	if s.MsgItemDone[idx] || !s.messageItemAnnounced(idx) {
 		return
 	}
+	// A non-empty hold opens the item through the flush below, so a stream
+	// whose whole answer is a holdable opener still gets an item; with neither
+	// an item nor a hold there is nothing to close (the tool-only call site).
 	s.MsgItemDone[idx] = true
+
+	// Flush any Markdown opener still held as a final delta so the concatenated
+	// output_text.delta stream equals the whole answer. emitMarkdownContent
+	// bypasses the splitter: re-running holdMarkdownBoundary would re-hold the
+	// same trailing run and the bytes would dangle.
+	if hold := s.MsgHoldBuf[idx]; hold != "" {
+		s.MsgHoldBuf[idx] = ""
+		s.emitMarkdownContent(out, idx, hold)
+	}
 
 	fullText := s.MsgTextBuf[idx]
 
@@ -191,6 +207,23 @@ func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
 		"item":         item,
 	})
 	s.recordCompletedOutputItem(idx, item)
+}
+
+func (s *ResponsesState) messageItemAnnounced(idx int) bool {
+	return s.MsgItemAdded[idx] || s.MsgHoldBuf[idx] != ""
+}
+
+func (s *ResponsesState) openMessageIdxs() []int {
+	open := make(map[int]bool, int64(len(s.MsgItemAdded))+int64(len(s.MsgHoldBuf)))
+	for k := range s.MsgItemAdded {
+		open[k] = true
+	}
+	for k, hold := range s.MsgHoldBuf {
+		if hold != "" {
+			open[k] = true
+		}
+	}
+	return sortedIntKeys(open)
 }
 
 func (s *ResponsesState) messageItemID(idx int) string {

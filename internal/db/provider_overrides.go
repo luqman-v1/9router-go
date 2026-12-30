@@ -13,6 +13,73 @@ import (
 type ProviderOverrides struct {
 	Headers      map[string]string `json:"headers,omitempty"`
 	SeatBudgetMs int               `json:"seatBudgetMs,omitempty"`
+	// ComboMemberAttemptCap overrides the combo member attempt cap for this
+	// provider. Nil inherits the global setting; 0 disables the cap here even
+	// when one is set globally.
+	ComboMemberAttemptCap *int `json:"comboMemberAttemptCap,omitempty"`
+	// RetryPolicy overrides the transient-retry behaviour for this provider
+	// (issue #2685). Nil means the built-in policy runs unchanged.
+	RetryPolicy *ProviderRetryPolicy `json:"retryPolicy,omitempty"`
+}
+
+// ProviderRetryPolicy is one provider's configurable transient-retry policy:
+// how many extra attempts a 502/503/504 upstream gets, how long to wait
+// between them, and how that wait grows and spreads. It is the stored form of
+// what LiteLLM exposes per deployment (num_retries, backoff, jitter).
+//
+// A zero field inherits the built-in policy for that dimension, so the zero
+// value is byte-identical to the fixed delays the gateway always used. The
+// retry statuses stay 502/503/504: a 429 belongs to the account-fallback path
+// and no configuration can move it here, because the status table is not part
+// of the payload.
+type ProviderRetryPolicy struct {
+	Attempts int     `json:"attempts,omitempty"` // extra attempts per retryable status
+	DelayMs  int     `json:"delayMs,omitempty"`  // base wait between attempts
+	Backoff  float64 `json:"backoff,omitempty"`  // per-attempt multiplier (>1 = exponential)
+	Jitter   float64 `json:"jitter,omitempty"`   // 0..1 random spread around the computed wait
+}
+
+const (
+	// maxProviderRetry* are the ceilings the proxy honours: past them a
+	// configured policy could hold a client turn for minutes, which is the
+	// kind of bound the seat attempt budget exists to enforce.
+	maxProviderRetryAttempts = 10
+	maxProviderRetryDelayMs  = 60000
+	maxProviderRetryBackoff  = 10
+)
+
+func providerRetryPolicyFromRaw(v any) *ProviderRetryPolicy {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	p := &ProviderRetryPolicy{}
+	if n, ok := m["attempts"].(float64); ok {
+		p.Attempts = int(clampProviderRetryNumber(n, 0, maxProviderRetryAttempts))
+	}
+	if n, ok := m["delayMs"].(float64); ok {
+		p.DelayMs = int(clampProviderRetryNumber(n, 0, maxProviderRetryDelayMs))
+	}
+	if n, ok := m["backoff"].(float64); ok {
+		p.Backoff = clampProviderRetryNumber(n, 0, maxProviderRetryBackoff)
+	}
+	if n, ok := m["jitter"].(float64); ok {
+		p.Jitter = clampProviderRetryNumber(n, 0, 1)
+	}
+	if *p == (ProviderRetryPolicy{}) {
+		return nil
+	}
+	return p
+}
+
+func clampProviderRetryNumber(n, min, max float64) float64 {
+	if n < min {
+		return min
+	}
+	if n > max {
+		return max
+	}
+	return n
 }
 
 const (
@@ -79,10 +146,6 @@ func NormalizeProviderOverrides(headers map[string]string) (*ProviderOverrides, 
 	return &ProviderOverrides{Headers: clean}, nil
 }
 
-// isRFC7230Tchar reports whether r is a tchar per RFC 7230 §3.2.6: the full
-// token alphabet, not the hyphen-and-alphanumerics subset this used to allow.
-// Vendors do use the rest of it (`X-!#$%&'*+.^_\`|~`), and a name rejected for
-// being legal is a bug in the validator, not in the request.
 func isRFC7230Tchar(r rune) bool {
 	switch {
 	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
@@ -96,10 +159,6 @@ func isRFC7230Tchar(r rune) bool {
 	}
 }
 
-// validateOverrideHeaderValue rejects the bytes net/http would refuse to send or
-// would read as a delimiter. CR and LF are the injection case; NUL and DEL are
-// in no field of an HTTP message; the remaining C0 controls are rejected too,
-// with HTAB the one exception the grammar allows.
 func validateOverrideHeaderValue(name, val string) error {
 	for i := 0; i < len(val); i++ {
 		b := val[i]

@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// newAccountEnv starts a gateway with an empty console buffer, so a case can
-// assert on the lines its own requests produced. The buffer is process-wide, so
-// clearing it is what separates one case's lines from another's.
 func newAccountEnv(t *testing.T) *Env {
 	t.Helper()
 	env := newEnv(t)
@@ -88,18 +85,12 @@ func TestConsoleLogDistinguishesAccountsInRotation(t *testing.T) {
 	}
 }
 
-// consoleEntry is the console-logs wire shape: the level and arrival time the
-// emitter reported, plus the rendered line. The dashboard colours, filters and
-// counts by these fields, so a rename here silently degrades the page to
-// one-colour output.
 type consoleEntry struct {
 	Time  time.Time `json:"time"`
 	Level string    `json:"level"`
 	Line  string    `json:"line"`
 }
 
-// consoleLines returns just the rendered lines; use consoleEntries when the
-// case asserts on level or timestamp.
 func consoleLines(t *testing.T, env *Env) []string {
 	t.Helper()
 	entries := consoleEntries(t, env)
@@ -168,9 +159,6 @@ func TestConsoleLogCarriesEmitterLevel(t *testing.T) {
 	}
 }
 
-// hasEntryAtLevel reports whether the buffer holds a row mentioning substr at
-// the given level. It fails on a level mismatch rather than on the search
-// alone, so a renamed message surfaces as "no row" instead of passing vacuously.
 func hasEntryAtLevel(t *testing.T, env *Env, substr, level string) bool {
 	t.Helper()
 	for _, e := range consoleEntries(t, env) {

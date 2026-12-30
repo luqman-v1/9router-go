@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-// truncateRuneSafe limits a string to maxRunes without splitting UTF-8 characters.
 func truncateRuneSafe(s string, maxRunes int) string {
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
@@ -17,7 +16,6 @@ func truncateRuneSafe(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "..."
 }
 
-// cleanArg cleans and normalizes tool argument strings for comparison.
 func cleanArg(arg string) string {
 	return strings.TrimSpace(arg)
 }
@@ -71,7 +69,7 @@ func DetectLoops(tools []ToolCallItem, lastError string) []LoopFinding {
 			findings = append(findings, LoopFinding{
 				Rule:     "consecutive_tool",
 				Severity: SeverityCritical,
-				Message:  fmt.Sprintf("Stuck loop: \"%s\" called with identical arguments %d times in a row", name, length),
+				Message:  fmt.Sprintf("Stuck loop: %q called with identical arguments %d times in a row", name, length),
 				Tool:     name,
 				Count:    length,
 			})
@@ -154,7 +152,7 @@ func DetectLoops(tools []ToolCallItem, lastError string) []LoopFinding {
 			findings = append(findings, LoopFinding{
 				Rule:     "repeated_error",
 				Severity: SeverityCritical,
-				Message:  fmt.Sprintf("Error \"%s\" occurred %d times", errSig, count),
+				Message:  fmt.Sprintf("Error %q occurred %d times", errSig, count),
 				Count:    count,
 			})
 		}

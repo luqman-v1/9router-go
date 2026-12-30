@@ -38,17 +38,8 @@ var minimaxCodeFlight singleflight.Group
 // the window in which a completed refresh answers later callers.
 const miniMaxCodeRefreshResultTTL = 10 * time.Second
 
-// miniMaxCodeRefreshCacheMaxEntries bounds the result cache. Its key holds a
-// client-supplied refresh token, so the map needs a ceiling as well as a TTL
-// (AGENTS.md §4.G): a gateway serving many connections sees many distinct
-// tokens, and an unbounded map would keep every one of them alive. 256
-// entries is far above the number of mcode connections one gateway holds,
-// and expired entries are swept on every insert.
 const miniMaxCodeRefreshCacheMaxEntries = 256
 
-// miniMaxCodeRefreshEntry is one cached refresh answer. The result is stored
-// as a copy: a caller still holding the pointer must never see it change
-// under them.
 type miniMaxCodeRefreshEntry struct {
 	result    *TokenResult
 	expiresAt time.Time
@@ -59,9 +50,6 @@ var (
 	miniMaxCodeRefreshCache = map[string]miniMaxCodeRefreshEntry{}
 )
 
-// miniMaxCodeSites maps each mcode provider id to its site's token endpoint.
-// Sign-ins are per site — an account on account.minimax.cn says nothing about
-// account.minimax.io — so the two are never cross-falled (AGENTS.md §3.A).
 var miniMaxCodeSites = map[string]string{
 	"minimax-code":        "https://account.minimax.cn/oauth2/token",
 	"minimax-code-global": "https://account.minimax.io/oauth2/token",
@@ -77,12 +65,6 @@ const (
 	miniMaxCodeDefaultExpiresIn = 3600
 )
 
-// refreshMiniMaxCode refreshes a MiniMax Code OAuth token.
-//
-// invalid_grant is the only answer that means the sign-in is gone; anything
-// else (5xx, transport error) returns an error the caller's grant-dead check
-// does not recognise, so the current access token stays usable and the
-// connection is not parked on a blip.
 func refreshMiniMaxCode(ctx context.Context, p *Params) (*TokenResult, error) {
 	tokenURL, known := miniMaxCodeSites[p.Provider]
 	if !known || p.RefreshToken == "" {
@@ -145,8 +127,6 @@ func refreshMiniMaxCode(ctx context.Context, p *Params) (*TokenResult, error) {
 	return copyTokenResult(result), nil
 }
 
-// miniMaxCodeCachedRefresh returns the cached answer for key, or nil when
-// there is none or the entry has expired. The returned value is a copy.
 func miniMaxCodeCachedRefresh(key string) *TokenResult {
 	miniMaxCodeRefreshMu.Lock()
 	defer miniMaxCodeRefreshMu.Unlock()
@@ -162,9 +142,6 @@ func miniMaxCodeCachedRefresh(key string) *TokenResult {
 	return copyTokenResult(entry.result)
 }
 
-// miniMaxCodeStoreRefresh caches a successful refresh answer for the TTL.
-// Only successes are stored, so a failed refresh leaves nothing behind and
-// the next attempt reaches the endpoint again.
 func miniMaxCodeStoreRefresh(key string, result *TokenResult) {
 	if result == nil {
 		return
@@ -202,8 +179,6 @@ func miniMaxCodeStoreRefresh(key string, result *TokenResult) {
 	}
 }
 
-// copyTokenResult duplicates a token answer so no two holders share one
-// pointer.
 func copyTokenResult(result *TokenResult) *TokenResult {
 	if result == nil {
 		return nil
@@ -212,21 +187,12 @@ func copyTokenResult(result *TokenResult) *TokenResult {
 	return &copied
 }
 
-// resetMiniMaxCodeRefreshCache empties the result cache.
-//
-// It exists for the tests: the cache is process-wide state, so a test that
-// leaves an entry behind would hand the next test — or the next repetition
-// of the same test under -count - an answer its own fixture never sent.
-// Production code has no reason to call it.
 func resetMiniMaxCodeRefreshCache() {
 	miniMaxCodeRefreshMu.Lock()
 	defer miniMaxCodeRefreshMu.Unlock()
 	clear(miniMaxCodeRefreshCache)
 }
 
-// minimaxCodeClient bounds the exchange. The caller's client is the shared
-// proxy-aware one whenever it carries a timeout; otherwise a copy (or a fresh
-// client) gets one, so no mcode refresh can hang indefinitely.
 func minimaxCodeClient(client *http.Client) *http.Client {
 	switch {
 	case client == nil:

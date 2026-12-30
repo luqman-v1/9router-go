@@ -552,6 +552,86 @@ func TestTranslateOpenAIToGemini_MultipleSystemMessagesPreserved(t *testing.T) {
 	}
 }
 
+func TestTranslateOpenAIToGemini_StopAndPenalties(t *testing.T) {
+	t.Run("stop string-or-array and penalties carried into genConfig", func(t *testing.T) {
+		openaiJSON := []byte(`{
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "Hello"}],
+			"stop": ["\n\n", "END"],
+			"frequency_penalty": 0.5,
+			"presence_penalty": -0.2,
+			"temperature": 0.7
+		}`)
+
+		geminiBytes, err := TranslateOpenAIToGemini(openaiJSON)
+		if err != nil {
+			t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+		}
+
+		var req GeminiRequest
+		if err := json.Unmarshal(geminiBytes, &req); err != nil {
+			t.Fatalf("unmarshal translated request: %v", err)
+		}
+		var genConfig map[string]any
+		if err := json.Unmarshal(req.GenerationConfig, &genConfig); err != nil {
+			t.Fatalf("unmarshal generationConfig: %v", err)
+		}
+
+		stopSeqs, ok := genConfig["stopSequences"].([]any)
+		if !ok || len(stopSeqs) != 2 {
+			t.Fatalf("expected stopSequences [\"\\n\\n\",\"END\"], got %v", genConfig["stopSequences"])
+		}
+		if stopSeqs[0] != "\n\n" || stopSeqs[1] != "END" {
+			t.Errorf("stopSequences mismatch: %v", stopSeqs)
+		}
+		if genConfig["frequencyPenalty"] != 0.5 {
+			t.Errorf("expected frequencyPenalty 0.5, got %v", genConfig["frequencyPenalty"])
+		}
+		if genConfig["presencePenalty"] != -0.2 {
+			t.Errorf("expected presencePenalty -0.2, got %v", genConfig["presencePenalty"])
+		}
+		if genConfig["temperature"] != 0.7 {
+			t.Errorf("expected temperature 0.7, got %v", genConfig["temperature"])
+		}
+	})
+
+	t.Run("stop as plain string", func(t *testing.T) {
+		openaiJSON := []byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"Hi"}],"stop":"END"}`)
+		geminiBytes, err := TranslateOpenAIToGemini(openaiJSON)
+		if err != nil {
+			t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+		}
+		var req GeminiRequest
+		if err := json.Unmarshal(geminiBytes, &req); err != nil {
+			t.Fatalf("unmarshal translated request: %v", err)
+		}
+		if len(req.GenerationConfig) == 0 {
+			t.Fatalf("expected non-empty generationConfig, got: %s", geminiBytes)
+		}
+		var genConfig map[string]any
+		if err := json.Unmarshal(req.GenerationConfig, &genConfig); err != nil {
+			t.Fatalf("unmarshal generationConfig: %v", err)
+		}
+		stopSeqs, ok := genConfig["stopSequences"].([]any)
+		if !ok || len(stopSeqs) != 1 || stopSeqs[0] != "END" {
+			t.Errorf("expected stopSequences [\"END\"], got %v", genConfig["stopSequences"])
+		}
+	})
+
+	t.Run("body without stop and penalties omits the keys", func(t *testing.T) {
+		openaiJSON := []byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"Hi"}]}`)
+		geminiBytes, err := TranslateOpenAIToGemini(openaiJSON)
+		if err != nil {
+			t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+		}
+		for _, key := range []string{"stopSequences", "frequencyPenalty", "presencePenalty"} {
+			if strings.Contains(string(geminiBytes), `"`+key+`"`) {
+				t.Errorf("expected %s to be absent, got: %s", key, geminiBytes)
+			}
+		}
+	})
+}
+
 func TestTranslateOpenAIToGemini_ThinkingOutputFloor(t *testing.T) {
 	t.Run("reasoning effort high with small max_tokens", func(t *testing.T) {
 		openaiJSON := []byte(`{
@@ -728,4 +808,84 @@ func TestTranslateOpenAIToGemini_ToolCallIDDropsThoughtSigSuffix(t *testing.T) {
 			}
 		}
 	}
+}
+func TestTranslateGeminiChunkToOpenAI_DefersRoleAssistant(t *testing.T) {
+	t.Run("empty prefill does not emit role assistant", func(t *testing.T) {
+		state := &GeminiStreamState{}
+		chunk := []byte(`{"candidates": [{"content": {"role": "model", "parts": []}}]}`)
+		out, err := TranslateGeminiChunkToOpenAI(chunk, state)
+		if err != nil {
+			t.Fatalf("TranslateGeminiChunkToOpenAI failed: %v", err)
+		}
+		if out == nil {
+			t.Fatal("expected non-nil output (message start)")
+		}
+		if strings.Contains(string(out), `"role":"assistant"`) {
+			t.Errorf("role assistant must be deferred on empty prefill chunk, got: %s", out)
+		}
+	})
+
+	t.Run("role assistant merges into first real content delta once", func(t *testing.T) {
+		state := &GeminiStreamState{}
+		// Chunk 1: empty prefill — role deferred
+		chunk1 := []byte(`{"candidates": [{"content": {"parts": []}}]}`)
+		if out, err := TranslateGeminiChunkToOpenAI(chunk1, state); err != nil {
+			t.Fatalf("chunk1: %v", err)
+		} else if strings.Contains(string(out), `"role":"assistant"`) {
+			t.Errorf("chunk1 must not emit role assistant, got: %s", out)
+		}
+		// Chunk 2: real text — role assistant appears here, merged with content
+		chunk2 := []byte(`{"candidates": [{"content": {"parts": [{"text": "hi"}]}}]}`)
+		out, err := TranslateGeminiChunkToOpenAI(chunk2, state)
+		if err != nil {
+			t.Fatalf("chunk2: %v", err)
+		}
+		chunks := decodeOpenAISSE(t, out)
+		var found bool
+		for _, c := range chunks {
+			choices, _ := c["choices"].([]any)
+			if len(choices) == 0 {
+				continue
+			}
+			choice, _ := choices[0].(map[string]any)
+			delta, _ := choice["delta"].(map[string]any)
+			if role, _ := delta["role"].(string); role == "assistant" {
+				if content, _ := delta["content"].(string); content != "hi" {
+					t.Errorf("role assistant should carry content, got delta %v", delta)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("expected role assistant merged into first content chunk, got: %s", out)
+		}
+	})
+
+	t.Run("premature EOF emits role assistant on terminal finish", func(t *testing.T) {
+		state := &GeminiStreamState{}
+		// No content ever arrives; the stream ends with finishReason STOP only.
+		chunk3 := []byte(`{"candidates": [{"finishReason": "STOP"}]}`)
+		out, err := TranslateGeminiChunkToOpenAI(chunk3, state)
+		if err != nil {
+			t.Fatalf("terminal chunk: %v", err)
+		}
+		chunks := decodeOpenAISSE(t, out)
+		var terminal map[string]any
+		for _, c := range chunks {
+			choice, _ := c["choices"].([]any)
+			if len(choice) > 0 {
+				terminal = choice[0].(map[string]any)
+			}
+		}
+		if terminal == nil {
+			t.Fatalf("no choice chunk found in output: %s", out)
+		}
+		delta, _ := terminal["delta"].(map[string]any)
+		if role, _ := delta["role"].(string); role != "assistant" {
+			t.Errorf("terminal chunk must carry role assistant on premature EOF, got delta %v", delta)
+		}
+		if fr, _ := terminal["finish_reason"].(string); fr != "stop" {
+			t.Errorf("expected finish_reason stop, got %q", fr)
+		}
+	})
 }

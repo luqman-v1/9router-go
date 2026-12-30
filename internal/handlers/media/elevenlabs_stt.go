@@ -49,8 +49,6 @@ var elevenLabsSTTFormats = elevenLabsResponseFormats{
 	Captions:  "vtt",
 }
 
-// elevenLabsSTTForm is the normalized caller request: the audio part plus the
-// scalar form fields the client sent.
 type elevenLabsSTTForm struct {
 	FileName string
 	FileData []byte
@@ -62,8 +60,6 @@ func (f *elevenLabsSTTForm) get(key string) string {
 	return strings.TrimSpace(f.Fields[key])
 }
 
-// parseElevenLabsSTTRequest reads the caller's multipart body. Non-multipart
-// callers are rejected outright — there is no JSON form of this endpoint.
 func parseElevenLabsSTTRequest(body []byte, contentType string, modelInfo *chat.ModelInfo) (*elevenLabsSTTForm, error) {
 	if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || mediaType != "multipart/form-data" {
 		return nil, fmt.Errorf("expected multipart/form-data for audio transcription")
@@ -111,9 +107,6 @@ func parseElevenLabsSTTRequest(body []byte, contentType string, modelInfo *chat.
 	return form, nil
 }
 
-// elevenLabsAdditionalFormat resolves an OpenAI response_format into the
-// Scribe render worth requesting. raw marks the subtitle/caption formats, which
-// are served as a text body rather than a JSON envelope.
 func elevenLabsAdditionalFormat(responseFormat string, fmts elevenLabsResponseFormats) (format string, raw bool) {
 	switch strings.ToLower(strings.TrimSpace(responseFormat)) {
 	case "srt":
@@ -126,8 +119,6 @@ func elevenLabsAdditionalFormat(responseFormat string, fmts elevenLabsResponseFo
 	return "", false
 }
 
-// elevenLabsSTTAdditionalFormats is the wire value for the `additional_formats`
-// form field, or "" when the requested format needs no extra render.
 func elevenLabsSTTAdditionalFormats(responseFormat string) string {
 	format, _ := elevenLabsAdditionalFormat(responseFormat, elevenLabsSTTFormats)
 	if format == "" {
@@ -192,8 +183,6 @@ func buildElevenLabsSTTBody(form *elevenLabsSTTForm) (*bytes.Buffer, string, err
 	return buf, w.FormDataContentType(), nil
 }
 
-// elevenLabsNumSpeakers normalizes the speaker count to Scribe's 1-32 window,
-// returning "" for anything outside it (or non-numeric).
 func elevenLabsNumSpeakers(raw string) string {
 	if raw == "" {
 		return ""
@@ -222,7 +211,6 @@ func elevenLabsSTTURL(chatH *chat.ChatHandler, connData *chat.ConnectionData) st
 	return strings.TrimRight(cfg.STTURL, "/")
 }
 
-// handleElevenLabsSTT transcribes audio via the ElevenLabs Scribe API.
 func (h *MediaHandler) handleElevenLabsSTT(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	form, err := parseElevenLabsSTTRequest(body, r.Header.Get("Content-Type"), modelInfo)
 	if err != nil {
@@ -287,7 +275,7 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 		return fmt.Errorf("no ElevenLabs speech-to-text endpoint configured")
 	}
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, sttURL, bytes.NewReader(reqBody.Bytes()))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, sttURL, bytes.NewReader(reqBody.Bytes()))
 	if err != nil {
 		return fmt.Errorf("create elevenlabs stt request: %w", err)
 	}
@@ -309,21 +297,27 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return fmt.Errorf("elevenlabs stt request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	// Bound the upstream body: a verbose_json reply for a long recording
+	// reaches tens of MB and a misconfigured endpoint can stream indefinitely.
+	const elevenLabsSTTMaxResponse = 32 << 20
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsSTTMaxResponse+1))
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)
+	}
+	if len(respBody) > elevenLabsSTTMaxResponse {
+		return fmt.Errorf("elevenlabs stt response exceeded size limit")
 	}
 	if resp.StatusCode != http.StatusOK {
 		snippet := string(respBody[:min(300, len(respBody))])
 		log.Warn("media", "elevenlabs stt upstream error", "status", resp.StatusCode, "body", snippet)
 		if h.Repo != nil {
-			backoff := h.Repo.GetConnectionBackoffLevel(conn.ID)
+			backoff := h.Repo.GetConnectionBackoffLevel(r.Context(), conn.ID)
 			if !handlerutil.IsProbeContext(r.Context()) {
-				if classification := providers.ClassifyError(resp.StatusCode, snippet, backoff); classification.ShouldFallback {
+				if classification := providers.ClassifyError(resp.StatusCode, snippet, backoff, respBody); classification.ShouldFallback {
 					cooldownSec := max(classification.CooldownMs/1000, 1)
-					_ = h.Repo.LockConnectionModel(conn.ID, form.Model, cooldownSec, classification.NewBackoffLevel)
+					_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, form.Model, cooldownSec, classification.NewBackoffLevel)
 				}
 			}
 		}
@@ -336,7 +330,7 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 		h.Repo.UpdateConnectionLastUsed(conn.ID)
 		// Probes read production state; they never clear it.
 		if !handlerutil.IsProbeContext(r.Context()) {
-			_ = h.Repo.UnlockConnectionModel(conn.ID, form.Model)
+			_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, form.Model)
 		}
 	}
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
@@ -348,10 +342,6 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
-// writeElevenLabsSTTResponse serves the requested render. Subtitle/caption
-// formats are the vendor's own strings and go out verbatim; verbose_json gets
-// real segments only when the seg_json render was actually returned, so
-// transports diffed by clients never show invented timings.
 func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, respBody []byte) {
 	var upstream map[string]any
 	if err := json.Unmarshal(respBody, &upstream); err != nil {
@@ -406,10 +396,6 @@ func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, re
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"text": text})
 }
 
-// extractElevenLabsAdditionalFormat returns `additional_formats[].content` for
-// format. The vendor returns srt/vtt as a plain string and seg_json as a JSON
-// *string*; an absent or unparseable render yields ok=false so callers fall back
-// instead of guessing.
 func extractElevenLabsAdditionalFormat(upstream map[string]any, format string) (value any, ok bool) {
 	if format == "" {
 		return nil, false

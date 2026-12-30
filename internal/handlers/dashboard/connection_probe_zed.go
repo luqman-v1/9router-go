@@ -1,15 +1,5 @@
 package dashboard
 
-// Connection test for the Zed provider.
-//
-// Zed cannot be probed with a plain bearer call: the stored credential is an
-// account blob that only authorizes /client/* endpoints, and the model API
-// needs a second, short-lived token minted from it. A real test therefore
-// walks the same two layers a request does — account identity, then token
-// exchange, then the catalogue — so "Test connection" fails when the account
-// is revoked or the subscription lapses, instead of merely reporting that a
-// token string exists.
-
 import (
 	"context"
 	"fmt"
@@ -19,7 +9,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// probeZed walks the Zed auth chain and reports what it found.
 func (h *DashboardHandler) probeZed(ctx context.Context, data connectionProbeData, client *http.Client) probeOutcome {
 	creds := providers.ZedCredentials{
 		AccessToken:    data.AccessToken,
@@ -85,7 +74,6 @@ func (h *DashboardHandler) probeZed(ctx context.Context, data connectionProbeDat
 	return probeOutcome{valid: true}
 }
 
-// zedProbeString reads a string field from providerSpecificData.
 func zedProbeString(psd map[string]any, key string) string {
 	if psd == nil {
 		return ""

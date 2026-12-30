@@ -73,7 +73,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 		threshold = int(float64(opts.ModelContextWindow) * ratio)
 	}
 
-	// If no budget limit could be resolved or token estimate is below threshold, leave untouched.
 	if threshold <= 0 || result.EstimatedBefore <= threshold {
 		return body, result
 	}
@@ -103,11 +102,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 		return body, result
 	}
 
-	// Identify turn boundaries: count conversation turns from the end.
-	// We preserve:
-	// 1. System messages / instructions (role == "system" or developer instructions).
-	// 2. The initial task objective (first user message).
-	// 3. The most recent N conversation turns at the tail.
 	cutoffIndex := computeCompactionCutoff(items, preserveTurns)
 	if cutoffIndex <= 0 {
 		return body, result
@@ -116,29 +110,24 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 	compactedCount := 0
 	totalCompactedBytes := 0
 
-	// Walk items before cutoffIndex. Skip index 0 if it is the initial user turn.
 	firstUserSeen := false
 	for i := 0; i < cutoffIndex; i++ {
 		msg := items[i]
 		role, _ := msg["role"].(string)
 
-		// Never touch system instructions.
 		if role == "system" || role == "developer" {
 			continue
 		}
 
-		// Never touch the initial user prompt / task objective.
 		if role == "user" && !firstUserSeen {
 			firstUserSeen = true
 			continue
 		}
 
-		// Check for error tool results — errors contain vital failure feedback.
 		if isErrorToolResult(msg) {
 			continue
 		}
 
-		// Compact tool outputs in this item
 		c, b := compactMessageToolOutputs(msg)
 		if c > 0 {
 			compactedCount += c
@@ -169,24 +158,12 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 	return out, result
 }
 
-// computeCompactionCutoff determines the item index before which items are eligible
-// for compaction. Everything from cutoffIndex to len(items)-1 belongs to the
-// protected recent turns and is never compacted.
-//
-// Turn counting is message-level: each assistant or user message going backwards
-// from the end counts as one boundary. With preserveTurns = 2, the two most recent
-// assistant/user messages mark the protected window — everything at and after the
-// earlier of those two is preserved. This is not a count of complete user→assistant
-// turn pairs; it is a count of message boundaries. Callers that want to protect N
-// full user/assistant pairs should pass PreserveRecentTurns = 2*N.
 func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 	n := len(items)
 	if n <= 1 {
 		return 0
 	}
 
-	// Count turns backwards from the end.
-	// A turn boundary is marked by an assistant or user message.
 	turnsFound := 0
 	cutoff := n
 
@@ -195,7 +172,6 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 		role, _ := msg["role"].(string)
 		msgType, _ := msg["type"].(string)
 
-		// An assistant response or user message represents a turn boundary
 		if role == "assistant" || role == "user" || msgType == "message" {
 			turnsFound++
 			cutoff = i
@@ -205,11 +181,68 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 		}
 	}
 
+	// The protected window is a rule about what the model needs, not about JSON
+	// roles: the tool results that fed the protected answer belong inside the
+	// window even though they are not themselves turn boundaries. A run of tool
+	// results is included only when the assistant tool-requesting turn precedes
+	// it, so a result from an earlier exchange is still compacted. A window that
+	// opens on a tool-requesting assistant turn is an exchange still in flight:
+	// its leading turn will be answered from the result already inside the
+	// window, so the earlier results stay aged history and fold.
+	runStart := cutoff
+	for runStart > 0 && isToolResultItem(items[runStart-1]) {
+		runStart--
+	}
+	if runStart > 0 && runStart < cutoff && cutoff < n &&
+		assistantRequestsTools(items[runStart-1]) && !assistantRequestsTools(items[cutoff]) {
+		cutoff = runStart
+	}
+
 	return cutoff
 }
 
-// compactMessageToolOutputs compacts large tool results in a message item.
-// Handles OpenAI tool role, Responses function_call_output, and Claude tool_result.
+func isToolResultItem(msg map[string]any) bool {
+	if msgType, _ := msg["type"].(string); msgType == "function_call_output" {
+		return true
+	}
+	if content, ok := msg["content"].([]any); ok {
+		for _, part := range content {
+			partMap, ok := part.(map[string]any)
+			if !ok {
+				continue
+			}
+			if t, _ := partMap["type"].(string); t == "tool_result" {
+				return true
+			}
+		}
+	}
+	role, _ := msg["role"].(string)
+	return role == "tool"
+}
+
+func assistantRequestsTools(msg map[string]any) bool {
+	if msgType, _ := msg["type"].(string); msgType == "function_call" {
+		return true
+	}
+	if calls, ok := msg["tool_calls"].([]any); ok && len(calls) > 0 {
+		return true
+	}
+	content, ok := msg["content"].([]any)
+	if !ok {
+		return false
+	}
+	for _, part := range content {
+		partMap, ok := part.(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, _ := partMap["type"].(string); t == "tool_use" {
+			return true
+		}
+	}
+	return false
+}
+
 func compactMessageToolOutputs(msg map[string]any) (int, int) {
 	compacted := 0
 	compactedBytes := 0
@@ -298,26 +331,23 @@ func compactMessageToolOutputs(msg map[string]any) (int, int) {
 	return compacted, compactedBytes
 }
 
-// formatCompactedSummary creates a structured truncated summary retaining leading/trailing context.
 func formatCompactedSummary(text string) string {
 	originalBytes := len(text)
 	lines := strings.Split(text, "\n")
 	lineCount := len(lines)
 
-	// Keep a short preview of head and tail if lines exist
 	headPreviewLines := 3
 	tailPreviewLines := 2
 
 	if lineCount <= headPreviewLines+tailPreviewLines {
-		// Short line count but large bytes (e.g., minified JSON or single long line)
+
 		headChars := 80
 		tailChars := 40
-		if originalBytes > headChars+tailChars {
-			// Slice by rune boundaries, not byte offsets, so multibyte UTF-8
-			// (CJK, emoji) is never split mid-sequence. A byte-offset slice could
-			// produce invalid UTF-8, which json.Marshal with json.Deterministic(true)
-			// rejects on Go 1.27.
-			runes := []rune(text)
+		// Measure rune count rather than originalBytes before slicing head/tail,
+		// otherwise multibyte UTF-8 text >120 bytes and <=80 runes panics on runes[:80]
+		// (and >120 bytes with <=120 runes produces an overlapping preview).
+		runes := []rune(text)
+		if len(runes) > headChars+tailChars {
 			head := string(runes[:headChars])
 			tail := string(runes[len(runes)-tailChars:])
 			return fmt.Sprintf("%s\n[output compacted: %d bytes, %d lines omitted]\n%s", head, originalBytes, lineCount, tail)

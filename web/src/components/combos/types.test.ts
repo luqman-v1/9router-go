@@ -4,6 +4,7 @@ import {
   clearJudgeModel,
   COMBO_SORT_OPTIONS,
   COMBO_STRATEGIES,
+  displayModelInCombo,
   effectiveComboStrategy,
   isComboSorted,
   MAX_BUDGET_CALLS,
@@ -12,6 +13,7 @@ import {
   MAX_FIRST_TOKEN_TIMEOUT_SECONDS,
   graceMsToSeconds,
   graceSecondsToMs,
+  optimisticPatch,
   updateComboBudgetCalls,
   updateComboBudgetWindow,
   updateFirstTokenGrace,
@@ -25,6 +27,9 @@ import {
   type ComboStrategyInfo
 } from './types'
 import type { ModelMetaMap } from './types'
+import type { ProviderNode } from '../../api/client'
+
+const node = (id: string, prefix?: string): ProviderNode => ({ id, type: 'openai-compatible', name: id, prefix })
 
 const OPTION_VALUES = COMBO_STRATEGIES.map((s) => s.value)
 
@@ -44,6 +49,7 @@ describe('resolveComboStrategy', () => {
       'capacity',
       'fusion',
       'tokenmaxxing',
+      'expiry-first',
       'nonsense-from-a-hand-edited-backup'
     ]
 
@@ -60,7 +66,7 @@ describe('resolveComboStrategy', () => {
   })
 
   it('passes a real per-combo strategy through unchanged', () => {
-    for (const value of ['round-robin', 'sticky', 'capacity', 'fusion', 'tokenmaxxing']) {
+    for (const value of ['round-robin', 'sticky', 'capacity', 'fusion', 'tokenmaxxing', 'expiry-first']) {
       expect(resolveComboStrategy(value)).toBe(value)
     }
   })
@@ -447,5 +453,110 @@ describe('combo call budget', () => {
     expect(budgetWindowMsToMinutes(0)).toBe(60)
     expect(budgetWindowMsToMinutes(300000)).toBe(5)
     expect(budgetWindowMsToMinutes(90000)).toBe(2)
+  })
+})
+
+describe('displayModelInCombo (issue #1258)', () => {
+  it('renders a custom node model with its display prefix, not the row id', () => {
+    const nodes = [node('openai-compatible-chat-ocu-uuid', 'ocu')]
+    expect(displayModelInCombo('openai-compatible-chat-ocu-uuid/gpt-4o', nodes)).toBe('ocu/gpt-4o')
+  })
+
+  it('leaves a registered provider model untouched', () => {
+    const nodes = [node('openai-compatible-chat-ocu-uuid', 'ocu')]
+    expect(displayModelInCombo('deepseek/deepseek-v4.1-flash', nodes)).toBe('deepseek/deepseek-v4.1-flash')
+  })
+
+  it('falls back to the stored prefix when the node has no display prefix', () => {
+    const nodes = [node('openai-compatible-chat-abc')]
+    expect(displayModelInCombo('openai-compatible-chat-abc/gpt-4o', nodes)).toBe('openai-compatible-chat-abc/gpt-4o')
+  })
+
+  it('returns the model unchanged when no node map is supplied', () => {
+    expect(displayModelInCombo('openai-compatible-chat-ocu-uuid/gpt-4o')).toBe('openai-compatible-chat-ocu-uuid/gpt-4o')
+  })
+
+  it('returns a model with no slash unchanged', () => {
+    expect(displayModelInCombo('gpt-4o')).toBe('gpt-4o')
+  })
+
+  it('maps an anthropic-compatible node id to its prefix', () => {
+    const nodes = [node('anthropic-compatible-claude-node', 'cl')]
+    expect(displayModelInCombo('anthropic-compatible-claude-node/claude-sonnet', nodes)).toBe('cl/claude-sonnet')
+  })
+
+  it('shows a connection-pinned member by its account label, not the connection id (#3063)', () => {
+    const labels = [{ id: 'conn-uuid-1', label: 'Claude Work' }]
+    expect(displayModelInCombo('conn-uuid-1/claude-sonnet-4-6', [], labels)).toBe('Claude Work/claude-sonnet-4-6')
+    expect(displayModelInCombo('conn-uuid-2/claude-sonnet-4-6', [], labels)).toBe('conn-uuid-2/claude-sonnet-4-6')
+  })
+})
+
+describe('optimisticPatch', () => {
+  // CombosView's policy saves write first and ask second; the discipline is
+  // shared here so a refused patch can never silently persist on screen.
+  const base: ComboStrategyInfo = { fallbackStrategy: 'fallback' }
+
+  function harness(patchImpl: (v: Record<string, ComboStrategyInfo>) => Promise<unknown>) {
+    let state: Record<string, ComboStrategyInfo> = { combo: base }
+    const errors: string[] = []
+    const run = (previous: Record<string, ComboStrategyInfo>, updated: Record<string, ComboStrategyInfo>) =>
+      optimisticPatch({
+        previous,
+        updated,
+        get: () => state,
+        set: (v) => (state = v),
+        patch: patchImpl,
+        onError: (m) => errors.push(m),
+      })
+    return { run, errors, get: () => state }
+  }
+
+  it('keeps the optimistic value when the server accepts the patch', async () => {
+    const previous = { combo: base }
+    const updated = { combo: { ...base, fallbackStrategy: 'round-robin' } }
+    const h = harness(() => Promise.resolve({}))
+    expect(await h.run(previous, updated)).toBe(true)
+    expect(h.get()).toBe(updated)
+    expect(h.errors).toEqual([])
+  })
+
+  it('rolls back and surfaces the server message when the patch is refused', async () => {
+    const previous = { combo: base }
+    const updated = { combo: { ...base, fallbackStrategy: 'round-robin' } }
+    const h = harness(() => Promise.reject(new Error('budget window exceeds maximum')))
+    expect(await h.run(previous, updated)).toBe(false)
+    expect(h.get()).toBe(previous)
+    expect(h.errors).toEqual(['budget window exceeds maximum'])
+  })
+
+  it('does not clobber a newer write when rolling back', async () => {
+    const previous = { combo: base }
+    const updated = { combo: { ...base, fallbackStrategy: 'round-robin' } }
+    let state: Record<string, ComboStrategyInfo> = previous
+    const errors: string[] = []
+    const result = optimisticPatch({
+      previous,
+      updated,
+      get: () => state,
+      set: (v) => (state = v),
+      patch: async () => {
+        // The operator changes another field while the first patch is in
+        // flight; the rollback must not undo that newer value.
+        state = { combo: { ...base, judgeModel: 'judge-1' } }
+        throw new Error('refused')
+      },
+      onError: (m) => errors.push(m),
+    })
+    expect(await result).toBe(false)
+    expect(state).toEqual({ combo: { ...base, judgeModel: 'judge-1' } })
+    expect(errors).toEqual(['refused'])
+  })
+
+  it('surfaces a non-Error rejection as its string form', async () => {
+    const previous = { combo: base }
+    const h = harness(() => Promise.reject('plain refusal'))
+    expect(await h.run(previous, { combo: { ...base, fallbackStrategy: 'x' } })).toBe(false)
+    expect(h.errors).toEqual(['plain refusal'])
   })
 })

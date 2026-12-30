@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// hermesTestHome points HERMES_HOME at a scratch directory for the whole test.
-// Every handler in this file resolves its paths through hermesRoot(), so the
-// real ~/.hermes is never read or written.
 func hermesTestHome(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -17,7 +14,6 @@ func hermesTestHome(t *testing.T) string {
 	return root
 }
 
-// writeProfile lays down a profile directory with a config.yaml.
 func writeProfile(t *testing.T, root, name, config string) string {
 	t.Helper()
 	dir := filepath.Join(root, "profiles", name)

@@ -63,8 +63,6 @@ func isAuthExpiredUsageMessage(res usageResult) bool {
 	return false
 }
 
-// usageCredentials is the mutable view of a connection's stored blob that a
-// quota read and its refresh operate on.
 type usageCredentials struct {
 	// adoptedRefreshToken, when set, is token material read back from the row
 	// immediately before the refresh; it wins over the snapshot's own value.
@@ -73,8 +71,6 @@ type usageCredentials struct {
 	provider            string
 }
 
-// accessToken reports the token a quota read must present. Kiro and other
-// providers that store an OAuth token in apiKey are covered by the fallback.
 func (c usageCredentials) accessToken() string {
 	if s, _ := c.raw["accessToken"].(string); s != "" {
 		return s
@@ -88,8 +84,6 @@ func (c usageCredentials) refreshToken() string {
 	return s
 }
 
-// refreshTokenFor reports the refresh token to spend: the one stored on the
-// row when that differs from the caller's snapshot, the snapshot otherwise.
 func (c usageCredentials) refreshTokenFor() string {
 	if adopted := c.adoptedRefreshToken; adopted != "" {
 		return adopted
@@ -161,15 +155,6 @@ func (h *DashboardHandler) markDeadGrant(conn *models.ProviderConnection, refres
 		"until", until.Format(time.RFC3339), "failures", failures)
 }
 
-// adoptStoredUsageCredentials re-reads the connection row and, when the stored
-// refresh token differs from the caller's snapshot, carries the stored one so
-// the refresh below spends the token the provider last handed out.
-//
-// OpenAI rotates the refresh token on every exchange and revokes the entire
-// session when a rotated token is presented again, so a snapshot taken before
-// a concurrent refresh would log the account out rather than renew it. A read
-// that fails, or a row that carries no token, leaves the snapshot in place:
-// this narrows what the refresh spends, it does not decide whether to refresh.
 func (h *DashboardHandler) adoptStoredUsageCredentials(ctx context.Context, conn *models.ProviderConnection, creds usageCredentials) usageCredentials {
 	if h.Repo == nil || conn == nil || conn.ID == "" {
 		return creds
@@ -188,9 +173,6 @@ func (h *DashboardHandler) adoptStoredUsageCredentials(ctx context.Context, conn
 	return creds
 }
 
-// latestStoredCredentials decodes the token material a freshly read row
-// carries. A blob that will not decode yields empty credentials, which the
-// caller reads as "nothing newer stored".
 func latestStoredCredentials(latest *models.ProviderConnection) (usageCredentials, error) {
 	creds := usageCredentials{provider: latest.Provider}
 	if latest.Data == "" {
@@ -200,24 +182,12 @@ func latestStoredCredentials(latest *models.ProviderConnection) (usageCredential
 	return creds, err
 }
 
-// usageRefreshOutcome is what one guarded refresh did, so the caller can tell a
-// skipped refresh (no refresher registered) from a real failure.
 type usageRefreshOutcome struct {
 	attempted bool
 	refreshed bool
 	err       error
 }
 
-// runUsageRefresh performs one guarded refresh. It returns err only for a
-// failure the caller should surface; a provider with no refresher is not an
-// error, it is simply nothing to do.
-//
-// An account that already carries a dead-grant park (testStatus
-// reauth_required) is skipped: re-spending the single-use refresh token
-// would answer invalid_grant again and bump the failure counter behind a
-// request the caller must not make. The caller keeps the stored access
-// token and reads with it, so the panel still renders while the badge
-// says to re-authorize.
 func (h *DashboardHandler) runUsageRefresh(ctx context.Context, conn *models.ProviderConnection, creds usageCredentials) usageRefreshOutcome {
 	if !canAttemptRefresh(conn, creds.raw) {
 		return usageRefreshOutcome{}
@@ -229,13 +199,26 @@ func (h *DashboardHandler) runUsageRefresh(ctx context.Context, conn *models.Pro
 			}
 		}
 	}
-	creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
-	result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
-	if err != nil {
-		h.markDeadGrant(conn, err)
-		return usageRefreshOutcome{attempted: true, err: err}
-	}
-	return usageRefreshOutcome{attempted: true, refreshed: result != nil}
+	// Hold the same per-connection lock the chat, background and probe
+	// refresh paths hold, and adopt the stored token only inside it.
+	// adoptStoredUsageCredentials re-reads the row, but without the lock a
+	// concurrent rotation can land between that re-read and the exchange:
+	// the usage path then spends an already-rotated single-use refresh
+	// token, and providers that revoke on reuse (Nous: "This refresh
+	// token was already rejected") brick the account permanently.
+	var outcome usageRefreshOutcome
+	_ = oauth.WithRefreshLock(conn.ID, func() error {
+		creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
+		result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
+		if err != nil {
+			h.markDeadGrant(conn, err)
+			outcome = usageRefreshOutcome{attempted: true, err: err}
+			return nil
+		}
+		outcome = usageRefreshOutcome{attempted: true, refreshed: result != nil}
+		return nil
+	})
+	return outcome
 }
 
 // refresh exchanges the refresh token and persists the rotated credentials.
@@ -262,34 +245,60 @@ func (h *DashboardHandler) refreshUsageCredentials(ctx context.Context, conn *mo
 	if result == nil || result.AccessToken == "" {
 		return nil, nil
 	}
-	h.persistUsageTokens(conn, creds.raw, result)
+	h.persistUsageTokens(ctx, conn, creds.raw, result)
 	return result, nil
 }
 
-// persistUsageTokens stores the refreshed token material back on the row.
-func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, raw map[string]any, result *oauth.TokenResult) {
+func (h *DashboardHandler) persistUsageTokens(ctx context.Context, conn *models.ProviderConnection, raw map[string]any, result *oauth.TokenResult) {
 	// Kiro writes its OAuth token into both fields on login (HandleKiroAPIKey,
 	// HandleKiroImport), so apiKey mirrors accessToken there. Rotating only
 	// accessToken would leave the stale copy in place for every reader that takes
 	// apiKey. An api_key connection whose key differs from the OAuth token keeps
 	// its own key — that one is not ours to overwrite.
-	stored, _ := raw["accessToken"].(string)
-	oauth.SyncMirroredAPIKey(raw, conn.Provider, stored, result.AccessToken)
-	if result.AccessToken != "" {
-		raw["accessToken"] = result.AccessToken
+	//
+	// The write is based on the row as it stands now, not the caller's
+	// snapshot: runUsageRefresh holds the refresh lock, so any rotation a
+	// sibling path persisted is already in this read, and serialising the
+	// whole blob from the snapshot would resurrect the spent refresh token
+	// it just replaced. The snapshot stays the fallback for a row that can
+	// no longer be read back. The same updates are applied to the caller's
+	// map as well: the usage handler reads the refreshed token from it
+	// after runUsageRefresh returns, and that read must not keep sending
+	// the stale snapshot the refresh just replaced.
+	base := raw
+	loadedFresh := false
+	if h.Repo != nil {
+		if latest, err := h.Repo.GetProviderConnectionByID(conn.ID); err == nil && latest != nil && latest.Data != "" {
+			var fresh map[string]any
+			if err := json.Unmarshal([]byte(latest.Data), &fresh); err == nil && fresh != nil {
+				base = fresh
+				loadedFresh = true
+			}
+		}
 	}
-	if result.RefreshToken != "" {
-		raw["refreshToken"] = result.RefreshToken
+	apply := func(m map[string]any) {
+		stored, _ := m["accessToken"].(string)
+		oauth.SyncMirroredAPIKey(m, conn.Provider, stored, result.AccessToken)
+		if result.AccessToken != "" {
+			m["accessToken"] = result.AccessToken
+		}
+		if result.RefreshToken != "" {
+			m["refreshToken"] = result.RefreshToken
+		}
+		if result.ExpiresIn > 0 {
+			m["expiresIn"] = result.ExpiresIn
+			m["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+		}
+		if result.ProjectID != "" {
+			m["projectId"] = result.ProjectID
+		}
 	}
-	if result.ExpiresIn > 0 {
-		raw["expiresIn"] = result.ExpiresIn
-		raw["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+	apply(base)
+	if loadedFresh {
+		apply(raw)
 	}
-	if result.ProjectID != "" {
-		raw["projectId"] = result.ProjectID
-	}
-	if encoded, err := json.Marshal(raw); err == nil {
-		_ = h.Repo.UpdateConnectionData(conn.ID, string(encoded))
+	if encoded, err := json.Marshal(base); err == nil && h.Repo != nil {
+		_ = h.Repo.UpdateConnectionData(ctx, conn.ID, string(encoded))
 	}
 }
 
@@ -318,7 +327,6 @@ func NewClaudeAutoPingCatchupState() *ClaudeAutoPingCatchupState {
 	}
 }
 
-// Reset clears all cached reset deadlines and failures (for testing).
 func (s *ClaudeAutoPingCatchupState) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -351,7 +359,6 @@ func ShouldPingForClaudeReset(resetAt string, now time.Time) bool {
 	return !now.Before(t.Add(-ClaudeAutoPingLeadDuration))
 }
 
-// ShouldSkipAfterClaudePingFailure checks if connection is in failure cooldown.
 func (s *ClaudeAutoPingCatchupState) ShouldSkipAfterFailure(key string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -372,8 +379,6 @@ type ClaudeAutoPingTickPlan struct {
 	Key                string
 }
 
-// PlanClaudeAutoPing evaluates whether Claude auto-ping should fire, handling
-// catch-up of due, unpinged deadlines missed between ticks.
 func (s *ClaudeAutoPingCatchupState) PlanClaudeAutoPing(
 	connID string,
 	lastPingedResetKey string,
@@ -438,7 +443,6 @@ func (s *ClaudeAutoPingCatchupState) PlanClaudeAutoPing(
 	}
 }
 
-// RecordPingSuccess marks ping succeeded and updates resetCache to the newly observed reset if caught up.
 func (s *ClaudeAutoPingCatchupState) RecordPingSuccess(plan ClaudeAutoPingTickPlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -448,8 +452,6 @@ func (s *ClaudeAutoPingCatchupState) RecordPingSuccess(plan ClaudeAutoPingTickPl
 	}
 }
 
-// RecordPingFailure records ping failure and enters failure cooldown.
-// Retains the caught-up deadline in resetCache so subsequent retries keep catching it up.
 func (s *ClaudeAutoPingCatchupState) RecordPingFailure(plan ClaudeAutoPingTickPlan, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -1,18 +1,3 @@
-// Package tray is the logic behind the 9router-tray companion: what state the
-// gateway is in, and which stop paths are permitted from an unprivileged
-// desktop process.
-//
-// It holds no GUI code. The binary in cmd/9router-tray owns the systray event
-// loop and calls in here, so every decision below is testable without a
-// display.
-//
-// The rules come from docs/specs/tray-companion-architecture.md. The invariants
-// that matter for this file are:
-//
-//	C2 — Identity Before Control: port + PID + data scope are verified before
-//	     any control action.
-//	C3 — No Token To A Foreign Process: the CLI token never leaves this process
-//	     unless socket-owner identity holds, and today that is Linux-only.
 package tray
 
 import (

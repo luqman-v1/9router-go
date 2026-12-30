@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"fmt"
 	"io"
 	"net/http"
@@ -22,7 +24,6 @@ type RecordedRequest struct {
 	Body   []byte
 }
 
-// Model reports the "model" field of a JSON request body.
 func (r RecordedRequest) Model(t *testing.T) string {
 	t.Helper()
 	var payload struct {
@@ -85,7 +86,6 @@ func (u *Upstream) Requests() []RecordedRequest {
 	return out
 }
 
-// Last returns the most recent request, failing the test when there was none.
 func (u *Upstream) Last(t *testing.T) RecordedRequest {
 	t.Helper()
 	u.mu.Lock()
@@ -106,8 +106,6 @@ func JSONResponder(status int, body string) http.HandlerFunc {
 	}
 }
 
-// chatCompletionJSON is a well-formed OpenAI chat completion with usage, the
-// shape the usage-tracking assertions read token counts from.
 const chatCompletionJSON = `{
   "id": "chatcmpl-integration",
   "object": "chat.completion",
@@ -119,7 +117,6 @@ const chatCompletionJSON = `{
   "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
 }`
 
-// chatCompletionResponder answers with chatCompletionJSON and status 200.
 func chatCompletionResponder() http.HandlerFunc {
 	return JSONResponder(http.StatusOK, chatCompletionJSON)
 }
@@ -134,7 +131,6 @@ const sseStreamBody = "data: {\"id\":\"chatcmpl-stream\",\"object\":\"chat.compl
 	"data: {\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\",\"model\":\"upstream-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":13,\"completion_tokens\":5,\"total_tokens\":18}}\n\n" +
 	"data: [DONE]\n\n"
 
-// streamResponder answers with sseStreamBody.
 func streamResponder() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -147,8 +143,6 @@ func streamResponder() http.HandlerFunc {
 	}
 }
 
-// claudeMessagesBody builds a minimal Anthropic Messages request, the protocol
-// Claude Code speaks.
 func claudeMessagesBody(model string, stream bool) map[string]any {
 	return map[string]any{
 		"model":      model,
@@ -182,14 +176,10 @@ func (e *Env) AddConnection(t *testing.T, id, provider, name string, up *Upstrea
 	e.AddConnectionWithPriority(t, id, provider, name, up, apiKey, 1)
 }
 
-// AddConnectionWithPriority is AddConnection with an explicit pick priority, for
-// a test that pins the order the picker walks same-provider accounts in. A lower
-// number is picked first; equal priorities tie-break on updatedAt, which is not
-// something a fixture should rely on.
 func (e *Env) AddConnectionWithPriority(t *testing.T, id, provider, name string, up *Upstream, apiKey string, priority int) {
 	t.Helper()
 	data := fmt.Sprintf(`{"apiKey":%q,"baseUrl":%q}`, apiKey, up.URL+"/chat/completions")
-	if err := e.Repo.CreateProviderConnectionFull(id, provider, "apikey", name, &priority, data); err != nil {
+	if err := e.Repo.CreateProviderConnectionFull(context.Background(), id, provider, "apikey", name, &priority, data); err != nil {
 		t.Fatalf("create connection %s: %v", id, err)
 	}
 	stored, err := e.Repo.GetProviderConnectionByID(id)
@@ -205,7 +195,6 @@ func (e *Env) AddConnectionWithPriority(t *testing.T, id, provider, name string,
 	}
 }
 
-// AddCombo stores a combo whose members are provider/model entries.
 func (e *Env) AddCombo(t *testing.T, id, name string, models []string) {
 	t.Helper()
 	encoded, err := json.Marshal(models)

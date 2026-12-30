@@ -6,22 +6,8 @@ import (
 	"strings"
 )
 
-// Factory Droid: ~/.factory/settings.json, JSON.
-// docs/specs/client-schema-matrix.md §3.4.
-//
-// Droid addresses a custom model by its `index` field, not by its position, so
-// inserting one entry without renumbering leaves every later entry pointing at
-// the wrong model (§3.4). That is why this adapter rebuilds the whole array:
-// no splice inserts without renumbering.
-
-// droidMarker prefixes the `id` of every entry this adapter owns. Ownership is
-// keyed on the id rather than the model, so a user whose model has the same
-// name keeps their own entry.
 const droidMarker = "custom:9Router"
 
-// droidMaxOutputTokens is the ceiling the schema matrix records for Droid. It
-// is fixed there rather than derived because Droid reads it to decide how much
-// it may ask for.
 const droidMaxOutputTokens = 131072
 
 type droidAdapter struct{ baseAdapter }
@@ -74,8 +60,6 @@ func (a droidAdapter) Reset(opts Options) (Result, error) {
 	}}}}, nil)
 }
 
-// droidEntryJSON is our entry at index 0; droidRenumber fixes the index when it
-// builds the array.
 func droidEntryJSON(opts Options) json.RawMessage {
 	b, err := json.Marshal(droidEntry{
 		ID:              droidMarker,
@@ -95,7 +79,6 @@ func droidEntryJSON(opts Options) json.RawMessage {
 	return b
 }
 
-// droidEntry is one customModels element in the field order Droid expects.
 type droidEntry struct {
 	ID              string `json:"id"`
 	Model           string `json:"model"`
@@ -108,8 +91,6 @@ type droidEntry struct {
 	Provider        string `json:"provider"`
 }
 
-// droidReadRaw returns the customModels elements exactly as they sit in the
-// file, so the entries this adapter does not own go back unchanged.
 func droidReadRaw(file TargetFile) ([]json.RawMessage, error) {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {
@@ -134,7 +115,6 @@ func droidReadRaw(file TargetFile) ([]json.RawMessage, error) {
 	return out, nil
 }
 
-// droidWithoutOurs drops the entries carrying our marker.
 func droidWithoutOurs(in []json.RawMessage) []json.RawMessage {
 	out := make([]json.RawMessage, 0, len(in))
 	for _, raw := range in {
@@ -146,7 +126,6 @@ func droidWithoutOurs(in []json.RawMessage) []json.RawMessage {
 	return out
 }
 
-// droidIsOurs reports whether a raw entry carries our id marker.
 func droidIsOurs(raw json.RawMessage) bool {
 	var probe struct {
 		ID string `json:"id"`
@@ -157,8 +136,6 @@ func droidIsOurs(raw json.RawMessage) bool {
 	return strings.HasPrefix(probe.ID, droidMarker)
 }
 
-// droidRenumber builds the array: `first` (when not nil) at index 0, then rest,
-// every entry renumbered from zero.
 func droidRenumber(first json.RawMessage, rest []json.RawMessage) string {
 	all := make([]json.RawMessage, 0, len(rest)+1)
 	if first != nil {

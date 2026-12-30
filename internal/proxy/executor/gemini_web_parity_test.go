@@ -25,11 +25,6 @@ import (
 //
 // Each test below pins one of them.
 
-// geminiWebRegistryWithPolicy renders an otAQ7b answer whose payload carries a
-// thinking policy.
-//
-// The policy is the site's own shape: a policy name, then one entry per
-// model, each entry carrying the model descriptor and the level rows.
 func geminiWebRegistryWithPolicy(models [][]any, policy map[int][]int) string {
 	entries := make([]any, 0, len(policy))
 	for number, levels := range policy {
@@ -54,7 +49,6 @@ func geminiWebRegistryWithPolicy(models [][]any, policy map[int][]int) string {
 	return string(envelope)
 }
 
-// geminiWebModelEntry renders one model entry in the registry's shape.
 func geminiWebModelEntry(id, category, displayName string, number int) []any {
 	entry := make([]any, 20)
 	entry[0] = id
@@ -101,8 +95,6 @@ func TestGeminiWebSendsTheModelsOwnNumber(t *testing.T) {
 	}
 }
 
-// geminiWebInnerFromStream reads the turn's inner array back out of the
-// request body the executor sent.
 func geminiWebInnerFromStream(t *testing.T, body string) []any {
 	t.Helper()
 	form, err := parseGeminiWebForm(body)
@@ -127,7 +119,6 @@ func geminiWebInnerFromStream(t *testing.T, body string) []any {
 	return inner
 }
 
-// parseGeminiWebForm reads a urlencoded body into its fields.
 func parseGeminiWebForm(body string) (map[string]string, error) {
 	values, err := url.ParseQuery(body)
 	if err != nil {
@@ -210,7 +201,6 @@ func TestGeminiWebUsesTheModelsDefaultLevel(t *testing.T) {
 	}
 }
 
-// geminiWebIntOf reads an integer out of a decoded JSON value.
 func geminiWebIntOf(value any) int {
 	switch typed := value.(type) {
 	case float64:
@@ -520,7 +510,6 @@ func TestGeminiWebReportsACookieWithoutTheSessionTimestamp(t *testing.T) {
 	}
 }
 
-// slicesContains reports whether a list holds a value.
 func slicesContains(list []string, value string) bool {
 	for _, item := range list {
 		if item == value {

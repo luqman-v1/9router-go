@@ -20,8 +20,6 @@ var (
 	fieldPathPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
 )
 
-// pathParts splits a field path ("data.answers[0].text", "$" for the whole
-// value) into its keys, refusing anything that is not plain dot/index syntax.
 func pathParts(path string) ([]string, error) {
 	path = strings.TrimSpace(path)
 	if path == "$" {
@@ -38,8 +36,6 @@ func pathParts(path string) ([]string, error) {
 	return parts, nil
 }
 
-// readPath walks decoded JSON. found is false when a key or index is absent;
-// a present JSON null is found with a nil value.
 func readPath(value any, parts []string) (v any, found bool) {
 	current := value
 	for _, key := range parts {
@@ -63,8 +59,6 @@ func readPath(value any, parts []string) (v any, found bool) {
 	return current, true
 }
 
-// visit rewrites every string leaf of a template with fn, rejecting templates
-// nested deeper than maxTemplateDepth or using a blocked key.
 func visit(value any, depth int, fn func(string) (any, error)) (any, error) {
 	if depth > maxTemplateDepth {
 		return nil, errors.New("request template is nested too deeply")
@@ -99,8 +93,6 @@ func visit(value any, depth int, fn func(string) (any, error)) (any, error) {
 	return value, nil
 }
 
-// replaceTokens substitutes every {{path}} in s with fn(path), stopping at
-// the first error.
 func replaceTokens(s string, fn func(path string) (string, error)) (string, error) {
 	var firstErr error
 	out := tokenPattern.ReplaceAllStringFunc(s, func(match string) string {
@@ -167,9 +159,6 @@ func BuildRequest(cfg Config, model string, body []byte) ([]byte, error) {
 	return json.Marshal(rendered, json.Deterministic(true))
 }
 
-// latestUserText is the text of the most recent user message: a string
-// content verbatim, or the text parts of a multi-part content joined by
-// newlines.
 func latestUserText(messages []any) string {
 	for _, raw := range slices.Backward(messages) {
 		msg, _ := raw.(map[string]any)
@@ -195,8 +184,6 @@ func latestUserText(messages []any) string {
 	return ""
 }
 
-// textOf renders a value for string interpolation: strings as-is, every
-// other JSON value as its encoding.
 func textOf(v any) string {
 	if s, ok := v.(string); ok {
 		return s

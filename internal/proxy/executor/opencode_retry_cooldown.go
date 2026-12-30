@@ -21,19 +21,12 @@ var (
 	openCodeRetryRefusedUntil time.Time
 )
 
-// openCodeRetryCoolingDown reports whether a refused replay recently failed, so
-// the replay must be skipped. Expiry is lazy (checked on read), so no
-// background goroutine runs for this — the same pattern as the stable-session
-// cache in internal/proxy/opencode.go.
 func openCodeRetryCoolingDown(now time.Time) bool {
 	openCodeRetryCooldownMu.Lock()
 	defer openCodeRetryCooldownMu.Unlock()
 	return now.Before(openCodeRetryRefusedUntil)
 }
 
-// noteOpenCodeRetryRefused records that a replay was refused, starting the
-// cooldown window. It extends an existing window rather than shortening it, so
-// concurrent refusals cannot race the deadline backwards.
 func noteOpenCodeRetryRefused(now time.Time) {
 	openCodeRetryCooldownMu.Lock()
 	defer openCodeRetryCooldownMu.Unlock()
@@ -42,10 +35,6 @@ func noteOpenCodeRetryRefused(now time.Time) {
 	}
 }
 
-// resetOpenCodeRetryCooldownForTest clears the cooldown. Test-only seam: the
-// state is process-global, so without it a test that ends on a refused replay
-// leaks the window into the next one, which then fails on the cooldown rather
-// than on the behaviour it asserts. Mirrors resetFreePiCooldownsForTest.
 func resetOpenCodeRetryCooldownForTest() {
 	openCodeRetryCooldownMu.Lock()
 	defer openCodeRetryCooldownMu.Unlock()

@@ -12,7 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// presetItem is one GET /api/combos/presets item.
 type presetItem struct {
 	Name   string   `json:"name"`
 	Models []string `json:"models"`
@@ -34,16 +33,8 @@ type presetCreate struct {
 	SkippedCount int      `json:"skippedCount"`
 }
 
-// claudeAliasPresetCount counts the items that come from the Claude Code alias
-// tables rather than the registry: the four defaultModels entries (fable, opus,
-// sonnet, haiku) plus the two extra alias targets (default, opusplan). It is
-// the only literal here, and it does not move when a model is added to the
-// registry — which is what keeps this expectation derivable rather than pinned.
 const claudeAliasPresetCount = 6
 
-// expectedClaudePresets derives the count from the registry `cc` row plus the
-// alias tables. Pinning 13 would go red the moment a model is added to the
-// registry, which the spec calls out as the counting trap.
 func expectedClaudePresets() int {
 	return len(providers.GetProviderModels(combopresets.ClaudeAlias)) + claudeAliasPresetCount
 }

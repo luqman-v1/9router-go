@@ -6,18 +6,13 @@ import (
 	net "net"
 	"net/http"
 	neturl "net/url"
+	"strings"
 	"time"
 
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 )
 
-// Health probe timings. The quick tunnel's DNS propagates in seconds, so the
-// poll is tight and the budget generous: a tunnel that has not come up in 60s
-// is not coming up, and waiting longer only holds the dashboard's spinner.
-//
-// healthTimeout is a variable rather than a constant so a test can pin it: the
-// real budget is a minute, and a unit test that waits out a real minute to
-// prove a cancellation path is a minute of CI spent on nothing.
 var healthTimeout = 60 * time.Second
 
 const (
@@ -26,25 +21,31 @@ const (
 	healthDNS      = 2 * time.Second
 )
 
-// publicDNSServers are queried before the OS resolver. The OS negative cache
-// (mDNSResponder on macOS, systemd-resolved on Linux) holds an NXDOMAIN for a
-// freshly minted *.trycloudflare.com host, so a tunnel that is actually up
-// reads as unreachable until that entry expires.
 var publicDNSServers = []string{"1.1.1.1:53", "1.0.0.1:53", "8.8.8.8:53"}
 
-// resolveDNS reports whether hostname resolves, trying the public resolvers
-// first and the OS resolver last. A hostname only some resolvers know (a
-// *.ts.net name, say) still resolves through the fallback.
-func resolveDNS(ctx context.Context, hostname string) bool {
-	for _, server := range publicDNSServers {
-		if probeResolver(ctx, server, hostname) {
-			return true
-		}
-	}
-	return probeResolver(ctx, "", hostname)
+// lookupHost asks r for the addresses of hostname. It is a variable so that
+// tests don't depend on the DNS of the machine they run on.
+var lookupHost = func(ctx context.Context, r *net.Resolver, hostname string) ([]string, error) {
+	return r.LookupHost(ctx, hostname)
 }
 
-func probeResolver(ctx context.Context, server, hostname string) bool {
+func resolveDNS(ctx context.Context, hostname string) bool {
+	return len(resolveHostAddrs(ctx, hostname)) > 0
+}
+
+func resolveHostAddrs(ctx context.Context, hostname string) []string {
+	if net.ParseIP(hostname) != nil {
+		return []string{hostname}
+	}
+	for _, server := range publicDNSServers {
+		if addrs := lookupResolverAddrs(ctx, server, hostname); len(addrs) > 0 {
+			return addrs
+		}
+	}
+	return lookupResolverAddrs(ctx, "", hostname)
+}
+
+func lookupResolverAddrs(ctx context.Context, server, hostname string) []string {
 	ctx, cancel := context.WithTimeout(ctx, healthDNS)
 	defer cancel()
 
@@ -61,13 +62,43 @@ func probeResolver(ctx context.Context, server, hostname string) bool {
 		}
 	}
 
-	addrs, err := r.LookupHost(ctx, hostname)
-	return err == nil && len(addrs) > 0
+	addrs, err := lookupHost(ctx, r, hostname)
+	if err != nil || len(addrs) == 0 {
+		return nil
+	}
+	return addrs
 }
 
-// hostFromURL extracts the hostname a probe should resolve. It is a helper
-// rather than an inline url.Parse because every caller needs the same
-// tolerance for a URL missing its scheme.
+func dialWithPublicDNSFallback(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || net.ParseIP(host) != nil || strings.EqualFold(host, "localhost") {
+		return d.DialContext(ctx, network, addr)
+	}
+	addrs := resolveHostAddrs(ctx, host)
+	if len(addrs) == 0 {
+		return d.DialContext(ctx, network, addr)
+	}
+	var lastErr error
+	for _, ip := range addrs {
+		conn, dialErr := d.DialContext(ctx, network, net.JoinHostPort(ip, port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
+}
+
+func newPublicDNSTransport() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := base.Clone()
+		tr.DialContext = dialWithPublicDNSFallback
+		return tr
+	}
+	return &http.Transport{DialContext: dialWithPublicDNSFallback}
+}
+
 func hostFromURL(rawURL string) (string, error) {
 	u, err := neturl.Parse(rawURL)
 	if err != nil {
@@ -137,13 +168,11 @@ func ProbeURLAlive(ctx context.Context, url string) bool {
 	return false
 }
 
-// probePath requests one health path. Each attempt gets its own timeout so a
-// hanging first path cannot consume the budget the second one needs.
 func probePath(ctx context.Context, baseURL, path string) bool {
 	ctx, cancel := context.WithTimeout(ctx, healthFetch)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
 		return false
 	}
@@ -155,10 +184,9 @@ func probePath(ctx context.Context, baseURL, path string) bool {
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
-// healthClient is shared so repeated probes reuse connections instead of
-// paying a TCP handshake per tick.
 var healthClient = &http.Client{
-	Timeout: healthFetch,
+	Timeout:   healthFetch,
+	Transport: newPublicDNSTransport(),
 	// A tunnel URL redirects once at most; following it is correct here
 	// because the redirect target is still the operator's own gateway.
 	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },

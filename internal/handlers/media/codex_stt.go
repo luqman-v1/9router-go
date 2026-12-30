@@ -44,8 +44,6 @@ const (
 // the test suite can aim it at a fake upstream; production never rewrites it.
 var codexSTTUpstream = "https://chatgpt.com/backend-api/transcribe"
 
-// codexConvertAudio is the conversion seam the transport tests swap for a
-// canned WAV; production always uses convertAudio.
 var codexConvertAudio = convertAudio
 
 // codexSTTSlots caps concurrent conversions+uploads; upstream answers 503
@@ -62,8 +60,6 @@ var (
 	codexSTTFormats = map[string]bool{"json": true, "text": true}
 )
 
-// handleCodexSTT transcribes audio over a Codex OAuth connection, falling
-// back across accounts like the antigravity lane does.
 func (h *MediaHandler) handleCodexSTT(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	pinned := modelInfo.ConnectionID
 	if pinned == "" {
@@ -99,10 +95,6 @@ func (h *MediaHandler) handleCodexSTT(w http.ResponseWriter, r *http.Request, bo
 	}
 }
 
-// tryCodexSTTConn runs one account's transcription end to end. A 401 gets one
-// forced token refresh and a single retry before the account is given up on;
-// client errors (bad audio, unsupported parameters) are answered as-is
-// because they say nothing about the account's health.
 func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, body []byte, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
@@ -193,7 +185,6 @@ func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, b
 	return nil
 }
 
-// codexSTTForm is the validated subset of the caller's multipart body.
 type codexSTTForm struct {
 	responseFormat string
 	extras         map[string]string
@@ -245,8 +236,6 @@ func parseCodexSTTForm(body []byte, contentType string) (*codexSTTForm, error) {
 	return form, nil
 }
 
-// validateCodexSTTForm applies the parameter contract: only json/text out, no
-// language/prompt/temperature, one non-empty file within the size cap.
 func validateCodexSTTForm(form *codexSTTForm) error {
 	if !codexSTTFormats[form.responseFormat] {
 		return codexSTTFailure(400, "Only json and text response formats are supported")
@@ -283,7 +272,7 @@ func (h *MediaHandler) postCodexTranscribe(ctx context.Context, connData *chat.C
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("ChatGPT-Account-Id", accountID)
-	httpReq.Header.Set("User-Agent", providers.CodexCLIUserAgent)
+	httpReq.Header.Set("User-Agent", func() string { ua, _ := providers.CodexIdentityHeaders(); return ua }())
 	httpReq.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
 	httpReq.Header.Set("Content-Length", fmt.Sprint(body.Len()))
 
@@ -313,8 +302,6 @@ func readCodexSTTResponse(body io.Reader) (string, error) {
 	return *data.Text, nil
 }
 
-// lockCodexSTTAccount cools an account down on a fallback-eligible failure,
-// exactly like the antigravity STT lane does; client errors never reach here.
 func (h *MediaHandler) lockCodexSTTAccount(r *http.Request, status int, respBody []byte, conn *models.ProviderConnection) {
 	if h.Repo == nil || conn == nil {
 		return
@@ -323,9 +310,9 @@ func (h *MediaHandler) lockCodexSTTAccount(r *http.Request, status int, respBody
 	if handlerutil.IsProbeContext(r.Context()) {
 		return
 	}
-	if classification := providers.ClassifyError(status, string(respBody), h.Repo.GetConnectionBackoffLevel(conn.ID)); classification.ShouldFallback {
+	if classification := providers.ClassifyError(status, string(respBody), h.Repo.GetConnectionBackoffLevel(r.Context(), conn.ID), respBody); classification.ShouldFallback {
 		cooldownSec := max(classification.CooldownMs/1000, 1)
-		_ = h.Repo.LockConnectionModel(conn.ID, codexSTTModel, cooldownSec, classification.NewBackoffLevel)
+		_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, codexSTTModel, cooldownSec, classification.NewBackoffLevel)
 	}
 }
 

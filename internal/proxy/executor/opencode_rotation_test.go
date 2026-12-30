@@ -39,7 +39,7 @@ func TestForwardOpenCodeRotating(t *testing.T) {
 				return okResponse()
 			},
 			func() (*http.Response, error) { return nil, context.Canceled },
-			func() { rotations++ })
+			func() { rotations++ }, nil)
 		if err != nil {
 			t.Fatalf("expected the replay to succeed, got %v", err)
 		}
@@ -54,7 +54,7 @@ func TestForwardOpenCodeRotating(t *testing.T) {
 		_, err := forwardOpenCodeRotating(context.Background(),
 			func() (*http.Response, error) { attempts++; return nil, usageLimitErr() },
 			func() (*http.Response, error) { return nil, context.Canceled },
-			nil)
+			nil, nil)
 		var ue *proxy.UpstreamError
 		if !errors.As(err, &ue) || ue.StatusCode != http.StatusTooManyRequests {
 			t.Fatalf("expected the usage-limit error untouched, got %v", err)
@@ -70,7 +70,7 @@ func TestForwardOpenCodeRotating(t *testing.T) {
 		_, err := forwardOpenCodeRotating(context.Background(),
 			func() (*http.Response, error) { attempts++; return nil, usageLimitErr() },
 			func() (*http.Response, error) { return nil, context.Canceled },
-			func() { rotations++ })
+			func() { rotations++ }, nil)
 		var ue *proxy.UpstreamError
 		if !errors.As(err, &ue) || ue.StatusCode != http.StatusTooManyRequests {
 			t.Fatalf("expected the usage-limit error after the replay, got %v", err)
@@ -90,7 +90,7 @@ func TestForwardOpenCodeRotating(t *testing.T) {
 				}
 			},
 			func() (*http.Response, error) { return nil, context.Canceled },
-			func() { rotations++ })
+			func() { rotations++ }, nil)
 		var ue *proxy.UpstreamError
 		if !errors.As(err, &ue) || ue.StatusCode != http.StatusTooManyRequests {
 			t.Fatalf("expected the rate-limit error untouched, got %v", err)
@@ -101,16 +101,22 @@ func TestForwardOpenCodeRotating(t *testing.T) {
 	})
 }
 
-// The rotation hook only exists for a router-minted stable session; keyed
-// lanes and client-supplied sessions are never rotated.
+// The rotation hook exists for router-owned sessions: hint-less requests and
+// non-native client ids (omp/Claude UUIDs), which BuildOpenCodeHeaders has to
+// translate anyway. Keyed lanes and client-supplied native `ses_` sessions are
+// never rotated.
 func TestOpencodeStableSessionKey(t *testing.T) {
 	free := &Request{ConnectionID: "conn-1"}
 	if got := opencodeStableSessionKey(free, true); got != "opencode:conn:conn-1" {
 		t.Errorf("free lane without a client session: got key %q", got)
 	}
-	withSession := &Request{ConnectionID: "conn-1", SessionID: "ses_client"}
-	if got := opencodeStableSessionKey(withSession, true); got != "" {
-		t.Errorf("a client session must never be rotated, got key %q", got)
+	withNativeSession := &Request{ConnectionID: "conn-1", SessionID: "ses_000000000fcfabcdefghijklmn"}
+	if got := opencodeStableSessionKey(withNativeSession, true); got != "" {
+		t.Errorf("a native client session must never be rotated, got key %q", got)
+	}
+	withUUID := &Request{ConnectionID: "conn-1", SessionID: "01a21c78-3cb9-771c-be11-1e5b4a46b8a1"}
+	if got := opencodeStableSessionKey(withUUID, true); got != "opencode:client:01a21c78-3cb9-771c-be11-1e5b4a46b8a1" {
+		t.Errorf("a non-native client session must be quoted, got key %q", got)
 	}
 	keyed := &Request{ConnectionID: "conn-1"}
 	if got := opencodeStableSessionKey(keyed, false); got != "" {
@@ -179,7 +185,7 @@ func TestForwardOpenCodeRotating_ResponsePositionUsageLimit(t *testing.T) {
 			return okResponse()
 		},
 		func() (*http.Response, error) { return nil, context.Canceled },
-		func() { rotations++ })
+		func() { rotations++ }, nil)
 	if err != nil {
 		t.Fatalf("expected the replay to succeed, got %v", err)
 	}

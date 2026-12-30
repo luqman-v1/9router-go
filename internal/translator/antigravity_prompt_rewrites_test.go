@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -28,7 +29,7 @@ func TestRewriteAntigravityFingerprints(t *testing.T) {
 		{
 			name:  "working artifact sentence",
 			input: "When the user asks you to build, run, or verify something, the deliverable is a working artifact backed by real tool output",
-			want:  "If the user asks you to build, run or check something, deliver a working result based on actual tool output",
+			want:  "",
 		},
 		{
 			name:  "blocker sentence",
@@ -48,7 +49,7 @@ func TestRewriteAntigravityFingerprints(t *testing.T) {
 		{
 			name:  "google operational header",
 			input: "# Google model operational directives\nBody",
-			want:  "# Model operational directives\nBody",
+			want:  "Body",
 		},
 		{
 			name:  "docs url",
@@ -63,7 +64,7 @@ func TestRewriteAntigravityFingerprints(t *testing.T) {
 		{
 			name:  "help sentence",
 			input: "For help with Hermes Agent itself, run x.",
-			want:  "For help with the assistant itself, run x.",
+			want:  "",
 		},
 		{
 			name:  "delivers sentence",
@@ -138,7 +139,7 @@ func TestRewriteAntigravityFingerprints(t *testing.T) {
 		{
 			name:  "runtime end marker",
 			input: "<!-- End Hermes runtime environment -->",
-			want:  "<!-- End runtime environment -->",
+			want:  "",
 		},
 		{
 			name:  "kanban env var",
@@ -193,7 +194,7 @@ func TestRewriteAntigravityFingerprints(t *testing.T) {
 		{
 			name:  "openclaw identity",
 			input: "You are a personal assistant running inside OpenClaw.",
-			want:  "You are a personal assistant.",
+			want:  "You are a personal assistant running inside Antigravity.",
 		},
 		{
 			name:  "benign sentence untouched",
@@ -438,5 +439,166 @@ func TestStripCompetitivePrompts_SanitizesOMPToolDescriptions(t *testing.T) {
 	}
 	if req.Tools[0].FunctionDeclarations[0].Description != original {
 		t.Error("StripCompetitivePrompts mutated the caller's tool description")
+	}
+}
+
+// TestStripCompetitivePrompts_StripsHermesWholeLines verifies the seven
+// Hermes whole-line markers added in upstream decolua/9router@bb399170a are
+// excised completely, leaving surrounding instructions intact.
+func TestStripCompetitivePrompts_StripsHermesWholeLines(t *testing.T) {
+	triggers := []string{
+		"<!-- End Hermes runtime environment -->",
+		"# Google model operational directives",
+		"If a tool, install, or network call fails and blocks the real path, say so directly and try an alternative (different package manager, different approach, ask the user). NEVER substitute plausible-looking fabricated output (made-up data, invented file contents, synthesised API responses) for results you couldn't actually produce. Reporting a blocker honestly is always better than inventing a result.",
+		"When the user asks you to build, run, or verify something, the deliverable is a working artifact backed by real tool output — not a description of one. Do not stop after writing a stub, a plan, or a single command. Keep working until you have actually exercised the code or produced the requested result, then report what real execution returned.",
+		"For help with Hermes Agent itself — configuring, setting up, using, extending, or troubleshooting it — or to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is your authoritative reference and always holds the latest, most up-to-date information.",
+		"Mid-turn, the user can steer you: Hermes delivers their message as a standalone user message right after the latest tool results, wrapped exactly as:",
+	}
+	soul := "You are Hermes Agent, built by Nous Research. Be direct: match the length of your reply to the weight of the ask — a one-line question gets a one-line answer."
+
+	for _, eol := range []string{"\n", "\r\n"} {
+		t.Run(eol, func(t *testing.T) {
+			lines := []string{soul, "Keep this line."}
+			lines = append(lines, triggers...)
+			lines = append(lines, "And this one.")
+			text := strings.Join(lines, eol)
+
+			req := &GeminiRequest{
+				SystemInstruction: &GeminiContent{
+					Role:  "user",
+					Parts: []GeminiPart{{Text: text}},
+				},
+			}
+			stripped := StripCompetitivePrompts(req)
+			if stripped == nil || stripped.SystemInstruction == nil || len(stripped.SystemInstruction.Parts) == 0 {
+				t.Fatal("system instruction lost")
+			}
+			got := stripped.SystemInstruction.Parts[0].Text
+			for _, tr := range triggers {
+				if strings.Contains(got, tr) {
+					t.Errorf("trigger line still present: %q", tr)
+				}
+			}
+			if strings.Contains(got, "Be direct:") {
+				t.Errorf("SOUL identity not rewritten: %q", got)
+			}
+			if strings.Contains(got, "Nous Research") {
+				t.Errorf("Nous Research not stripped: %q", got)
+			}
+			if !strings.Contains(got, "You are an AI assistant.") {
+				t.Errorf("expected neutral identity, got %q", got)
+			}
+			if !strings.Contains(got, "Keep this line.") {
+				t.Errorf("kept line lost: %q", got)
+			}
+			if !strings.Contains(got, "And this one.") {
+				t.Errorf("kept line lost: %q", got)
+			}
+
+			// Begin marker (non-trigger) survives.
+			beginReq := &GeminiRequest{
+				SystemInstruction: &GeminiContent{
+					Role:  "user",
+					Parts: []GeminiPart{{Text: "<!-- Begin Hermes runtime environment -->" + eol + "CWD: /home"}},
+				},
+			}
+			beginStripped := StripCompetitivePrompts(beginReq)
+			beginText := beginStripped.SystemInstruction.Parts[0].Text
+			if !strings.Contains(beginText, "Begin") || !strings.Contains(beginText, "runtime environment") {
+				t.Errorf("begin marker wrongly stripped: %q", beginText)
+			}
+		})
+	}
+}
+
+// TestStripCompetitivePrompts_StripsAgentFingerprintWholeLines covers the
+// upstream decolua/9router@46acf3c6 rows. Each fingerprint line must be
+// excised wherever it sits in the prompt: the row is anchored per line, so a
+// fingerprint that is not the first line of the system instruction still goes,
+// and the line break goes with it (no blank line survives for Antigravity to
+// reject). alsoGone pins the rest-of-line content that only survives when the
+// inline spelling fires instead of the whole-line row.
+func TestStripCompetitivePrompts_StripsAgentFingerprintWholeLines(t *testing.T) {
+	triggers := []struct {
+		line     string
+		alsoGone string
+	}{
+		{line: "You are an interactive agent that helps users with software engineering tasks. Do not stop early.", alsoGone: "Do not stop early."},
+		{line: "You are Codex, a coding agent based on GPT-5. Use terse replies.", alsoGone: "Use terse replies."},
+		{line: "You are ZCode. Ship it.", alsoGone: "Ship it."},
+		{line: "- Claude Code is available as a CLI"},
+		{line: "- Fast mode for Claude Code"},
+		{line: "- The most recent Claude models are the Claude 5 family"},
+		{line: "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts."},
+		{line: "You are an agent working with the user toward their goals. Stay on task.", alsoGone: "Stay on task."},
+		// Spellings the exact-sentence rows above do not remove, so only the
+		// whole-line row can excise them.
+		{line: "Dual-use security tools (metasploit, mimikatz) require clear authorization context: internal lab work."},
+		{line: "Text inside <pasted_content> tags was pasted into the message by the user from somewhere else, note the provenance."},
+	}
+
+	blankLine := regexp.MustCompile(`(?m)^[ 	\r]*$`)
+	for _, eol := range []string{"\n", "\r\n"} {
+		t.Run(eol, func(t *testing.T) {
+			lines := []string{"Be terse and factual."}
+			for _, tr := range triggers {
+				lines = append(lines, tr.line)
+			}
+			lines = append(lines, "Follow the user's instructions.")
+			text := strings.Join(lines, eol)
+
+			req := &GeminiRequest{
+				SystemInstruction: &GeminiContent{
+					Role:  "user",
+					Parts: []GeminiPart{{Text: text}},
+				},
+				Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "hi"}}}},
+			}
+			stripped := StripCompetitivePrompts(req)
+			if stripped == nil || stripped.SystemInstruction == nil || len(stripped.SystemInstruction.Parts) == 0 {
+				t.Fatal("system instruction lost")
+			}
+			got := stripped.SystemInstruction.Parts[0].Text
+			for _, tr := range triggers {
+				if strings.Contains(got, tr.line) {
+					t.Errorf("fingerprint line still present: %q", tr.line)
+				}
+				if tr.alsoGone != "" && strings.Contains(got, tr.alsoGone) {
+					t.Errorf("rest of the fingerprint line survived: %q", tr.alsoGone)
+				}
+			}
+			if blankLine.MatchString(got) {
+				t.Errorf("a rewrite left a blank line behind: %q", got)
+			}
+			if !strings.Contains(got, "Be terse and factual.") {
+				t.Errorf("leading line lost: %q", got)
+			}
+			if !strings.Contains(got, "Follow the user's instructions.") {
+				t.Errorf("trailing line lost: %q", got)
+			}
+		})
+	}
+}
+
+// TestStripCompetitivePrompts_DropsPartEmptiedByRewrite pins the upstream
+// executor filter: a system part a rewrite leaves empty is removed, because
+// Antigravity rejects empty parts.
+func TestStripCompetitivePrompts_DropsPartEmptiedByRewrite(t *testing.T) {
+	req := &GeminiRequest{
+		SystemInstruction: &GeminiContent{
+			Role: "user",
+			Parts: []GeminiPart{
+				{Text: "You are a Claude agent, built on Anthropic's Claude Agent SDK."},
+				{Text: "Keep this instruction."},
+			},
+		},
+		Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "hi"}}}},
+	}
+	out := StripCompetitivePrompts(req)
+	if out.SystemInstruction == nil || len(out.SystemInstruction.Parts) != 1 {
+		t.Fatalf("parts = %+v, want exactly the non-empty one", out.SystemInstruction)
+	}
+	if got := out.SystemInstruction.Parts[0].Text; got != "Keep this instruction." {
+		t.Errorf("surviving part = %q", got)
 	}
 }

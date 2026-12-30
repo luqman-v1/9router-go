@@ -5,9 +5,17 @@
   "category": "test",
   "priority": 90,
   "match": {
-    "outputTypes": ["test-pytest"],
-    "commands": ["^(?:pytest|python\\s+-m\\s+pytest)\\b"],
-    "patterns": ["=+\\s+(?:\\d+\\s+)?(?:passed|failed|errors?)", "^E\\s+", "^FAILED "]
+    "outputTypes": [
+      "test-pytest"
+    ],
+    "commands": [
+      "^(?:pytest|python\\s+-m\\s+pytest)\\b"
+    ],
+    "patterns": [
+      "=+\\s+(?:\\d+\\s+)?(?:passed|failed|errors?)",
+      "^E\\s+",
+      "^FAILED "
+    ]
   },
   "rules": {
     "includePatterns": [
@@ -17,17 +25,29 @@
       "Traceback \\(most recent call last\\):",
       "=+ short test summary info =+",
       "=+ .*failed",
-      "AssertionError"
+      "AssertionError",
+      "=+\\s+(?:FAILURES|ERRORS)\\s+=+",
+      "^= .* (?:failed|error)"
     ],
-    "dropPatterns": ["^\\.", "^\\s*$"],
-    "collapsePatterns": ["^E\\s+"],
+    "dropPatterns": [
+      "^\\.",
+      "^\\s*$"
+    ],
+    "collapsePatterns": [
+      "^E\\s+"
+    ],
     "deduplicate": true,
     "maxLines": 160,
     "headLines": 28,
     "tailLines": 60
   },
   "preserve": {
-    "errorPatterns": ["FAILED", "ERROR", "Traceback", "AssertionError"],
+    "errorPatterns": [
+      "FAILED",
+      "ERROR",
+      "Traceback",
+      "AssertionError"
+    ],
     "summaryPatterns": []
   },
   "tests": [

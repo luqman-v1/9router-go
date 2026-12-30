@@ -9,9 +9,23 @@ package providers
 
 // ProviderMeta is the display metadata for one provider.
 type ProviderMeta struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Alias       string   `json:"alias,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Alias is the provider's upstream alias (the registry entry's
+	// `uiAlias || alias`).
+	Alias string `json:"alias,omitempty"`
+	// ModelPrefix is the prefix this provider's model ids are PUBLISHED
+	// under — what /v1/models serves and what a client pastes. It is
+	// GetProviderAlias(id), which for most providers is the alias but not
+	// for all: `freebuff` publishes as "freebuff" while its upstream alias
+	// is "fb", and `sumopod` publishes as "sp" while its upstream alias is
+	// "sumopod".
+	//
+	// The dashboard's copy button used the provider id, so it handed out
+	// "opencode/<model>" where the gateway serves "oc/<model>" — an id the
+	// router does not resolve. The published prefix is the only value that
+	// is guaranteed to round-trip.
+	ModelPrefix string   `json:"modelPrefix,omitempty"`
 	Category    Category `json:"category"`
 	AuthType    string   `json:"authType"`
 	Color       string   `json:"color,omitempty"`
@@ -137,6 +151,19 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Notice:        &Notice{Text: "OpenAI-compatible aggregator. One API key reaches every model, billed per-token. Model ids are bare (e.g. claude-opus-5-5, gemini/gemini-3.8-flash, qwen3.8-max) and are fetched live from the provider.", APIKeyURL: "https://ai.sumopod.com"},
 		ModelsFetcher: &Fetcher{URL: "https://ai.sumopod.com/v1/models", Type: "openai"},
 	},
+	"helbi": {
+		ID:            "helbi",
+		Name:          "Helbi",
+		Alias:         "helbi",
+		Category:      CategoryAPIKey,
+		AuthType:      "apikey",
+		Color:         "#E5336F",
+		Icon:          "bolt",
+		ServiceKinds:  []string{"llm"},
+		Website:       "https://helbi.id",
+		Notice:        &Notice{Text: "OpenAI-compatible aggregator from Helbi. One API key reaches every model, billed per-token. Model ids are fetched live from the provider because its /v1/models endpoint requires the key.", APIKeyURL: "https://helbi.id"},
+		ModelsFetcher: &Fetcher{URL: "https://api.helbi.id/v1/models", Type: "openai"},
+	},
 	"hcnsec": {
 		ID:            "hcnsec",
 		Name:          "HCNSec",
@@ -207,6 +234,19 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm"},
 		Website:      "https://www.codebuddy.ai",
 		Notice:       &Notice{SignupURL: "https://www.codebuddy.ai"},
+	},
+	"workbuddy": {
+		ID:                "workbuddy",
+		Name:              "WorkBuddy",
+		Alias:             "wb",
+		Category:          CategoryOAuth,
+		Color:             "#1A73E8",
+		Icon:              "smart_toy",
+		AuthModes:         []string{"oauth"},
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://www.workbuddy.ai",
+		Notice:            &Notice{Text: "Tencent WorkBuddy account sign-in (device flow). Streaming-only gateway; the model catalog is discovered from the account.", SignupURL: "https://www.workbuddy.ai"},
 	},
 	"codebuddy-cn": {
 		ID:           "codebuddy-cn",
@@ -347,10 +387,39 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://chatgpt.com/codex",
 		Notice:       &Notice{SignupURL: "https://chatgpt.com/codex"},
 	},
+	// ChatGPT (plan) — "Sign in with ChatGPT" (SIWC). Separate from codex: the
+	// plan quota is spent on the public Responses API, not the Codex backend
+	// (upstream decolua/9router 91c02d64, providers/registry/chatgpt.js).
+	"chatgpt": {
+		ID:                "chatgpt",
+		Name:              "ChatGPT (plan)",
+		Alias:             "cgt",
+		Category:          CategoryOAuth,
+		Color:             "#10A37F",
+		Icon:              "chat",
+		AuthModes:         []string{"oauth"},
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://chatgpt.com",
+		Notice:            &Notice{Text: "Sign in with your ChatGPT account to use the plan's included usage through the official Responses API. Preview limits apply; this is separate from Codex and ChatGPT Web.", SignupURL: "https://chatgpt.com"},
+	},
 	"qoder-cn": {
 		ID:           "qoder-cn",
 		Name:         "Qoder CN",
 		Alias:        "qdcn",
+		Category:     CategoryOAuth,
+		Color:        "#EC4899",
+		Icon:         "water_drop",
+		AuthModes:    []string{"oauth", "apikey"},
+		AuthHint:     "Personal Access Token (pt-...) from https://qoder.com.cn/account/integrations",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://qoder.com.cn",
+		Notice:       &Notice{SignupURL: "https://qoder.com.cn"},
+	},
+	"qoder-team": {
+		ID:           "qoder-team",
+		Name:         "Qoder Teams",
+		Alias:        "qdteam",
 		Category:     CategoryOAuth,
 		Color:        "#EC4899",
 		Icon:         "water_drop",
@@ -382,7 +451,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:         "auto_awesome",
 		Priority:     280,
 		AuthModes:    []string{"oauth", "apikey"},
-		ServiceKinds: []string{"llm", "image", "video", "webSearch"},
+		ServiceKinds: []string{"llm", "image", "video", "webSearch", "stt", "tts"},
 		Website:      "https://x.ai",
 		Notice:       &Notice{APIKeyURL: "https://console.x.ai"},
 	},
@@ -468,6 +537,28 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://github.com/google-gemini/gemini-cli",
 		Notice:       &Notice{Text: "Risk Notice: This provider uses a personal OAuth session not officially licensed for proxy gateways. Account may be restricted or suspended by the upstream provider. Use at your own risk.", SignupURL: "https://github.com/google-gemini/gemini-cli"},
 	},
+	// Google AI Ultra plan — the per-user-quota lane on the Gemini
+	// Interactions API. Registration parity with upstream decolua/9router
+	// (a8dada61, re-enabled with Flash-Lite caps by d661a58a): the catalog
+	// values, models and caps are ported here; the Interactions executor and
+	// the DPoP-bound OAuth exchange are that upstream port's own work and are
+	// deliberately not part of this entry (see the PR body).
+	"google-ai-plan": {
+		ID:           "google-ai-plan",
+		Name:         "Google AI Ultra",
+		Alias:        "gaip",
+		Category:     CategoryOAuth,
+		Priority:     20,
+		Color:        "#4285F4",
+		Icon:         "diamond",
+		ServiceKinds: []string{"llm"},
+		Usage:        true,
+		Website:      "https://ai.dev/connect",
+		Notice: &Notice{
+			Text:      "Requires an active Google AI Ultra plan; requests follow the Gemini API Unpaid Services terms (Google may use and review prompts), so avoid confidential code.",
+			SignupURL: "https://ai.dev/ultra",
+		},
+	},
 	"kiro": {
 		ID:           "kiro",
 		Name:         "Kiro AI",
@@ -477,7 +568,10 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:         "psychology_alt",
 		ServiceKinds: []string{"llm"},
 		Website:      "https://kiro.dev",
-		Notice:       &Notice{SignupURL: "https://kiro.dev"},
+		Notice: &Notice{
+			Text:      "Risk Notice: This provider drives AWS CodeWhisperer by presenting itself as the Kiro IDE client, and speaks for a personal or corporate Kiro session that is not officially licensed for proxy gateways. Account, quota or seat access may be restricted or suspended by your AWS organization or by Kiro. Use at your own risk.",
+			SignupURL: "https://kiro.dev",
+		},
 	},
 	"mimo-free": {
 		ID:            "mimo-free",
@@ -835,6 +929,29 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://www.alibabacloud.com/campaign/ai-landing-page-token",
 		Notice:       &Notice{APIKeyURL: "https://modelstudio.console.alibabacloud.com/?apiKey=1"},
 	},
+	"qwencloud": {
+		ID:           "qwencloud",
+		Name:         "QwenCloud",
+		Alias:        "qwencloud",
+		Category:     CategoryAPIKey,
+		Color:        "#8B3DFE",
+		Icon:         "cloud",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://www.qwencloud.com",
+		Notice:       &Notice{APIKeyURL: "https://home.qwencloud.com/api-keys"},
+	},
+	"autoclaw": {
+		ID:           "autoclaw",
+		Name:         "Autoclaw",
+		Alias:        "au",
+		Category:     CategoryOAuth,
+		Color:        "#8B3DFE",
+		Icon:         "cloud",
+		AuthModes:    []string{"oauth"},
+		ServiceKinds: []string{"llm"},
+		Website:      "https://autoclaw.z.ai",
+		Notice:       &Notice{Text: "Sign in with your Z.ai account to use AutoClaw (GLM models) via its native desktop protocol. The access token is rotated on demand (lazily, on the request path).", SignupURL: "https://autoclaw.z.ai"},
+	},
 	"anthropic": {
 		ID:            "anthropic",
 		Name:          "Anthropic",
@@ -1028,6 +1145,28 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"image"},
 		Website:      "https://github.com/comfyanonymous/ComfyUI",
 	},
+	// Command Code Go is the OAuth login for the Command Code CLI:
+	// commandcode.ai's studio hands the CLI an API key (user_...) after a
+	// browser sign-in, and that key dials the CLI's own /v1/generate lane.
+	// It is its own provider entry, separate from `commandcode` (API key on
+	// the /alpha/generate envelope) and `commandcode-goat` (the documented
+	// Provider API), because each product surface has its own wire contract
+	// and none may be aliased onto another (AGENTS.md §3).
+	"commandcode-go": {
+		ID:            "commandcode-go",
+		Name:          "Command Code Go",
+		Alias:         "cmc-go",
+		Category:      CategoryOAuth,
+		AuthType:      "oauth",
+		Color:         "#000000",
+		Icon:          "smart_toy",
+		Priority:      85,
+		AuthModes:     []string{"oauth"},
+		ServiceKinds:  []string{"llm"},
+		Website:       "https://commandcode.ai",
+		Notice:        &Notice{SignupURL: "https://commandcode.ai", APIKeyURL: "https://commandcode.ai/studio"},
+		ModelsFetcher: &Fetcher{URL: "https://api.commandcode.ai/provider/v1/models", Type: "commandcode-all"},
+	},
 	"commandcode": {
 		ID:            "commandcode",
 		Name:          "Command Code",
@@ -1081,6 +1220,44 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm"},
 		Website:      "https://deepseek.com",
 		Notice:       &Notice{APIKeyURL: "https://platform.deepseek.com/api_keys"},
+	},
+	"desearch": {
+		ID:           "desearch",
+		Name:         "Desearch",
+		Alias:        "desearch",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#1E4094",
+		Icon:         "search",
+		Priority:     999,
+		ServiceKinds: []string{"webSearch"},
+		Website:      "https://desearch.ai",
+		Notice:       &Notice{APIKeyURL: "https://console.desearch.ai/"},
+	},
+	"agy-acp": {
+		ID:           "agy-acp",
+		Name:         "Antigravity CLI (ACP)",
+		Alias:        "agcpy",
+		Category:     CategoryOAuth,
+		Color:        "#F59E0B",
+		Icon:         "terminal",
+		Priority:     21,
+		ServiceKinds: []string{"llm"},
+		Website:      "https://antigravity.google",
+		Notice:       &Notice{Text: "Risk Notice: This provider drives the official `agy` CLI over Agent Client Protocol. Google's Antigravity Additional Terms of Service section 6 and FAQ state that wrapping agy in third-party tools and automating account rotation are not supported and may suspend your account. Multi-account failover is OFF by default. Install agy >= 1.5.0 (AGY_PATH overrides the binary), then either reference an existing Antigravity OAuth connection or import a refresh token. Use at your own risk.", SignupURL: "https://antigravity.google"},
+	},
+	"opencode-acp": {
+		ID:           "opencode-acp",
+		Name:         "OpenCode CLI (ACP)",
+		Alias:        "ocacp",
+		Category:     CategoryFree,
+		Color:        "#E87040",
+		Icon:         "terminal",
+		Priority:     41,
+		NoAuth:       true,
+		ServiceKinds: []string{"llm"},
+		Website:      "https://opencode.ai",
+		Notice:       &Notice{Text: "Install the official OpenCode CLI (>= 2.5.0; OPENCODE_PATH overrides the binary) and run `opencode auth login` for the paid models, or use it unsigned for the free tier. The agent runs with its own tools denied, so it can only call the tools the request declared."},
 	},
 	"devin-cli": {
 		ID:           "devin-cli",
@@ -1290,7 +1467,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Color:        "#000000",
 		Icon:         "menu_book",
 		Priority:     999,
-		ServiceKinds: []string{"webFetch"},
+		ServiceKinds: []string{"webFetch", "webSearch"},
 		Website:      "https://jina.ai/reader",
 		Notice:       &Notice{APIKeyURL: "https://jina.ai/?sui=apikey"},
 	},
@@ -1302,6 +1479,19 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Color:        "#888888",
 		Icon:         "dns",
 		ServiceKinds: []string{"llm"},
+	},
+	"specstream": {
+		ID:           "specstream",
+		Name:         "SpecStream",
+		Alias:        "specstream",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#6366F1",
+		Icon:         "travel_explore",
+		Priority:     999,
+		ServiceKinds: []string{"webSearch"},
+		Website:      "https://specstream.ai",
+		Notice:       &Notice{APIKeyURL: "https://specstream.ai/dashboard"},
 	},
 	"linkup": {
 		ID:           "linkup",
@@ -1374,17 +1564,21 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Notice:       &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
 	},
 	"minimax": {
-		ID:           "minimax",
-		Name:         "Minimax Coding",
-		Alias:        "minimax",
-		Category:     CategoryAPIKey,
-		AuthType:     "apikey",
-		Color:        "#7C3AED",
-		Icon:         "memory",
-		Priority:     90,
-		ServiceKinds: []string{"llm", "image", "tts", "webSearch"},
-		Website:      "https://www.minimaxi.com",
-		Notice:       &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
+		ID:       "minimax",
+		Name:     "Minimax Coding",
+		Alias:    "minimax",
+		Category: CategoryAPIKey,
+		AuthType: "apikey",
+		Color:    "#7C3AED",
+		Icon:     "memory",
+		Priority: 90,
+		// MiniMax lists new models before the table knows them; the live
+		// catalogue resolves them, and any other id the account has is still
+		// accepted (upstream registry passthroughModels).
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm", "image", "tts", "webSearch"},
+		Website:           "https://www.minimaxi.com",
+		Notice:            &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
 	},
 	"mmf": {
 		ID:           "mmf",
@@ -1452,7 +1646,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Category:     CategoryAPIKey,
 		Color:        "#ffffffff",
 		Icon:         "cloud",
-		ServiceKinds: []string{"llm"},
+		ServiceKinds: []string{"llm", "tts", "embedding"},
 		Website:      "https://ollama.com",
 	},
 	"ollama-search": {
@@ -1482,15 +1676,18 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Notice:       &Notice{APIKeyURL: "https://platform.openai.com/api-keys"},
 	},
 	"opencode-go": {
-		ID:           "opencode-go",
-		Name:         "OpenCode Go",
-		Alias:        "ocg",
-		Category:     CategoryAPIKey,
-		Color:        "#E87040",
-		Icon:         "terminal",
-		ServiceKinds: []string{"llm", "image", "video", "embedding"},
-		Website:      "https://opencode.ai/auth",
-		Notice:       &Notice{Text: "OpenCode Go subscription: $5/mo (then 10/mo). Access to Kimi, GLM, Qwen, MiMo, MiniMax models.", APIKeyURL: "https://opencode.ai/auth"},
+		ID:            "opencode-go",
+		Name:          "OpenCode Go",
+		Alias:         "ocg",
+		Category:      CategoryAPIKey,
+		Color:         "#E87040",
+		Icon:          "terminal",
+		ServiceKinds:  []string{"llm", "image", "video", "embedding"},
+		Usage:         true,
+		Website:       "https://opencode.ai/auth",
+		AuthModes:     []string{"oauth", "apikey"},
+		Notice:        &Notice{Text: "OpenCode Go subscription: $5/mo (then 10/mo). Sign in with your OpenCode Console account or paste an API key.", APIKeyURL: "https://opencode.ai/auth"},
+		ModelsFetcher: &Fetcher{URL: "https://opencode.ai/inference/go/v1/models", Type: "opencode-go"},
 	},
 	"opencode-zen": {
 		ID:                "opencode-zen",
@@ -1504,7 +1701,8 @@ var ProviderRegistry = map[string]ProviderMeta{
 		PassthroughModels: true,
 		ServiceKinds:      []string{"llm", "systemone"},
 		Website:           "https://opencode.ai/auth",
-		Notice:            &Notice{Text: "OpenCode Zen PAYG: pay-as-you-go, key from https://opencode.ai/auth. Same models as Zen: paid + free tiers on the fast lane.", APIKeyURL: "https://opencode.ai/auth"},
+		AuthModes:         []string{"oauth", "apikey"},
+		Notice:            &Notice{Text: "OpenCode Zen PAYG: pay-as-you-go. Sign in with your OpenCode Console account or paste a key from https://opencode.ai/auth.", APIKeyURL: "https://opencode.ai/auth"},
 		ModelsFetcher:     &Fetcher{URL: "https://opencode.ai/zen/v1/models", Type: "opencode-free"},
 	},
 	// Open Design OpenDesign Cloud (open-design.ai) / AMR:
@@ -1781,6 +1979,150 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://www.tokenrouter.com",
 		Notice:       &Notice{Text: "OpenAI-compatible gateway. 300+ models (OpenAI, Claude, Gemini, Qwen, DeepSeek, Kimi, GLM, dsb).", APIKeyURL: "https://www.tokenrouter.com"},
 	},
+	"orcarouter": {
+		ID:           "orcarouter",
+		Name:         "OrcaRouter",
+		Alias:        "orcarouter",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#0EA5E9",
+		Icon:         "hub",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://orcarouter.ai",
+		Notice:       &Notice{Text: "OpenAI-compatible gateway. 40+ providers (OpenAI, Claude, Gemini, DeepSeek, Grok, Qwen, Kimi, GLM). Rate limits are per workspace — account rotation only helps keys from different workspaces.", APIKeyURL: "https://orcarouter.ai"},
+		// The catalogue is keyed and the seed list is only a hint, so any
+		// prefixed id an account has is accepted (upstream passthroughModels).
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.orcarouter.ai/v1/models", Type: "openai"},
+	},
+	"totu-ai": {
+		ID:           "totu-ai",
+		Name:         "TOTU AI",
+		Alias:        "totu-ai",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#8B5CF6",
+		Icon:         "bolt",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://totu-ai.com",
+		Notice:       &Notice{Text: "OpenAI-compatible NewAPI gateway. Models and credentials are managed through the TOTU AI dashboard; the catalogue is fetched live from the provider.", APIKeyURL: "https://totu-ai.com"},
+		// The catalogue is keyed and the seed list is only a hint, so any
+		// id the account holds is accepted (upstream passthroughModels).
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://totu-ai.com/v1/models", Type: "openai"},
+	},
+	"nodecode": {
+		ID:                "nodecode",
+		Name:              "Nodecode",
+		Alias:             "nodecode",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#EF4444",
+		Icon:              "bolt",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://nodecode.ai/cyber",
+		Notice:            &Notice{Text: "Zero-data-retention OpenAI-compatible API serving Cyber v1 (nodecode-cyber-v1). Live model metadata is fetched from /v1/models.", APIKeyURL: "https://nodecode.ai/account/keys"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.nodecode.ai/v1/models", Type: "openai"},
+	},
+	"atlara": {
+		ID:                "atlara",
+		Name:              "Atlara",
+		Alias:             "atlara",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#6366F1",
+		Icon:              "bolt",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://atlara.ai",
+		Notice:            &Notice{Text: "Local-first, OpenAI-compatible API serving open models (DeepSeek, GLM, Qwen) plus Claude, GPT and Gemini with one key. Live model list is fetched from /v1/models (needs the key).", APIKeyURL: "https://cloud.atlara.ai"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.atlara.ai/v1/models", Type: "openai"},
+	},
+	"kado": {
+		ID:            "kado",
+		Name:          "Kado",
+		Alias:         "kado",
+		Category:      CategoryAPIKey,
+		AuthType:      "apikey",
+		Color:         "#14130F",
+		Icon:          "bolt",
+		Usage:         true,
+		ServiceKinds:  []string{"llm"},
+		Website:       "https://kado.so",
+		Notice:        &Notice{Text: "Free OpenAI-compatible inference funded by contextual sponsored offers (commercial keys require a stable per-user safety_identifier, which the gateway stamps per request). One managed model, kado: 128K context. No quota API upstream; limits are per safety_identifier (60 RPM, 1000 req/day) with 429 + Retry-After. Check usage at https://kado.so/dashboard/usage.", APIKeyURL: "https://kado.so/dashboard"},
+		ModelsFetcher: &Fetcher{URL: "https://api.kado.so/v1/models", Type: "openai"},
+	},
+	"hopscotch": {
+		ID:                "hopscotch",
+		Name:              "Hopscotch",
+		Alias:             "hopscotch",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#1F2937",
+		Icon:              "bolt",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://hopscotchlabs.ai",
+		Notice:            &Notice{Text: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices. Model ids are provider/model (e.g. z-ai/glm-5.3). Live model list is fetched from /v1/models (needs the key).", APIKeyURL: "https://platform.hopscotchlabs.ai/keys"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.hopscotchlabs.ai/v1/models", Type: "openai"},
+	},
+	"sidehop": {
+		ID:                "sidehop",
+		Name:              "Sidehop",
+		Alias:             "sidehop",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#19E76E",
+		Icon:              "hub",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://sidehop.com",
+		Notice:            &Notice{APIKeyURL: "https://sidehop.com/dashboard/keys/"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.sidehop.com/v1/models", Type: "openai"},
+	},
+	"martllm": {
+		ID:                "martllm",
+		Name:              "MartLLM",
+		Alias:             "martllm",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#0A0A0A",
+		Icon:              "bolt",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://martllm.com",
+		Notice:            &Notice{Text: "OpenAI-compatible API: one key for chat models from DeepSeek, GLM, Qwen, Kimi, Claude, Gemini and more. Model ids carry the maker prefix (deepseek/deepseek-v4.1-flash). Live model list is fetched from /v1/models (public, no key needed).", APIKeyURL: "https://martllm.com/dashboard/keys"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.martllm.com/v1/models", Type: "openai"},
+	},
+	"trustedrouter": {
+		ID:                "trustedrouter",
+		Name:              "TrustedRouter",
+		Alias:             "trustedrouter",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#0F766E",
+		Icon:              "shield",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://trustedrouter.com",
+		Notice:            &Notice{Text: "OpenAI-compatible gateway: one key for models from many makers. Model ids carry the maker prefix (deepseek/deepseek-v4-flash). Live model list is fetched from /v1/models (public, no key needed).", APIKeyURL: "https://trustedrouter.com/console/api-keys"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.trustedrouter.com/v1/models", Type: "openai"},
+	},
+	"scrokroad": {
+		ID:                "scrokroad",
+		Name:              "Scrokroad",
+		Alias:             "scrokroad",
+		Category:          CategoryAPIKey,
+		AuthType:          "apikey",
+		Color:             "#C8FF45",
+		Icon:              "bolt",
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://scrokroad.com",
+		Notice:            &Notice{Text: "Open-weight chat models, including uncensored variants, on prepaid USD credits. Live model list is fetched from /v1/models (needs the key).", APIKeyURL: "https://scrokroad.com/dashboard/keys"},
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.scrokroad.com/v1/models", Type: "openai"},
+	},
 	"topaz": {
 		ID:           "topaz",
 		Name:         "Topaz",
@@ -2026,5 +2368,22 @@ var ProviderRegistry = map[string]ProviderMeta{
 		NoAuth:       true,
 		ServiceKinds: []string{"embedding"},
 		Website:      "https://github.com/ggml-org/llama.cpp",
+	},
+	// DeepRelay — pay-per-token inference. One /v1 lane serves chat,
+	// embeddings, image and video, and the wallet lives on
+	// GET /v1/billing/balance (see dashboard usage fetcher + key probe).
+	"deeprelay": {
+		ID:           "deeprelay",
+		Name:         "DeepRelay",
+		Alias:        "dr",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#6C5CE7",
+		Icon:         "relay",
+		Priority:     50,
+		Usage:        true,
+		ServiceKinds: []string{"llm"},
+		Website:      "https://deeprelay.ai",
+		Notice:       &Notice{APIKeyURL: "https://deeprelay.ai/dashboard"},
 	},
 }

@@ -45,10 +45,6 @@ import (
 //     answers, and the key's own rows alone understate it whenever a plan is
 //     attached.
 
-// keyAccessInput is the request-side access object. `Restricted` is a pointer
-// so a body carrying only `allow` is refused rather than read as "unrestricted"
-// — an omitted restricted flag must never widen a key. `Allow` is []any so a
-// non-string entry is a 400 rather than silently dropped.
 type keyAccessInput struct {
 	Restricted *bool `json:"restricted"`
 	Allow      []any `json:"allow"`
@@ -116,18 +112,6 @@ func nodeExpressibleIdentity(patterns []string) []string {
 	return out
 }
 
-// validateKeyAccess checks the untrusted object and returns the patterns to
-// store. It rejects rather than repairs: a wrong type, an oversized list, a
-// missing restricted flag, or an entry the Node shape cannot express is a 400,
-// not a silent guess.
-//
-// The entry check is the one that stops this door from WIDENING a key. The
-// store's language is a pattern language, so `["*"]` would be stored as
-// "everything matches" — a client asking to restrict a key to one model
-// through this endpoint, but sending a wildcard, would get a key the dashboard
-// calls restricted and the gate treats as open. Refusing is the only answer
-// that keeps the flag honest: the caller can still write patterns through the
-// flat `models` endpoint, where the semantics are the endpoint's own subject.
 func validateKeyAccess(in *keyAccessInput) ([]string, error) {
 	if in == nil {
 		return nil, fmt.Errorf("access must be an object { restricted, allow }")
@@ -161,9 +145,6 @@ func validateKeyAccess(in *keyAccessInput) ([]string, error) {
 	return cleaned, nil
 }
 
-// decodeAllowList keeps the entries as `any` so a non-string element is
-// reported as the type error it is, instead of failing the whole body with
-// "invalid JSON" — the client could not tell which field was wrong.
 func decodeAllowList(raw []any) ([]string, error) {
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
@@ -176,19 +157,6 @@ func decodeAllowList(raw []any) ([]string, error) {
 	return out, nil
 }
 
-// effectiveAccessPatterns returns the policy the chat gate enforces for one key:
-// its own rows unioned with the rows its plan grants. It reproduces the union in
-// internal/handlers/chat/access.go (withPlanPatterns) rather than importing it,
-// because the dashboard package sits below the chat handler and cannot reach it.
-//
-// The read goes through GetPlansForKeys — the joined, one-query form — so this
-// costs the same whether the caller holds one key or a page of them, and it
-// answers "no plan" and "plans table absent" the same way withPlanPatterns
-// does: the key's own rows are all that is left, and that is not a failure.
-// A real read error is returned, because the union is then unknown and the
-// caller has to be able to fail closed — returning the own rows would drop the
-// plan's grant silently, and a key whose only rows came from its plan would
-// read as unrestricted.
 func (h *DashboardHandler) effectiveAccessPatterns(apiKeyID string, own []string) ([]string, error) {
 	if h.Repo == nil || apiKeyID == "" {
 		return own, nil
@@ -207,9 +175,6 @@ func (h *DashboardHandler) effectiveAccessPatterns(apiKeyID string, own []string
 	return unionModelPatterns(own, plan.AllowedModels), nil
 }
 
-// unionModelPatterns merges two allowlists in stable order, dropping duplicates
-// and blanks — the same merge the chat gate performs, so the published policy
-// and the enforced one name the same models in the same order.
 func unionModelPatterns(a, b []string) []string {
 	seen := make(map[string]bool, len(a)+len(b))
 	out := make([]string, 0, len(a)+len(b))

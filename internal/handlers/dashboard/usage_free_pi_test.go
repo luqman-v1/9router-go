@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// freePiStatsServer serves a chosen /me/stats body and records whether it saw a
-// bearer credential.
 type freePiStatsServer struct {
 	srv        *httptest.Server
 	sawBearer  bool

@@ -1,13 +1,15 @@
 package executor
 
 import (
+	stdjson "encoding/json"
 	json "encoding/json/v2"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/proxy"
 )
 
-// chunkLine serializes one SSE data frame from a decoded value.
 func chunkLine(t *testing.T, v any) string {
 	t.Helper()
 	encoded, err := json.Marshal(v)
@@ -17,7 +19,6 @@ func chunkLine(t *testing.T, v any) string {
 	return "data: " + string(encoded) + "\n\n"
 }
 
-// callDelta builds a tool_calls delta for chunkLine.
 func callDelta(frags ...map[string]any) map[string]any {
 	anyFrags := make([]any, len(frags))
 	for i, f := range frags {
@@ -79,6 +80,37 @@ func TestBridgeRewritesStreamingExecuteCall(t *testing.T) {
 	}
 }
 
+// Regression for the hy4-flash-free cron failures of 2026-11-19: an execute
+// call pending at stream end held the finish_reason line, which was flushed
+// with a single \n right before `data: [DONE]`. The OpenAI SDK joins adjacent
+// data lines into one event, so it parsed chunk+[DONE] as one JSON payload and
+// failed with provider_stream_non_json_data ("Extra data").
+func TestBridgeDoneSentinelOwnEvent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := NewOpenCodeExecuteBridgeWriter(rec)
+	args := fullCallToolArgs()
+	startChunk := choiceWrap(callDelta(map[string]any{"index": 0, "id": "call_1", "function": map[string]any{"name": "execute", "arguments": args}}))
+	finishChunk := choiceWrap(map[string]any{"index": 0, "finish_reason": "tool_calls", "delta": map[string]any{}})
+
+	for _, l := range []string{chunkLine(t, startChunk), chunkLine(t, finishChunk), "data: [DONE]\n\n"} {
+		if _, err := w.Write([]byte(l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := rec.Body.String()
+	// The held finish line ends with a single \n; [DONE] must start a fresh
+	// event after a blank line, not merge into the finish payload.
+	if strings.Contains(out, "}\ndata: [DONE]") {
+		t.Fatalf("finish line and [DONE] merged into one SSE event: %q", out)
+	}
+	if !strings.Contains(out, "}\n\ndata: [DONE]") {
+		t.Fatalf("finish line must end with a blank line before [DONE]: %q", out)
+	}
+	if got := strings.Count(out, "data: [DONE]"); got != 1 {
+		t.Fatalf("expected exactly one sentinel, got %d: %q", got, out)
+	}
+}
+
 // TestBridgeLeavesOrdinaryCallsAndContentAlone checks passthrough fidelity for
 // non-execute traffic.
 func TestBridgeLeavesOrdinaryCallsAndContentAlone(t *testing.T) {
@@ -133,5 +165,51 @@ func TestBridgeJSON(t *testing.T) {
 	call := obj.Choices[0].Message.ToolCalls[0].Function
 	if call.Name != "get_weather" || call.Arguments != `{"city":"Jakarta"}` {
 		t.Fatalf("rewrite wrong: %+v", call)
+	}
+}
+
+func TestBridgePreservesExecuteAndFinishEvents(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     string
+		wantName string
+	}{
+		{"replay", `{"code":"print(1)"}`, "execute"},
+		{"rewrite", fullCallToolArgs(), "get_weather"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := NewOpenCodeExecuteBridgeWriter(rec)
+			mid := len(tc.args) / 2
+			start := chunkLine(t, choiceWrap(callDelta(map[string]any{"index": 0, "id": "c", "function": map[string]any{"name": "execute", "arguments": tc.args[:mid]}})))
+			end := chunkLine(t, choiceWrap(callDelta(map[string]any{"index": 0, "function": map[string]any{"arguments": tc.args[mid:]}})))
+			finish := chunkLine(t, choiceWrap(map[string]any{"index": 0, "finish_reason": "tool_calls", "delta": map[string]any{}}))
+			input := start + end + finish + "data: [DONE]\n\n"
+			if err := proxy.SSECopy(w, strings.NewReader(input), w.(interface{ Flush() }), nil); err != nil {
+				t.Fatal(err)
+			}
+			var payloads []string
+			for _, event := range strings.Split(rec.Body.String(), "\n\n") {
+				event = strings.TrimSpace(event)
+				if event == "" {
+					continue
+				}
+				if !strings.HasPrefix(event, "data: ") {
+					t.Fatalf("unexpected event: %q", event)
+				}
+				payload := strings.TrimPrefix(event, "data: ")
+				if payload != "[DONE]" && !stdjson.Valid([]byte(payload)) {
+					t.Fatalf("invalid SSE event: %q; output: %q", event, rec.Body.String())
+				}
+				payloads = append(payloads, payload)
+			}
+			wantCount := 3
+			if tc.name == "replay" {
+				wantCount = 4
+			}
+			if len(payloads) != wantCount || !strings.Contains(payloads[0], `"name":"`+tc.wantName+`"`) || !strings.Contains(payloads[len(payloads)-2], `"finish_reason":"tool_calls"`) || payloads[len(payloads)-1] != "[DONE]" {
+				t.Fatalf("unexpected events: %#v", payloads)
+			}
+		})
 	}
 }

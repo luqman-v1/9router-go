@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// fakeStore is an in-memory Store for the loop tests. It records the disabled
-// lists it was asked to write, so a test can assert what the loop did rather
-// than what it logged.
 type fakeStore struct {
 	kv       map[string]string
 	disabled map[string][]string
@@ -42,7 +39,6 @@ func (s *fakeStore) SaveDisabledModels(provider string, ids []string) error {
 	return nil
 }
 
-// fixedClock makes the loop's timestamps deterministic.
 type fixedClock struct{ t time.Time }
 
 func (c fixedClock) now() time.Time { return c.t }
@@ -210,6 +206,35 @@ func TestLoopRespectsOperatorDisable(t *testing.T) {
 	}
 }
 
+func TestLoopRespectsOperatorDisableAfterFailingProbes(t *testing.T) {
+	store := newFakeStore()
+	store.disabled["vsllm"] = []string{"m1"}
+	ok := false
+	loop := newTestLoop(store, func(ctx context.Context, provider, model string) Verdict {
+		if ok {
+			return Verdict{OK: true}
+		}
+		return Verdict{Error: "boom"}
+	}, []Candidate{{Provider: "vsllm", Model: "m1"}}, Config{Enabled: true, Threshold: 2, Scope: ScopeHistory, AutoEnable: true})
+
+	loop.pass(context.Background())
+	loop.pass(context.Background())
+	ok = true
+	loop.pass(context.Background())
+
+	if got := store.disabled["vsllm"]; len(got) != 1 || got[0] != "m1" {
+		t.Fatalf("disabled = %v, want operator-disabled [m1] preserved across failure and recovery", got)
+	}
+	f := decodeFailures(mustGet(t, store, ScopeFailures, failureKey("vsllm", "m1")))
+	if f.DisabledByScheduler {
+		t.Fatal("scheduler claimed ownership of operator-disabled model")
+	}
+	rawAudit, _ := store.GetKV(ScopeAudit, "log")
+	if len(DecodeAudit(rawAudit)) != 0 {
+		t.Fatalf("unexpected scheduler audit entries on operator-disabled model: %v", DecodeAudit(rawAudit))
+	}
+}
+
 // TestOperatorEnableClearsSchedulerMark covers the hand-off: once an operator
 // re-enables a row, the loop must stop treating it as its own.
 func TestOperatorEnableClearsSchedulerMark(t *testing.T) {
@@ -344,7 +369,6 @@ func TestLoopNilStoreIsInert(t *testing.T) {
 	}
 }
 
-// mustGet reads one KV row and decodes it as a Failures value.
 func mustGet(t *testing.T, store *fakeStore, scope, key string) any {
 	t.Helper()
 	raw, err := store.GetKV(scope, key)
@@ -451,9 +475,6 @@ func TestLoopStartsDisabledThenRuns(t *testing.T) {
 	waitFor(t, func() bool { return probes.Load() > 0 }, "probes to start after enabling")
 }
 
-// waitFor polls a condition for up to two seconds. A one-minute interval means
-// the loop's own cadence cannot be waited on directly, so these tests wait on
-// the observable effect instead of the tick.
 func waitFor(t *testing.T, cond func() bool, what string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

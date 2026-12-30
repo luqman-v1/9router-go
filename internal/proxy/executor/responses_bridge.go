@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -117,9 +118,6 @@ func (b *ResponsesBridge) Feed(payload []byte) {
 	b.feed(payload)
 }
 
-// feed is Feed without the lock, for callers that already hold it. A nil
-// payload flushes the stream, which is how Close and the watchdog both emit
-// the terminal event.
 func (b *ResponsesBridge) feed(payload []byte) {
 	if b.err != nil || b.finished {
 		return
@@ -135,8 +133,6 @@ func (b *ResponsesBridge) feed(payload []byte) {
 	b.watchdog.arm()
 }
 
-// CompletionPending reports that the terminal event is owed to the client and
-// the watchdog is what will deliver it.
 func (b *ResponsesBridge) CompletionPending() bool {
 	return b.completionPending.Load()
 }
@@ -151,10 +147,6 @@ func (b *ResponsesBridge) StopCompletionWatchdog() {
 	b.watchdog.stop()
 }
 
-// FeedFrames translates a buffer of ready-made Chat Completions SSE frames
-// ("data: {...}\n\n", possibly several back to back). The Claude translation
-// emits its output in that shape rather than one payload at a time, so the
-// bridge accepts both framings instead of each producer re-implementing it.
 func (b *ResponsesBridge) FeedFrames(frames []byte) {
 	for _, frame := range bytes.Split(frames, []byte("\n\n")) {
 		frame = bytes.TrimSpace(frame)
@@ -252,7 +244,7 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
+	hw := proxy.NewHeartbeatWriterResponses(ctx, w, 0)
 	defer hw.Close()
 	flusher := proxy.WriteSSEHeaders(hw)
 
@@ -273,12 +265,9 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 	return err
 }
 
-// responsesWriter wraps the client writer with the bookkeeping every translated
-// stream does: stamp TTFT on the first frame, keep the response log buffer in
-// step, and flush per event so the client sees them as they arrive.
 func responsesWriter(o sseStreamOpts, hw *proxy.HeartbeatWriter, flusher http.Flusher, startTime time.Time) func([]byte) error {
 	return func(frame []byte) error {
-		markTTFT(&Request{TTFT: o.TTFT, StartTime: startTime}, startTime)
+		markTTFT(o.TTFT, startTime)
 		if o.Buf != nil {
 			_, _ = o.Buf.Write(frame)
 		}
@@ -324,6 +313,10 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	// the fitted name would leave the client holding a tool_call it never
 	// declared, which is the same class of break the fitting exists to avoid.
 	if req.IsStream {
+		// sseStream installs the Responses keep-alive itself via
+		// IsResponsesClient; wrapping w in a second HeartbeatWriter here put
+		// two tickers on one client, and the outer one emitted its own
+		// synthetic id before the inner's first frame.
 		return sseStream(sseStreamOpts{
 			W: w, Upstream: upstream, Translate: false,
 			StartTime: req.StartTime, TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx,
@@ -332,13 +325,19 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	}
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
+		// The watchdog aborted a stalled upstream mid-body (#2322): the body
+		// is a fragment, so report 502 and let combo fallback rotate instead
+		// of writing a partial stream under an application/json header.
+		if errors.Is(err, proxy.ErrStreamStall) {
+			return proxy.UpstreamFailure(http.StatusBadGateway, stalledWhileBuffering)
+		}
 		return fmt.Errorf("read responses body: %w", err)
 	}
-	if armed, canFallback := proxy.ZeroContentProbe(req.Ctx); armed && proxy.IsZeroContentResponse(body) {
+	if armed, canFallback := proxy.ZeroContentProbe(req.Ctx); armed && proxy.IsFlakyResponse(body) {
 		if canFallback {
-			return &proxy.ZeroContentError{Body: body}
+			return proxy.FlakyResponseError(body)
 		}
-		// The last member of a combo serves its zero-content response normally (FR3).
+		// The last member of a combo serves its flaky response normally (FR3).
 	} else if err := proxy.EmptyUpstreamError(body); err != nil {
 		return err
 	}
@@ -356,10 +355,6 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	return nil
 }
 
-// jsonResponseAsResponses writes a non-streaming Chat Completions body to a
-// /v1/responses client in the Response shape it expects. A body the converter
-// rejects is relayed unchanged rather than dropped: a body in the wrong shape
-// still lets the client report the failure, an empty 200 tells it nothing.
 func jsonResponseAsResponses(ctx context.Context, w http.ResponseWriter, body []byte) error {
 	converted, err := translator.ChatResponseToResponses(body)
 	if err == nil {

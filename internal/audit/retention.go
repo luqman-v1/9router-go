@@ -37,7 +37,6 @@ func NewSweeper(s retentionStore, log *slog.Logger, retention time.Duration) *Sw
 		stopCh: make(chan struct{}), doneCh: make(chan struct{})}
 }
 
-// Start sweeps once now, then hourly.
 func (s *Sweeper) Start() {
 	if s == nil {
 		return
@@ -57,7 +56,6 @@ func (s *Sweeper) Start() {
 	}()
 }
 
-// Stop ends the sweeper, waiting up to deadline for an in-flight sweep.
 func (s *Sweeper) Stop(deadline time.Duration) {
 	if s == nil {
 		return

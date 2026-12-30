@@ -42,15 +42,12 @@ const (
 	qoderTierModeDefault = "default"
 )
 
-// qoderTier is one advertised context window for a model.
 type qoderTier struct {
 	Name       string
 	TokenCount int
 	IsDefault  bool
 }
 
-// parseQoderTierTokenCount normalizes "200K" | "1M" | "204800" | 204800 into
-// an integer token count, or 0 when unparseable.
 func parseQoderTierTokenCount(v any) int {
 	switch value := v.(type) {
 	case float64:
@@ -65,8 +62,6 @@ func parseQoderTierTokenCount(v any) int {
 	}
 }
 
-// parseQoderTierTokenString handles the string form: an optional decimal
-// followed by an optional K/M unit, case-insensitive.
 func parseQoderTierTokenString(s string) int {
 	trimmed := strings.ToUpper(strings.TrimSpace(s))
 	if trimmed == "" {
@@ -92,8 +87,6 @@ func parseQoderTierTokenString(s string) int {
 	return int(value)
 }
 
-// qoderTierName names a tier after its own label when it has one, else derives
-// one from the token count ("1M", "200K", or the bare number).
 func qoderTierName(entry map[string]any, tokenCount int) string {
 	for _, key := range []string{"name", "label", "display_name", "displayName", "key", "id"} {
 		if raw, ok := entry[key].(string); ok && strings.TrimSpace(raw) != "" {
@@ -109,9 +102,6 @@ func qoderTierName(entry map[string]any, tokenCount int) string {
 	return strconv.Itoa(tokenCount)
 }
 
-// qoderContextTiers normalizes a model_config's context_config into tiers
-// sorted ascending by token count. It accepts snake_case and camelCase shapes
-// and returns nil when the model advertises no tiers at all.
 func qoderContextTiers(modelConfig map[string]any) []qoderTier {
 	var list []any
 	for _, key := range []string{"context_config", "contextConfig"} {
@@ -156,10 +146,6 @@ func qoderContextTiers(modelConfig map[string]any) []qoderTier {
 	return tiers
 }
 
-// estimateQoderPromptTokens is a rough prompt-size estimate. CJK characters
-// count ~1 token each and everything else ~4 chars/token: the plain chars/4
-// rule underestimates Chinese and Japanese by up to 4x, which is exactly when a
-// tier decision matters.
 func estimateQoderPromptTokens(system string, messages, tools []any) int {
 	raw, err := json.Marshal(map[string]any{
 		"system":   system,
@@ -200,9 +186,6 @@ type qoderTierSelection struct {
 	Tier qoderTier
 }
 
-// resolveQoderContextTier picks the tier for a request. It returns nil to leave
-// the payload untouched — either the model advertises no tiers, or the default
-// one already fits.
 func resolveQoderContextTier(modelConfig map[string]any, system string, messages, tools []any, preference string) *qoderTierSelection {
 	tiers := qoderContextTiers(modelConfig)
 	if len(tiers) == 0 {
@@ -251,7 +234,6 @@ func resolveQoderContextTier(modelConfig map[string]any, system string, messages
 	return &qoderTierSelection{Tier: largest}
 }
 
-// qoderTierMode normalizes the configured preference, defaulting to auto.
 func qoderTierMode(preference string) string {
 	if trimmed := strings.TrimSpace(preference); trimmed != "" {
 		return trimmed
@@ -259,8 +241,6 @@ func qoderTierMode(preference string) string {
 	return qoderTierModeAuto
 }
 
-// applyQoderContextTier writes the chosen tier into a Qoder chat payload,
-// mirroring the three places the IDE records it.
 func applyQoderContextTier(payload map[string]any, tier qoderTier) {
 	if payload == nil || tier.TokenCount == 0 {
 		return

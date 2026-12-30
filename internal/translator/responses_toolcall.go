@@ -6,10 +6,6 @@ import (
 	"fmt"
 )
 
-// emitToolCall streams one tool-call fragment. Some OpenAI-compatible providers
-// split the call id and the function name across separate chunks, so the item is
-// only announced once both halves are known — deciding earlier would irreversibly
-// announce an `exec` call as a plain function call.
 func (s *ResponsesState) emitToolCall(out *[]ResponsesEvent, tc OpenAIToolCallStream) {
 	tcIdx := 0
 	if tc.Index != nil {
@@ -172,9 +168,6 @@ func toolItemType(custom bool) string {
 	return responsesItemFunctionCall
 }
 
-// extractCustomToolInput unwraps the {"input":"..."} envelope that Chat
-// Completions uses to carry a custom tool's freeform argument. Anything that
-// does not parse, or lacks a string input, is passed through untouched.
 func extractCustomToolInput(argumentsText string) string {
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(argumentsText), &parsed); err != nil {
@@ -199,11 +192,31 @@ func toResponsesUsage(u *OpenAIUsage) *ResponsesUsage {
 		OutputTokens: u.CompletionTokens,
 		TotalTokens:  u.PromptTokens + u.CompletionTokens,
 	}
-	if cached := u.GetCachedTokens(); cached > 0 {
-		out.InputTokensDetails = &ResponsesInputDetails{CachedTokens: cached}
+	cached := u.GetCachedTokens()
+	// The write is resolved from whichever container carried it, so the
+	// Responses client sees the count the dashboard bills from.
+	creation := u.CacheCreationInputTokens
+	if n := cacheCreationTokens(u); n != nil {
+		creation = *n
+	}
+	if cached > 0 || creation != 0 {
+		details := &ResponsesInputDetails{
+			CachedTokens:               cached,
+			CacheCreation5mInputTokens: u.CacheCreation5mInputTokens,
+			CacheCreation1hInputTokens: u.CacheCreation1hInputTokens,
+		}
+		if creation != 0 {
+			details.CacheCreationTokens = creation
+			if inPrompt := cacheCreationInPrompt(u); inPrompt != nil {
+				details.CacheCreationInPrompt = inPrompt
+			}
+		}
+		out.InputTokensDetails = details
 	}
 	if reasoning := u.ReasoningTokens(); reasoning > 0 {
 		out.OutputTokensDetails = &ResponsesOutputDetails{ReasoningTokens: reasoning}
 	}
-	return out
+	// Fold the write back into the context total only at this boundary, and
+	// only when the provider said the prompt total excludes it.
+	return normalizeResponsesContextUsage(out)
 }

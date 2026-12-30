@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// withClaudeUsageServer points the fetcher at a stub and resets the per-token
-// state so tests do not see each other's cache.
 func withClaudeUsageServer(t *testing.T, handler http.HandlerFunc) *int32 {
 	t.Helper()
 	var calls int32

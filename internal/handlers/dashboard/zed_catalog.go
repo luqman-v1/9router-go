@@ -1,13 +1,5 @@
 package dashboard
 
-// Catalogue listing for the Zed provider, used by the dashboard's
-// "Available models" panel.
-//
-// Zed's catalogue lives at GET https://cloud.zed.dev/models behind a
-// short-lived LLM token, which is minted from the account token stored on
-// the connection (see internal/providers/zed.go). The panel therefore cannot
-// use the plain bearer fetch the other providers share.
-
 import (
 	"context"
 	json "encoding/json/v2"
@@ -40,14 +32,12 @@ type ZedModel struct {
 	IsLatest        bool     `json:"isLatest"`
 }
 
-// zedConnectionData is the part of a connection row the Zed catalogue needs.
 type zedConnectionData struct {
 	APIKey               string         `json:"apiKey"`
 	AccessToken          string         `json:"accessToken"`
 	ProviderSpecificData map[string]any `json:"providerSpecificData"`
 }
 
-// fetchZedCatalogModels returns the models the account may use.
 func fetchZedCatalogModels(ctx context.Context, conn *models.ProviderConnection, connData *zedConnectionData) ([]ZedModel, error) {
 	creds := providers.ZedCredentials{
 		AccessToken:    zedCatalogToken(conn, connData),
@@ -98,8 +88,6 @@ func fetchZedCatalogModels(ctx context.Context, conn *models.ProviderConnection,
 	return out, nil
 }
 
-// zedCatalogToken reads the account credential from the connection row, which
-// keeps it in the data blob rather than in a dedicated column.
 func zedCatalogToken(conn *models.ProviderConnection, connData *zedConnectionData) string {
 	if connData != nil {
 		if token := connData.AccessToken; token != "" {
@@ -127,8 +115,6 @@ func zedCatalogToken(conn *models.ProviderConnection, connData *zedConnectionDat
 	return raw.APIKey
 }
 
-// zedCatalogString reads a string field from the connection's
-// providerSpecificData block.
 func zedCatalogString(connData *zedConnectionData, key string) string {
 	if connData == nil || connData.ProviderSpecificData == nil {
 		return ""

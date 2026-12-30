@@ -1,11 +1,3 @@
-// Package aws implements the AWS protocol primitives 9router needs to speak to
-// Amazon Bedrock: Signature Version 4 request signing and AWS credential resolution.
-//
-// SigV4 is hand-rolled rather than pulled from the AWS SDK for Go because every request
-// signed here is a single POST (or GET) with a JSON body and no query string — the
-// canonicalisation cases that make SigV4 error-prone (multi-value headers, query ordering,
-// S3's single-encoded paths) never arise. The credentials resolver is where the SDK's
-// value actually lives: it is what makes `aws sso login --profile X` work.
 package aws
 
 import (
@@ -19,8 +11,6 @@ import (
 	"time"
 )
 
-// SigV4 protocol constants. These are fixed by the specification, not by any provider,
-// so they live here rather than in a registry entry.
 const (
 	sigV4Algorithm        = "AWS4-HMAC-SHA256"
 	sigV4Terminator       = "aws4_request"
@@ -39,9 +29,6 @@ type Credentials struct {
 	SessionToken    string
 }
 
-// escapeURI percent-encodes per RFC 3986, leaving only the unreserved set alone.
-// url.PathEscape is not enough on its own: it does not escape !'()* , all of which AWS
-// escapes.
 func escapeURI(value string) string {
 	const upperhex = "0123456789ABCDEF"
 	var b strings.Builder
@@ -66,7 +53,6 @@ func isURIUnreserved(c byte) bool {
 		c == '-' || c == '_' || c == '.' || c == '~'
 }
 
-// sha256Hex returns the lowercase hex SHA-256 of s.
 func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
@@ -78,10 +64,6 @@ func hmacSHA256(key []byte, data string) []byte {
 	return mac.Sum(nil)
 }
 
-// canonicalPath builds the canonical URI. Every service except S3 expects each path
-// segment escaped a second time, so a Bedrock model id that reaches the wire as
-// "...v1%3A0" is signed as "...v1%253A0". Getting this wrong is the single most common
-// cause of a Bedrock SignatureDoesNotMatch.
 func canonicalPath(pathname string, singleEncodePath bool) string {
 	if singleEncodePath {
 		if pathname == "" {
@@ -117,16 +99,24 @@ type SignOptions struct {
 	SingleEncodePath bool
 }
 
-// canonicalHeaders builds the canonical headers block plus the matching SignedHeaders
-// list. Names are lowercased, values trimmed with internal whitespace runs collapsed,
-// and both sorted by name.
 func canonicalHeaders(headers map[string]string) (canonical string, signed string) {
+	rawNames := make([]string, 0, len(headers))
+	for name := range headers {
+		rawNames = append(rawNames, name)
+	}
+	sort.Strings(rawNames)
+
 	names := make([]string, 0, len(headers))
 	values := make(map[string]string, len(headers))
-	for name, value := range headers {
+	for _, name := range rawNames {
 		lower := strings.ToLower(name)
-		names = append(names, lower)
-		values[lower] = strings.Join(strings.Fields(value), " ")
+		norm := strings.Join(strings.Fields(headers[name]), " ")
+		if existing, seen := values[lower]; seen {
+			values[lower] = existing + "," + norm
+		} else {
+			names = append(names, lower)
+			values[lower] = norm
+		}
 	}
 	sort.Strings(names)
 
@@ -194,6 +184,12 @@ func signRequestAt(opts SignOptions, now time.Time) (map[string]string, error) {
 
 	headersToSign := make(map[string]string, len(opts.Headers)+3)
 	for name, value := range opts.Headers {
+		if strings.EqualFold(name, "host") ||
+			strings.EqualFold(name, dateHeader) ||
+			strings.EqualFold(name, authorizationHeader) ||
+			(opts.Credentials.SessionToken != "" && strings.EqualFold(name, securityTokenHeader)) {
+			continue
+		}
 		headersToSign[name] = value
 	}
 	headersToSign["host"] = parsed.Host
@@ -240,15 +236,18 @@ func signRequestAt(opts SignOptions, now time.Time) (map[string]string, error) {
 func RedactSignedHeaders(headers map[string]string) map[string]string {
 	redacted := make(map[string]string, len(headers))
 	for name, value := range headers {
-		redacted[name] = value
-	}
-	if auth, ok := redacted[authorizationHeader]; ok {
-		if idx := strings.Index(auth, "Signature="); idx >= 0 {
-			redacted[authorizationHeader] = auth[:idx] + "Signature=<redacted>"
+		switch {
+		case strings.EqualFold(name, authorizationHeader):
+			if idx := strings.Index(value, "Signature="); idx >= 0 {
+				redacted[name] = value[:idx] + "Signature=<redacted>"
+			} else {
+				redacted[name] = value
+			}
+		case strings.EqualFold(name, securityTokenHeader):
+			redacted[name] = "<redacted>"
+		default:
+			redacted[name] = value
 		}
-	}
-	if _, ok := redacted[securityTokenHeader]; ok {
-		redacted[securityTokenHeader] = "<redacted>"
 	}
 	return redacted
 }

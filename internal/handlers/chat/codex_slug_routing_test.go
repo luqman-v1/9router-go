@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"testing"
 )
 
@@ -49,9 +50,9 @@ func TestCodexOnlyModelSlug(t *testing.T) {
 // static-catalog path (nil Repo) keeps working.
 func TestResolveModel_BareCodexSlugWithoutRepo(t *testing.T) {
 	h := &ChatHandler{}
-	for _, model := range []string{"gpt-5.6-terra", "gpt-6-astra", "gpt-daybreak-blue-latest", "gpt-reserve"} {
+	for _, model := range []string{"gpt-5.6-terra", "gpt-6-astra", "gpt-6.3-astra", "gpt-reserve"} {
 		t.Run(model, func(t *testing.T) {
-			info, err := h.resolveModel(model)
+			info, err := h.resolveModel(context.Background(), model)
 			if err != nil {
 				t.Fatalf("resolveModel(%q) error = %v, want a codex resolution", model, err)
 			}

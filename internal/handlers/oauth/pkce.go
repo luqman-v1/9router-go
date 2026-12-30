@@ -43,6 +43,20 @@ type pkceConfig struct {
 	connPrefix     string
 	display        string
 	emailFromIDTok bool
+	// dynamicClient marks the SIWC flow (chatgpt): the authorize step runs
+	// with the issued client id an earlier sign-in stored, and the token
+	// exchange must carry that id rather than the authorize placeholder.
+	dynamicClient bool
+	// hintAuth carries authorize params that only apply to a fresh dynamic
+	// registration (chatgpt's agent_name_hint); they are dropped once the
+	// account already knows the issued client.
+	hintAuth map[string]string
+	// sendNonce mints a nonce per attempt so the returned id_token is bound
+	// to this login.
+	sendNonce bool
+	// exchangeResource rides the token exchange; the plan quota is scoped
+	// to that resource.
+	exchangeResource string
 }
 
 var pkceProviders = map[string]*pkceConfig{
@@ -101,6 +115,27 @@ var pkceProviders = map[string]*pkceConfig{
 		connPrefix:   "gl-",
 		display:      "GitLab",
 	},
+	// ChatGPT (plan) — "Sign in with ChatGPT" (SIWC). The client is
+	// registered dynamically: authorize with the placeholder client id,
+	// and OpenAI issues this host's real one (oaiapp_…) on the callback.
+	// Verified against auth.openai.com: the authorize step rejects a
+	// dashboard-derived redirect_uri, so the callback is the fixed loopback
+	// URI on 127.0.0.1:1456 (chatgpt_proxy.go), exactly like codex.
+	"chatgpt": {
+		providers:        []string{"chatgpt"},
+		clientID:         chatgptPlaceholderID,
+		authorizeURL:     chatgptIssuer + "/api/accounts/authorize",
+		tokenURL:         chatgptIssuer + "/api/accounts/oauth/token",
+		scope:            "openid profile email offline_access resource.invoke " + chatgptPlanScope,
+		hintAuth:         map[string]string{"agent_name_hint": chatgptAgentNameHint},
+		sendNonce:        true,
+		exchangeResource: "https://api.openai.com/v1",
+		dynamicClient:    true,
+		connPrefix:       "cgt-",
+		display:          "ChatGPT (plan)",
+		fixedRedirectURI: chatgptRedirectURI,
+		fixedPort:        chatgptFixedPort,
+	},
 }
 
 func pkceLookup(provider string) *pkceConfig {
@@ -110,13 +145,11 @@ func pkceLookup(provider string) *pkceConfig {
 	return nil
 }
 
-// HandlePKCEAuthorize returns the authorization URL + PKCE challenge for a provider.
-// GET /api/oauth/pkce/authorize?provider=claude|codex|xai|gitlab&redirect_uri=...&state=...
 func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
 	cfg := pkceLookup(provider)
 	if cfg == nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unsupported provider (want claude|codex|xai|gitlab)")
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unsupported provider (want claude|codex|xai|gitlab|chatgpt)")
 		return
 	}
 	redirectURI := callbackRedirectURIFor(cfg, r)
@@ -127,14 +160,45 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 	verifier := pkceVerifier()
 	challenge := sha256Base64(verifier)
 
+	// ChatGPT (SIWC): authorize with the issued client id this host already
+	// owns when one is retained, so a returning sign-in reuses that
+	// registration instead of minting another one.
+	clientID := cfg.clientID
+	nonce := ""
+	if cfg.dynamicClient {
+		if retained := chatgptIssuedClientID(r.URL.Query().Get("clientId")); retained != "" {
+			clientID = retained
+		} else if retained := retainedChatGptClientID(h); retained != "" {
+			clientID = retained
+		}
+	}
+	if cfg.sendNonce {
+		nonce = chatgptNonce()
+	}
+
 	params := url.Values{
 		"response_type":         {"code"},
-		"client_id":             {cfg.clientID},
+		"client_id":             {clientID},
 		"redirect_uri":          {redirectURI},
 		"scope":                 {cfg.scope},
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
 		"state":                 {state},
+	}
+	if nonce != "" {
+		params.Set("nonce", nonce)
+	}
+	// The registration hint and the resource only apply while the placeholder
+	// client id is in play: a retained registration ignores both.
+	if cfg.dynamicClient {
+		if clientID == cfg.clientID {
+			for k, v := range cfg.hintAuth {
+				params.Set(k, v)
+			}
+		}
+		if cfg.exchangeResource != "" {
+			params.Set("resource", cfg.exchangeResource)
+		}
 	}
 	// GitLab: allow self-hosted base + user OAuth app credentials.
 	authorizeURL, tokenURL := cfg.authorizeURL, cfg.tokenURL
@@ -173,10 +237,10 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 		"redirectUri":   redirectURI,
 		"flowType":      "authorization_code_pkce",
 		"provider":      provider,
+		"nonce":         nonce,
 	})
 }
 
-// pkceExchangeBody is the JSON payload accepted by POST /api/oauth/pkce/exchange.
 type pkceExchangeBody struct {
 	Provider     string `json:"provider"`
 	Code         string `json:"code"`
@@ -188,12 +252,11 @@ type pkceExchangeBody struct {
 	BaseURL      string `json:"baseUrl"`
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret"`
+	// Nonce binds the returned id_token to the attempt that started it
+	// (chatgpt SIWC only; empty for every other provider).
+	Nonce string `json:"nonce"`
 }
 
-// pkceExchange is one resolved authorization_code exchange. Resolving it once
-// keeps the HTTP handler and the Codex loopback proxy — which receives the
-// callback on a separate listener and has no dashboard request to parse — on
-// exactly one exchange code path.
 type pkceExchange struct {
 	cfg          *pkceConfig
 	provider     string
@@ -206,28 +269,36 @@ type pkceExchange struct {
 	clientSecret string
 	tokenURL     string
 	base         string // self-hosted GitLab base, "" for hosted providers
+	// nonce is the SIWC attempt nonce the returned id_token must repeat.
+	nonce string
 }
 
-// pkceTokens is the token endpoint's response, normalized across providers.
 type pkceTokens struct {
 	AccessToken  string
 	RefreshToken string
 	ExpiresIn    int
 	Scope        string
 	IDToken      string
+	// EarliestRefreshAt is OpenAI's SIWC gate: the epoch (or RFC3339)
+	// timestamp before which this grant must not be refreshed. Stored
+	// verbatim so the refresher compares it against its own clock.
+	EarliestRefreshAt any
 }
 
-// pkceExchangeResult reports a completed exchange to HTTP and proxy callers.
 type pkceExchangeResult struct {
 	ConnectionID string
 	Name         string
 	Email        string
 }
 
-// exchangeError carries the HTTP status a failed exchange step surfaces as.
 type exchangeError struct {
 	status  int
 	message string
+	// code is the OAuth error code the token endpoint answered with, when
+	// the body carries one. A spent authorization code (invalid_grant) is
+	// the one failure the SIWC loopback proxy can retry once, because the
+	// registration it just minted stays valid.
+	code string
 }
 
 func (e *exchangeError) Error() string { return e.message }
@@ -236,9 +307,6 @@ func exchangeFail(status int, format string, args ...any) *exchangeError {
 	return &exchangeError{status: status, message: fmt.Sprintf(format, args...)}
 }
 
-// resolvePKCEExchange validates the request and fills in the provider's
-// endpoints. The only network I/O is xAI's OIDC discovery; everything else is
-// pure validation so a bad request never reaches the token endpoint.
 func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange, *exchangeError) {
 	cfg := pkceLookup(body.Provider)
 	if cfg == nil {
@@ -282,12 +350,22 @@ func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange,
 			ex.tokenURL = disc.tokenURL
 		}
 	}
+	if body.Provider == "chatgpt" {
+		// The exchange must carry the client id OpenAI issued on the
+		// callback; the authorize placeholder is not a credential. Without
+		// it the grant is rejected, so an exchange that never received one
+		// fails here rather than burning the one-time code.
+		issued := chatgptIssuedClientID(body.ClientID)
+		if issued == "" {
+			return nil, exchangeFail(http.StatusBadRequest,
+				"ChatGPT did not return an issued client id; start sign-in again")
+		}
+		ex.clientID = issued
+		ex.nonce = strings.TrimSpace(body.Nonce)
+	}
 	return ex, nil
 }
 
-// requestToken swaps the authorization code for tokens. Providers differ only
-// in request encoding (Claude uses a JSON body, everyone else form-encoded)
-// and in whether state rides along.
 func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchangeError) {
 	var tokenReq *http.Request
 	var err error
@@ -303,11 +381,11 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 			payload["state"] = ex.state
 		}
 		raw, _ := json.Marshal(payload)
-		if tokenReq, err = http.NewRequestWithContext(ctx, http.MethodPost, ex.tokenURL, bytes.NewReader(raw)); err != nil {
+		if tokenReq, err = handlerutil.NewOutboundRequest(ctx, http.MethodPost, ex.tokenURL, bytes.NewReader(raw)); err != nil {
 			return nil, exchangeFail(http.StatusInternalServerError, "create token request failed")
 		}
 		tokenReq.Header.Set("Content-Type", "application/json")
-	} else { // codex / xai / gitlab: form body
+	} else { // codex / xai / gitlab / chatgpt: form body
 		form := url.Values{
 			"grant_type":    {"authorization_code"},
 			"client_id":     {ex.clientID},
@@ -315,10 +393,15 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 			"redirect_uri":  {ex.redirectURI},
 			"code_verifier": {ex.codeVerifier},
 		}
+		if ex.cfg.exchangeResource != "" {
+			// SIWC: the plan quota is scoped to the resource; an exchange
+			// without it mints a token the Responses endpoint refuses.
+			form.Set("resource", ex.cfg.exchangeResource)
+		}
 		if ex.clientSecret != "" {
 			form.Set("client_secret", ex.clientSecret)
 		}
-		if tokenReq, err = http.NewRequestWithContext(ctx, http.MethodPost, ex.tokenURL, strings.NewReader(form.Encode())); err != nil {
+		if tokenReq, err = handlerutil.NewOutboundRequest(ctx, http.MethodPost, ex.tokenURL, strings.NewReader(form.Encode())); err != nil {
 			return nil, exchangeFail(http.StatusInternalServerError, "create token request failed")
 		}
 		tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -328,23 +411,27 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 	client := &http.Client{Timeout: 15 * time.Second}
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
-		return nil, exchangeFail(http.StatusBadGateway, "token exchange failed: %v", err)
+		return nil, exchangeFail(http.StatusBadGateway, "token exchange to %s failed: %v", ex.tokenURL, err)
 	}
 	defer tokenResp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 1<<20))
+	respBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, pkceTokenErrorBodyCap+1))
 	if err != nil {
 		return nil, exchangeFail(http.StatusBadGateway, "failed to read token response")
 	}
 	if tokenResp.StatusCode != http.StatusOK {
 		log.Warn("oauth", "pkce token exchange non-200", "provider", ex.provider, "status", tokenResp.StatusCode, "bytes", len(respBody))
-		return nil, exchangeFail(http.StatusBadGateway, "token exchange returned status %d: %s", tokenResp.StatusCode, string(respBody))
+		fail := exchangeFail(http.StatusBadGateway, "token exchange returned status %d: %s",
+			tokenResp.StatusCode, pkceTokenErrorMessage(ex.tokenURL, respBody))
+		fail.code = oauthErrorCode(respBody)
+		return nil, fail
 	}
 	var wire struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int    `json:"expires_in"`
-		Scope        string `json:"scope"`
-		IDToken      string `json:"id_token"`
+		AccessToken       string  `json:"access_token"`
+		RefreshToken      string  `json:"refresh_token"`
+		ExpiresIn         int     `json:"expires_in"`
+		Scope             string  `json:"scope"`
+		IDToken           string  `json:"id_token"`
+		EarliestRefreshAt float64 `json:"earliest_refresh_at"`
 	}
 	if err := json.Unmarshal(respBody, &wire); err != nil {
 		return nil, exchangeFail(http.StatusBadGateway, "failed to decode token response")
@@ -352,20 +439,72 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 	if wire.AccessToken == "" {
 		return nil, exchangeFail(http.StatusBadGateway, "missing access_token in token response")
 	}
+	var earliest any
+	if wire.EarliestRefreshAt > 0 {
+		earliest = wire.EarliestRefreshAt
+	}
 	return &pkceTokens{
-		AccessToken:  wire.AccessToken,
-		RefreshToken: wire.RefreshToken,
-		ExpiresIn:    wire.ExpiresIn,
-		Scope:        wire.Scope,
-		IDToken:      wire.IDToken,
+		AccessToken:       wire.AccessToken,
+		RefreshToken:      wire.RefreshToken,
+		ExpiresIn:         wire.ExpiresIn,
+		Scope:             wire.Scope,
+		IDToken:           wire.IDToken,
+		EarliestRefreshAt: earliest,
 	}, nil
 }
 
-// buildConnectionData maps tokens plus provider-specific claims onto the
-// connection's stored data blob. Codex additionally keeps the ChatGPT account
-// id and plan from the id_token: the codex endpoint rejects requests that do
-// not carry chatgpt-account-id, and plan type drives quota routing.
-func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTokens) (map[string]any, string) {
+const pkceTokenErrorBodyCap = 8 << 10
+
+func pkceTokenErrorMessage(tokenURL string, body []byte) string {
+	if len(body) > pkceTokenErrorBodyCap {
+		body = body[:pkceTokenErrorBodyCap]
+	}
+	var wire struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+		Message     string `json:"message"`
+	}
+	if json.Unmarshal(body, &wire) == nil {
+		if detail := firstNonEmpty(wire.Description, wire.Message); detail != "" {
+			if wire.Error != "" && wire.Error != detail {
+				return fmt.Sprintf("%s (%s)", truncateForErrorMessage(detail), wire.Error)
+			}
+			return truncateForErrorMessage(detail)
+		}
+		if wire.Error != "" {
+			return truncateForErrorMessage(wire.Error)
+		}
+	}
+	host := tokenURL
+	if u, err := url.Parse(tokenURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return fmt.Sprintf("non-JSON body from %s: a proxy or CDN between this host and the provider failed the request — check this host's egress proxy", host)
+}
+
+func truncateForErrorMessage(msg string) string {
+	msg = strings.Join(strings.Fields(msg), " ")
+	if len(msg) > 300 {
+		return msg[:300]
+	}
+	return msg
+}
+
+func oauthErrorCode(body []byte) string {
+	if len(body) > pkceTokenErrorBodyCap {
+		body = body[:pkceTokenErrorBodyCap]
+	}
+	var wire struct {
+		Error     string `json:"error"`
+		ErrorCode string `json:"error_code"`
+	}
+	if json.Unmarshal(body, &wire) != nil {
+		return ""
+	}
+	return firstNonEmpty(wire.Error, wire.ErrorCode)
+}
+
+func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTokens) (map[string]any, string, *exchangeError) {
 	email, extra := "", map[string]any{}
 	if ex.cfg.emailFromIDTok {
 		info := codexAccountInfo(tokens.IDToken)
@@ -395,6 +534,25 @@ func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTok
 			extra["gitlabBaseUrl"] = ex.base
 		}
 	}
+	if ex.cfg.dynamicClient { // ChatGPT (SIWC)
+		subject, verifiedEmail, err := chatgptVerifyIdentity(tokens.IDToken, ex.clientID, ex.nonce)
+		if err != nil {
+			return nil, "", exchangeFail(http.StatusBadGateway, "%s", err.Error())
+		}
+		email = firstNonEmpty(verifiedEmail, extractEmailFromJWT(tokens.IDToken))
+		if tokens.IDToken != "" {
+			extra["idToken"] = tokens.IDToken
+		}
+		scopes := chatgptScopes(tokens.Scope)
+		extra["providerSpecificData"] = map[string]any{
+			"issuer":            chatgptIssuer,
+			"subject":           subject,
+			"clientId":          ex.clientID,
+			"scopes":            scopes,
+			"earliestRefreshAt": tokens.EarliestRefreshAt,
+			"planScopeGranted":  chatgptHasPlanScope(scopes),
+		}
+	}
 
 	dataMap := map[string]any{"apiKey": tokens.AccessToken, "accessToken": tokens.AccessToken}
 	if tokens.RefreshToken != "" {
@@ -409,13 +567,9 @@ func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTok
 	if tokens.ExpiresIn > 0 {
 		dataMap["expiresAt"] = time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 	}
-	return dataMap, email
+	return dataMap, email, nil
 }
 
-// validateCodexConnectionData fails a codex login whose id_token carried no
-// ChatGPT account id. The codex backend rejects every request without the
-// chatgpt-account-id header, so persisting such a connection would authorize
-// a login that can never complete a single call.
 func validateCodexConnectionData(provider string, dataMap map[string]any) *exchangeError {
 	if provider != "codex" {
 		return nil
@@ -427,40 +581,36 @@ func validateCodexConnectionData(provider string, dataMap map[string]any) *excha
 	return nil
 }
 
-// completePKCEExchange runs the token swap and persists the resulting
-// connection, returning the outcome shared by the HTTP and proxy paths.
 func (h *OAuthHandler) completePKCEExchange(ctx context.Context, ex *pkceExchange) (pkceExchangeResult, *exchangeError) {
 	tokens, fail := ex.requestToken(ctx)
 	if fail != nil {
 		return pkceExchangeResult{}, fail
 	}
-	dataMap, email := ex.buildConnectionData(ctx, tokens)
+	dataMap, email, idFail := ex.buildConnectionData(ctx, tokens)
+	if idFail != nil {
+		return pkceExchangeResult{}, idFail
+	}
 	if fail := validateCodexConnectionData(ex.provider, dataMap); fail != nil {
 		return pkceExchangeResult{}, fail
 	}
 	connName := connectionDisplayName(ex.provider, ex.name, email, ex.cfg.display)
 	connID := ex.cfg.connPrefix + shortHash(tokens.AccessToken)
-	if err := h.persistConnection(connID, ex.provider, connName, dataMap, tokens.RefreshToken); err != nil {
+	if err := h.persistConnection(ctx, connID, ex.provider, connName, dataMap, tokens.RefreshToken); err != nil {
 		return pkceExchangeResult{}, exchangeFail(http.StatusInternalServerError, "failed to save connection: %v", err)
 	}
 	return pkceExchangeResult{ConnectionID: connID, Name: connName, Email: email}, nil
 }
 
-// persistConnection upserts a connection row, keeping the stored refresh token
-// when the provider's response omitted one (Codex only rotates it on the
-// first exchange).
-func (h *OAuthHandler) persistConnection(connID, provider, connName string, dataMap map[string]any, refreshToken string) error {
-	if h.Repo == nil || h.Repo.RawDB() == nil {
+func (h *OAuthHandler) persistConnection(ctx context.Context, connID, provider, connName string, dataMap map[string]any, refreshToken string) error {
+	if h.Repo == nil {
 		return nil
 	}
-	if refreshToken == "" {
-		var existing string
-		if err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing); err == nil && existing != "" {
-			var old map[string]any
-			if jerr := json.Unmarshal([]byte(existing), &old); jerr == nil {
-				if rt, ok := old["refreshToken"].(string); ok && rt != "" {
-					dataMap["refreshToken"] = rt
-				}
+	existing, _ := h.Repo.GetProviderConnectionByID(connID)
+	if refreshToken == "" && existing != nil {
+		var old map[string]any
+		if jerr := json.Unmarshal([]byte(existing.Data), &old); jerr == nil {
+			if rt, ok := old["refreshToken"].(string); ok && rt != "" {
+				dataMap["refreshToken"] = rt
 			}
 		}
 	}
@@ -468,28 +618,13 @@ func (h *OAuthHandler) persistConnection(connID, provider, connName string, data
 	if err != nil {
 		return fmt.Errorf("marshal connection data: %w", err)
 	}
-	now := currentTimestamp()
-	var existing string
-	if err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing); err == nil && existing != "" {
-		_, err = h.Repo.RawDB().Exec(
-			"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-			connName, string(dataBytes), now, connID,
-		)
-	} else {
-		priority := 1
-		if h.Repo != nil {
-			priority = h.Repo.ResolveDefaultPriority(provider)
-		}
-		_, err = h.Repo.RawDB().Exec(
-			"INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, ?, 1, ?, ?, ?)",
-			connID, provider, connName, priority, string(dataBytes), now, now,
-		)
+	if existing != nil {
+		return h.Repo.ReplaceProviderConnectionPayload(ctx, connID, connName, string(dataBytes))
 	}
-	return err
+	priority := h.Repo.ResolveDefaultPriority(ctx, provider)
+	return h.Repo.CreateProviderConnectionFull(ctx, connID, provider, "oauth", connName, &priority, string(dataBytes))
 }
 
-// HandlePKCEExchange exchanges the authorization code and stores the connection.
-// POST /api/oauth/pkce/exchange
 func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request) {
 	var body pkceExchangeBody
 	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
@@ -511,7 +646,6 @@ func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// pkceVerifier generates a PKCE code verifier (unreserved chars only).
 func pkceVerifier() string {
 	b := make([]byte, 48)
 	if _, err := rand.Read(b); err != nil {
@@ -522,7 +656,6 @@ func pkceVerifier() string {
 
 type oidcEndpoints struct{ authorizeURL, tokenURL string }
 
-// discoverOIDCEndpoints fetches OIDC discovery, falling back to static config.
 func discoverOIDCEndpoints(issuer string) (oidcEndpoints, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration")
@@ -547,9 +680,8 @@ func discoverOIDCEndpoints(issuer string) (oidcEndpoints, error) {
 	return oidcEndpoints{doc.AuthorizationEndpoint, doc.TokenEndpoint}, nil
 }
 
-// fetchOAuthUserInfo GETs a bearer-authenticated userinfo endpoint.
 func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string) (map[string]any, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURL, nil)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, userInfoURL, nil)
 	if err != nil {
 		return nil, err
 	}

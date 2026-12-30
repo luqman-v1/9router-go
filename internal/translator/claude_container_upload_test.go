@@ -91,9 +91,6 @@ func TestSanitizeClaudePassthrough_DropsGenuinelyEmptyTurns(t *testing.T) {
 	}
 }
 
-// claudeMessagesOf decodes the messages array of a Claude request body, failing
-// the test rather than handing back a nil slice a length check could not tell
-// apart from a genuinely empty conversation.
 func claudeMessagesOf(t *testing.T, body []byte) []map[string]any {
 	t.Helper()
 	var req struct {
@@ -105,8 +102,6 @@ func claudeMessagesOf(t *testing.T, body []byte) []map[string]any {
 	return req.Messages
 }
 
-// contentBlocksOf reads a message's content as a list, tolerating the bare
-// content-block object some clients send in place of the array.
 func contentBlocksOf(t *testing.T, content any) []any {
 	t.Helper()
 	switch c := content.(type) {

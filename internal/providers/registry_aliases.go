@@ -8,6 +8,8 @@ package providers
 // This is the display/routing prefix used by /v1/models; ProviderAliasMap below
 // stays the alias -> canonical id table used when resolving incoming model ids.
 var RegistryAliases = map[string]string{
+	"agy-acp":           "agcpy",
+	"opencode-acp":      "ocacp",
 	"antigravity":       "ag",
 	"api-airforce":      "af",
 	"assemblyai":        "aai",
@@ -27,8 +29,11 @@ var RegistryAliases = map[string]string{
 	"cloudflare-ai":     "cf",
 	"codebuddy-cn":      "cbcn",
 	"codebuddy-intl":    "cbai",
+	"workbuddy":         "wb",
+	"chatgpt":           "cgt",
 	"codex":             "cx",
 	"commandcode":       "cmc",
+	"commandcode-go":    "cmc-go",
 	"commandcode-goat":  "cmc-goat",
 	"cursor":            "cu",
 	"deepgram":          "dg",
@@ -43,6 +48,7 @@ var RegistryAliases = map[string]string{
 	"free-pi":           "fp",
 	"gemini-cli":        "gc",
 	"gemini-web":        "gweb",
+	"google-ai-plan":    "gaip",
 	"github":            "gh",
 	"google-pse":        "gpse",
 	"grok-cli":          "gcli",
@@ -76,6 +82,7 @@ var RegistryAliases = map[string]string{
 	"poolside":            "ps",
 	"qoder":               "qd",
 	"qoder-cn":            "qdcn",
+	"qoder-team":          "qdteam",
 	"runwayml":            "runway",
 	"sambanova":           "samba",
 	"stability-ai":        "stability",

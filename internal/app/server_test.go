@@ -13,11 +13,6 @@ import (
 	"go.uber.org/fx"
 )
 
-// newTestServer boots ServerModule the way production does — through fx, so
-// the assertions cover the struct ProvideServer actually builds, not a
-// hand-rolled copy of it — then hands back the *http.Server without letting
-// the fx hooks run. Starting them would bind the port and start the updater
-// and catalog-sync loops, none of which this test needs.
 func newTestServer(t *testing.T, handler http.Handler) *http.Server {
 	t.Helper()
 	// This boots the real DatabaseModule, so it claims the process-wide

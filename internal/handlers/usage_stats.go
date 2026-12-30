@@ -5,18 +5,13 @@ import (
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/usagetracker"
-	"database/sql"
 	json "encoding/json/v2"
-	"errors"
-	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// usagePeriod is the window /api/usage/stats aggregates over.
 type usagePeriod struct {
 	// daily reports whether the window is aggregated from usageDaily rows. The
 	// two sub-day windows instead scan raw usageHistory, because a daily rollup
@@ -34,17 +29,8 @@ type usagePeriod struct {
 	shape windowShape
 }
 
-// allUsageDays bounds an unbounded period. usageDaily holds one row per calendar
-// day, so this covers every window this build can have written while keeping a
-// query parameter from asking for an unbounded scan.
 const allUsageDays = 3650
 
-// resolveUsagePeriod maps the ?period parameter onto a window. The named
-// shortcuts cover the dashboard presets; the <n>d and <n>h forms let a client ask
-// for a window that is not one of them.
-//
-// A zero day count means "unbounded", which only the explicit `all` shortcut
-// produces: a user-supplied 0 would otherwise silently read as the floor.
 func resolveUsagePeriod(raw string, now time.Time) usagePeriod {
 	if raw == "" {
 		raw = "today"
@@ -56,6 +42,13 @@ func resolveUsagePeriod(raw string, now time.Time) usagePeriod {
 		return usagePeriod{since: day, shape: anchoredShape(day)}
 	case "24h":
 		return usagePeriod{since: now.Add(-24 * time.Hour), shape: slidingShape(24 * time.Hour)}
+	case "month":
+		// Month-to-date: the window opens at local midnight on the 1st, so it
+		// answers "this calendar month" and stays distinguishable from 30d. Raw
+		// history rather than the daily rollup, because the window includes
+		// today and the rollup cannot express the part of a day.
+		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		return usagePeriod{since: monthStart, shape: anchoredShape(monthStart)}
 	case "all":
 		return usagePeriod{daily: true, days: allUsageDays}
 	}
@@ -74,8 +67,6 @@ func resolveUsagePeriod(raw string, now time.Time) usagePeriod {
 	return usagePeriod{daily: true, days: 7}
 }
 
-// usagePeriodCount parses the "<n><unit>" shorthand, accepting only a positive
-// count with no sign or decimal part.
 func usagePeriodCount(raw, unit string) (int, bool) {
 	digits, ok := strings.CutSuffix(raw, unit)
 	if !ok || digits == "" {
@@ -189,15 +180,6 @@ func maskAPIKeyForStats(key string) string {
 	return handlerutil.MaskAPIKey(trimmed)
 }
 
-// usageStatsViews names the breakdowns a caller wants built. The Overview's
-// breakdown table renders exactly one at a time (model, provider, account, API
-// key or endpoint), but the handler used to build all five on every read: on a
-// ledger with 411 models the payload measured 415 KB, and the dashboard polls
-// it every five seconds — 29 MB a minute of mostly-unrendered JSON.
-//
-// A caller that omits ?views= still gets every breakdown, so nothing that
-// exists today changes shape. The dashboard asks for the one it draws plus
-// byProvider, which the totals are summed from.
 type usageStatsViews struct {
 	provider bool
 	model    bool
@@ -206,14 +188,8 @@ type usageStatsViews struct {
 	endpoint bool
 }
 
-// allUsageStatsViews is the default: no ?views= parameter means "everything".
 var allUsageStatsViews = usageStatsViews{provider: true, model: true, account: true, apiKey: true, endpoint: true}
 
-// parseUsageStatsViews reads the comma-separated ?views= list. An empty value
-// keeps the default. Unknown names are ignored rather than rejected: the
-// endpoint is a display feed, and a typo should cost a missing table, not a
-// failed read. byProvider is always built because the totals are summed from
-// it, so asking for it is redundant but harmless.
 func parseUsageStatsViews(raw string) usageStatsViews {
 	if strings.TrimSpace(raw) == "" {
 		return allUsageStatsViews
@@ -261,53 +237,7 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			ErrorProvider:  activeState.ErrorProvider,
 		}
 
-		// Load connection mapping for friendly account names
-		connMap := make(map[string]string)
-		if conns, err := repo.GetProviderConnections("", true); err == nil {
-			for _, c := range conns {
-				name := c.ID
-				if c.Name != nil && *c.Name != "" {
-					name = *c.Name
-				} else if c.Email != nil && *c.Email != "" {
-					name = *c.Email
-				}
-				connMap[c.ID] = name
-			}
-		}
-
-		// Load provider nodes for custom reverse-proxy display names
-		nodeNameMap := make(map[string]string)
-		if nodes, err := repo.GetProviderNodes(); err == nil {
-			for _, n := range nodes {
-				if n.ID != "" && n.Name != nil && *n.Name != "" {
-					nodeNameMap[n.ID] = *n.Name
-				}
-			}
-		}
-
-		// Friendly names for the API-key breakdown. The stored value is not
-		// uniform across the shared database: rows this build writes keep only
-		// the masked key, while rows the Next.js dashboard wrote keep the full
-		// one. Index both forms so a stored row resolves either way.
-		keyNames := make(map[string]string)
-		if keys, err := repo.GetApiKeys(); err == nil {
-			for _, k := range keys {
-				if k.Name == nil || *k.Name == "" {
-					continue
-				}
-				trimmed := strings.TrimSpace(k.Key)
-				if trimmed != "" {
-					keyNames[trimmed] = *k.Name
-					if m := maskAPIKeyForStats(trimmed); m != "" {
-						keyNames[m] = *k.Name
-					}
-				}
-				keyNames[k.Key] = *k.Name
-				if m := maskAPIKeyForStats(k.Key); m != "" {
-					keyNames[m] = *k.Name
-				}
-			}
-		}
+		connMap, nodeNameMap, keyNames := loadUsageStatsNames(repo)
 
 		// addAPIKeyUsage folds one request into the byApiKey bucket. The bucket is
 		// keyed by the stored key value, not by a freshly derived display mask:
@@ -516,6 +446,13 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 					}
 				}
 			}
+
+			// Daily windows count errors the way the raw branch does: the fold
+			// above put each day's per-provider errors into the buckets, so the
+			// total is their sum.
+			for _, p := range resp.ByProvider {
+				resp.TotalErrors += p.Errors
+			}
 		} else {
 			// Sub-day windows read raw history: a daily rollup cannot express
 			// "since 14:00 yesterday".
@@ -561,19 +498,7 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 		}
 
 		// Calculate total aggregates from byProvider
-		successfulRequests := 0
-		for _, p := range resp.ByProvider {
-			successfulRequests += p.Requests
-			resp.TotalPromptTokens += p.PromptTokens
-			resp.TotalCompletionTokens += p.CompletionTokens
-			resp.TotalCachedTokens += p.CachedTokens
-			resp.TotalCost += p.Cost
-		}
-		resp.TotalRequests = successfulRequests + resp.TotalErrors
-		if resp.TotalRequests > 0 {
-			rate := math.Round(float64(successfulRequests)/float64(resp.TotalRequests)*1000) / 10
-			resp.SuccessRate = &rate
-		}
+		applyUsageStatsTotals(&resp)
 
 		// Build recent requests list (20 deduped from usageHistory)
 		recentHistory, err := repo.GetRecentUsageHistory(60)
@@ -621,203 +546,4 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 
 		handlerutil.WriteJSON(w, http.StatusOK, resp)
 	}
-}
-
-// detailListItem is one collapsed Details-tab row.
-type detailListItem struct {
-	ID           string           `json:"id"`
-	Timestamp    string           `json:"timestamp"`
-	Provider     string           `json:"provider"`
-	Model        string           `json:"model"`
-	ConnectionID string           `json:"connectionId,omitempty"`
-	Status       string           `json:"status"`
-	Latency      map[string]int64 `json:"latency"`
-	Tokens       map[string]any   `json:"tokens"`
-	Account      string           `json:"account,omitempty"`
-	Cost         float64          `json:"cost,omitempty"`
-	Combo        string           `json:"combo,omitempty"`
-	Protocol     string           `json:"protocol,omitempty"`
-	LoopWarning  string           `json:"loopWarning,omitempty"`
-}
-
-// HandleRequestDetails returns paged request detail objects for the Details tab.
-//
-// Only the values the table renders travel in the list. The request messages and
-// response body stay in the database until /api/usage/request-detail/{id} is
-// called for the row a user opens, which turns a 400 KB page into a 4 KB one.
-func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		limit := 50
-		offset := 0
-		if lStr := r.URL.Query().Get("limit"); lStr != "" {
-			if parsed, err := strconv.Atoi(lStr); err == nil && parsed > 0 && parsed <= 100 {
-				limit = parsed
-			}
-		}
-		if oStr := r.URL.Query().Get("offset"); oStr != "" {
-			if parsed, err := strconv.Atoi(oStr); err == nil && parsed >= 0 {
-				offset = parsed
-			}
-		}
-
-		rows, total, err := repo.GetRequestDetailsPaged(r.Context(), limit, offset, detailsSince(r.URL.Query().Get("period"), time.Now()))
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-
-		details := make([]detailListItem, 0, len(rows))
-		for _, row := range rows {
-			details = append(details, newDetailListItem(row))
-		}
-
-		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-			"details": details,
-			"total":   total,
-			"limit":   limit,
-			"offset":  offset,
-		})
-	}
-}
-
-// detailsSince turns ?period into the timestamp floor for the request-details
-// table. An empty result means unbounded: an absent parameter and `all` read the
-// whole table, while `today`, `24h`, `<n>h` and `<n>d` each start where
-// resolveUsagePeriod says — the same resolver /api/usage/stats uses, so the two
-// sections cannot disagree about what "last 7 days" means.
-func detailsSince(raw string, now time.Time) string {
-	if raw == "" || raw == "all" {
-		return ""
-	}
-	window := resolveUsagePeriod(raw, now)
-	if !window.since.IsZero() {
-		return window.since.UTC().Format(time.RFC3339)
-	}
-	if window.days > 0 {
-		return now.AddDate(0, 0, -window.days).UTC().Format(time.RFC3339)
-	}
-	return ""
-}
-
-// newDetailListItem maps a collapsed row onto the wire shape, running the same
-// cached_tokens normalization the full-payload path applied, so a row reads the
-// same before and after the collapse.
-func newDetailListItem(row db.RequestDetailListRow) detailListItem {
-	tokens := map[string]any{}
-	if row.TokensJSON != "" {
-		if err := json.Unmarshal([]byte(row.TokensJSON), &tokens); err != nil {
-			tokens = map[string]any{}
-		}
-	}
-	if rawTokens, err := json.Marshal(tokens); err == nil {
-		tokens["cached_tokens"] = float64(translator.CachedTokensFromJSON(rawTokens))
-	}
-	account := row.Account
-	if account == "" {
-		if row.ConnectionID != "" {
-			account = row.ConnectionID
-		} else {
-			account = "Default"
-		}
-	}
-	protocol := row.Protocol
-	if protocol == "" {
-		protocol = "OpenAI-Chat"
-	}
-	return detailListItem{
-		ID:           row.ID,
-		Timestamp:    row.Timestamp,
-		Provider:     row.Provider,
-		Model:        row.Model,
-		ConnectionID: row.ConnectionID,
-		Status:       row.Status,
-		Latency:      map[string]int64{"ttft": row.LatencyTTFT, "total": row.LatencyTotal},
-		Tokens:       tokens,
-		Account:      account,
-		Cost:         row.Cost,
-		Combo:        row.Combo,
-		Protocol:     protocol,
-		LoopWarning:  row.LoopWarning,
-	}
-}
-
-// HandleRequestDetail serves the full stored payload for one request: the
-// request messages and the response body the list deliberately omits.
-func HandleRequestDetail(repo *db.Repo) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// chi keys a request id by the raw path segment, so a model id that
-		// contains a "/" arrives still percent-encoded ("<millis>-<model>" is
-		// the requestDetails primary key, and slashed custom model ids are
-		// valid since #584). Unescape before the repository read, or the
-		// lookup misses a row that exists and the payload modal breaks for
-		// every such request.
-		id, err := url.PathUnescape(r.PathValue("id"))
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request id")
-			return
-		}
-		raw, err := repo.GetRequestDetailByID(id)
-		if err != nil {
-			// A detail that was never recorded, or has since been pruned by
-			// retention, is a 404 rather than a server fault.
-			if errors.Is(err, sql.ErrNoRows) {
-				handlerutil.WriteJSONError(w, http.StatusNotFound, "request detail not found")
-				return
-			}
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-
-		var item map[string]any
-		if err := json.Unmarshal([]byte(raw), &item); err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "stored request detail is unreadable")
-			return
-		}
-		if tokens, ok := item["tokens"].(map[string]any); ok {
-			if rawTokens, marshalErr := json.Marshal(tokens); marshalErr == nil {
-				tokens["cached_tokens"] = float64(translator.CachedTokensFromJSON(rawTokens))
-			}
-		}
-
-		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"detail": item})
-	}
-}
-
-// Helper functions for map extraction
-func getMapInt(m map[string]any, key string) int {
-	if v, ok := m[key]; ok {
-		switch n := v.(type) {
-		case float64:
-			return int(n)
-		case int:
-			return n
-		}
-	}
-	return 0
-}
-
-func getMapInt64(m map[string]any, key string) int64 {
-	if v, ok := m[key]; ok {
-		switch n := v.(type) {
-		case float64:
-			return int64(n)
-		case int64:
-			return n
-		case int:
-			return int64(n)
-		}
-	}
-	return 0
-}
-
-func getMapFloat(m map[string]any, key string) float64 {
-	if v, ok := m[key]; ok {
-		switch n := v.(type) {
-		case float64:
-			return n
-		case int:
-			return float64(n)
-		}
-	}
-	return 0
 }

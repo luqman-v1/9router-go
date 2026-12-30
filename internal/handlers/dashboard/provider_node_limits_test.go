@@ -15,9 +15,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// nodeLimitsRequest drives one provider-node request through the real router
-// registration, so a route that was never mounted fails here rather than in a
-// browser.
 func nodeLimitsRequest(t *testing.T, router http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -47,7 +44,7 @@ func TestUpdateProviderNodeLimits_MergesPartialEditsAndRefusesNegatives(t *testi
 	seedLimitNode(t, repo, "node-nara")
 
 	rec := nodeLimitsRequest(t, router, http.MethodPut, "/api/provider-nodes/node-nara/limits",
-		`{"rpm":60,"tpm":10000,"concurrency":2,"tokenQuota":5000,"queueTimeoutMs":1500,"contractExpiresAt":"2027-01-31"}`)
+		`{"rpm":60,"tpm":10000,"concurrency":2,"tokenQuota":5000,"queueTimeoutMs":1500,"upstreamTimeoutMs":30000,"contractExpiresAt":"2027-01-31"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT limits = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -56,7 +53,7 @@ func TestUpdateProviderNodeLimits_MergesPartialEditsAndRefusesNegatives(t *testi
 		t.Fatalf("GetProviderLimits: %v", err)
 	}
 	if stored.RPM != 60 || stored.TPM != 10000 || stored.Concurrency != 2 ||
-		stored.TokenQuota != 5000 || stored.QueueTimeoutMs != 1500 {
+		stored.TokenQuota != 5000 || stored.QueueTimeoutMs != 1500 || stored.UpstreamTimeoutMs != 30000 {
 		t.Fatalf("stored limits = %+v, want the whole policy saved", stored)
 	}
 	// A date input sends "2027-01-31"; storing it verbatim would be a value the
@@ -75,6 +72,7 @@ func TestUpdateProviderNodeLimits_MergesPartialEditsAndRefusesNegatives(t *testi
 	}
 	if stored.TPM != 9000 || stored.RPM != 60 || stored.Concurrency != 2 ||
 		stored.TokenQuota != 5000 || stored.QueueTimeoutMs != 1500 ||
+		stored.UpstreamTimeoutMs != 30000 ||
 		stored.ContractExpiresAt != "2027-01-31T00:00:00Z" {
 		t.Fatalf("stored limits after a partial edit = %+v, want only tpm changed", stored)
 	}
@@ -201,7 +199,6 @@ func TestResetProviderNodeQuota_ClearsSpendAndKeepsTheBudget(t *testing.T) {
 	}
 }
 
-// seedNodeSpend records one usage row worth tokens for the node.
 func seedNodeSpend(t *testing.T, repo *db.Repo, nodeID string, tokens int) {
 	t.Helper()
 	if _, err := repo.RawDB().Exec(
@@ -280,8 +277,6 @@ func TestGetProviderNodes_ReportsLimitsSpendAndLiveUsage(t *testing.T) {
 	}
 }
 
-// loFindNode is the tiny linear search the list assertions need; the package's lo
-// helpers are generic over the row type only here.
 func loFindNode(rows []struct {
 	ID     string `json:"id"`
 	Limits struct {

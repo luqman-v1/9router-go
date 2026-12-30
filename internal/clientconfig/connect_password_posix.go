@@ -9,9 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// IsTerminal and echo-off use x/sys/unix, already a direct dependency, instead
-// of adding golang.org/x/term (docs/specs/connect-security.md §6.2.1, D1).
-
 // isTerminal reports whether f is a terminal: an ioctl that only a terminal
 // answers.
 func isTerminal(f *os.File) bool {

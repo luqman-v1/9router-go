@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// noNetwork is the AssertPublic stub every validation test uses unless the case
-// is about step 8 itself. It fails the test if called, so a case that must stop
-// at step 7 cannot quietly reach DNS.
 func noNetwork(t *testing.T) AssertPublicFunc {
 	t.Helper()
 	return func(rawURL string) error {

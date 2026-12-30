@@ -10,9 +10,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// modelEntry is one advertised model in the /v1/models list. The token limits
-// are pointers because a combo that knows no limit omits the keys entirely
-// rather than publishing a zero.
 type modelEntry struct {
 	ID                  string `json:"id"`
 	Object              string `json:"object"`
@@ -21,20 +18,16 @@ type modelEntry struct {
 	MaxCompletionTokens *int   `json:"max_completion_tokens"`
 }
 
-// modelsResponse mirrors the /v1/models envelope: OpenAI's "data" array plus the
-// extra keys the dashboard and CLI tools read.
 type modelsResponse struct {
 	Object      string       `json:"object"`
 	Connections int          `json:"connections"`
 	Data        []modelEntry `json:"data"`
 }
 
-// ids flattens the model ids for order-sensitive assertions.
 func (m modelsResponse) ids() []string {
 	return lo.Map(m.Data, func(entry modelEntry, _ int) string { return entry.ID })
 }
 
-// hasPrefix reports whether any advertised model id starts with prefix.
 func (m modelsResponse) hasPrefix(prefix string) bool {
 	return lo.ContainsBy(m.ids(), func(id string) bool { return strings.HasPrefix(id, prefix) })
 }
@@ -137,10 +130,10 @@ func TestModelsListComboPublishesSmallestSeatLimit(t *testing.T) {
 		t.Errorf("wide-combo owned_by = %q, want \"combo\"", wide.OwnedBy)
 	}
 	if wide.ContextLength == nil || *wide.ContextLength != 128000 {
-		t.Errorf("wide-combo context_length = %v, want 128000 (smallest window in the seat tree)", wide.ContextLength)
+		t.Errorf("wide-combo context_length = %d, want 128000 (smallest window in the seat tree)", lo.FromPtrOr(wide.ContextLength, 0))
 	}
 	if wide.MaxCompletionTokens == nil || *wide.MaxCompletionTokens != 8192 {
-		t.Errorf("wide-combo max_completion_tokens = %v, want 8192 (smallest output any seat accepts)", wide.MaxCompletionTokens)
+		t.Errorf("wide-combo max_completion_tokens = %d, want 8192 (smallest output any seat accepts)", lo.FromPtrOr(wide.MaxCompletionTokens, 0))
 	}
 }
 

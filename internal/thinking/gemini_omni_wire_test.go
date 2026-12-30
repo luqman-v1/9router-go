@@ -82,9 +82,6 @@ func TestGeminiOmniWireLevel(t *testing.T) {
 	})
 }
 
-// effortFromBody returns the body's reasoning_effort, failing when absent —
-// an absent field means the level was dropped rather than clamped, which is
-// the regression the capability row fixes.
 func effortFromBody(t *testing.T, raw []byte) string {
 	t.Helper()
 	return fieldAfter(t, raw, `"reasoning_effort":"`)

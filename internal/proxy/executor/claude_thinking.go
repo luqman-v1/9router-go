@@ -2,10 +2,13 @@ package executor
 
 import (
 	json "encoding/json/v2"
+	"net/http"
 	"slices"
 	"strings"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/thinking"
+	"9router/proxy/internal/translator"
 )
 
 // Claude decides whether the thinking *text* comes back at all, not just
@@ -18,9 +21,6 @@ import (
 // Mirrors upstream open-sse/translator/concerns/thinkingUnified.js
 // captureThinking/openAIThinkingDisplay.
 
-// applyClaudeThinkingDisplay folds an OpenAI-shaped client's reasoning intent
-// into the Claude `thinking` object. A body that already carries an explicit
-// display wins, and a client that asked for no reasoning is left alone.
 func applyClaudeThinkingDisplay(reqMap map[string]any) {
 	thinking, _ := reqMap["thinking"].(map[string]any)
 	if thinking != nil {
@@ -91,15 +91,14 @@ func SanitizeClaudeThinkingBody(body []byte) []byte {
 	if !SanitizeClaudeThinking(reqMap) {
 		return body
 	}
-	out, err := json.Marshal(reqMap)
+	// Sorted keys keep the cached prompt prefix byte-stable across turns.
+	out, err := json.Marshal(reqMap, json.Deterministic(true))
 	if err != nil {
 		return body
 	}
 	return out
 }
 
-// openAIThinkingDisplay reports the Claude display value an OpenAI-shaped body
-// is asking for, or "" when it is not asking for reasoning at all.
 func openAIThinkingDisplay(reqMap map[string]any) string {
 	// Responses API: reasoning.summary is the explicit request for reasoning text.
 	if reasoning, ok := reqMap["reasoning"].(map[string]any); ok {
@@ -148,11 +147,8 @@ var claudeLevelBudget = map[string]int{
 	"max":     128000,
 }
 
-// claudeMinThinkingBudget is the smallest budget_tokens Anthropic accepts.
 const claudeMinThinkingBudget = 1024
 
-// openAIReasoningEffort returns the lower-cased effort an OpenAI-shaped body
-// asks for: reasoning_effort (Chat Completions) or reasoning.effort (Responses).
 func openAIReasoningEffort(reqMap map[string]any) string {
 	if effort, ok := reqMap["reasoning_effort"].(string); ok && effort != "" {
 		return strings.ToLower(effort)
@@ -279,4 +275,33 @@ func applyClaudeThinkingType(reqMap map[string]any, provider, model string) {
 	}
 	thinking["type"] = "enabled"
 	thinking["budget_tokens"] = budget
+}
+
+// claudeThinkingRecovery implements the upstream safety net (decolua/9router
+// f62c8c04): when Anthropic 400s because a restored thinking block was
+// rejected, drop the restored blocks and return a body without them so the
+// caller resends once.
+func claudeThinkingRecovery(body []byte, status int, detail []byte) ([]byte, bool) {
+	// Replay-recovery seam (#3093): the pairless env kill switch applies here
+	// where no provider identity is known; the per-provider gate sits at the
+	// call site in openai.go.
+	if thinking.ReplayRecoveryGlobal() == thinking.ReplayRecoveryNone {
+		return nil, false
+	}
+	if status != http.StatusBadRequest {
+		return nil, false
+	}
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		return nil, false
+	}
+	recovered := translator.BuildThinkingRecoveryBody(string(detail), reqMap)
+	if recovered == nil {
+		return nil, false
+	}
+	out, err := json.Marshal(recovered)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
 }

@@ -166,7 +166,6 @@ func TestGetProviderConnectionByName(t *testing.T) {
 	}
 }
 
-// containsKey reports whether a stored connection payload carries value.
 func containsKey(dataJSON, value string) bool {
 	var data map[string]any
 	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil {

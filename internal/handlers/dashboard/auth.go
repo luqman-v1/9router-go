@@ -40,6 +40,7 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 	var payload struct {
 		Password    string `json:"password"`
 		NewPassword string `json:"newPassword"`
+		TotpCode    string `json:"totpCode"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		writePlainError(w, http.StatusBadRequest, "invalid JSON")
@@ -59,6 +60,20 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 
 	if h.verifyDashboardPassword(payload.Password) {
 		auth.RecordLoginSuccess(ip)
+		// The fresh-install guard runs before ANY post-login branch: a remote
+		// caller on the well-known default must not sidestep it by posting
+		// newPassword together with the default password (issue #2832,
+		// CVE-2026-56679 class).
+		if mustChangeDefaultPassword(r, raw) {
+			noStore(w)
+			handlerutil.WriteJSON(w, http.StatusForbidden, map[string]any{
+				"success": false,
+				"error": "Default password must be changed before remote access. " +
+					"Change it from the local machine (or set INITIAL_PASSWORD).",
+				"mustChangePassword": true,
+			})
+			return
+		}
 		if payload.NewPassword != "" {
 			if err := h.changeDashboardPassword(payload.Password, payload.NewPassword); err != nil {
 				noStore(w)
@@ -69,22 +84,28 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			raw = settingsOrEmpty(h)
-		} else if mustChangeDefaultPassword(r, raw) {
+		}
+		// TOTP second factor (Pro v0.5.109-pro.38 login parity): no session
+		// cookie is issued until the code passes. A backup code (XXXX-XXXX)
+		// works in place of an authenticator code and is consumed on use.
+		if auth.TotpEnabled(h.Repo) && !auth.TotpVerifyLogin(h.Repo, payload.TotpCode) {
+			remaining := auth.RecordLoginFail(ip)
+			h.RecordLogin(r, http.StatusUnauthorized, "")
 			noStore(w)
-			handlerutil.WriteJSON(w, http.StatusForbidden, map[string]any{
-				"success": false,
-				"error": "Default password must be changed before remote access. " +
-					"Change it from the local machine (or set INITIAL_PASSWORD).",
-				"mustChangePassword": true,
+			handlerutil.WriteJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":               "Invalid authenticator code. " + strconv.Itoa(remaining) + " attempt(s) left before lockout.",
+				"remainingBeforeLock": remaining,
+				"totpRequired":        true,
 			})
 			return
 		}
-		token, err := auth.Sign(auth.Secret(), time.Now())
+		ttl := auth.SessionTTL(h.Repo)
+		token, err := auth.Sign(auth.Secret(), time.Now(), ttl)
 		if err != nil {
 			writePlainError(w, http.StatusInternalServerError, "Failed to create session")
 			return
 		}
-		auth.SetCookie(w, r, token)
+		auth.SetCookie(w, r, token, ttl)
 		// Attribute the success to the session it just created, so an operator's
 		// later actions trace back to this login in the audit log.
 		h.RecordLogin(r, http.StatusOK, token)
@@ -110,12 +131,11 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// HandleAuthLogout handles POST /api/auth/logout: clear the session cookie.
 func (h *DashboardHandler) HandleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	// Audit the logout before clearing the cookie: the actor is read from the
 	// session that is about to disappear.
 	h.RecordLogout(r)
-	auth.ClearCookie(w)
+	auth.ClearCookie(w, r)
 	noStore(w)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
@@ -151,15 +171,28 @@ func (h *DashboardHandler) HandleAuthStatus(w http.ResponseWriter, r *http.Reque
 		"samlConfigured": samlConfigured(raw),
 		"samlLoginLabel": loginLabel(raw, "samlLoginLabel", "Sign in with SAML SSO"),
 		"hasPassword":    hasStoredPassword(raw),
-		"displayName":    displayName,
-		"loginMethod":    loginMethod,
-		"authenticated":  claims != nil,
-		"oidcName":       oidcName,
-		"oidcEmail":      oidcEmail,
-		"oidcLogin":      oidcLogin,
-		"samlName":       samlName,
-		"samlEmail":      samlEmail,
-		"samlLogin":      samlLogin,
+		"requestIsLocal": nodeRequestIsLocal(r),
+		// INITIAL_PASSWORD is a configured password path: when it is set, the
+		// operator already chose how the first login authenticates, so the
+		// first-run setup wizard must not replace the login form.
+		"initialPasswordSet": config.LoadConfig().InitialPassword != "",
+		"displayName":        displayName,
+		"loginMethod":        loginMethod,
+		"authenticated":      claims != nil,
+		"oidcName":           oidcName,
+		"oidcEmail":          oidcEmail,
+		"oidcLogin":          oidcLogin,
+		"samlName":           samlName,
+		"samlEmail":          samlEmail,
+		"samlLogin":          samlLogin,
+		// White-label branding: the login screen reads these the same way the
+		// sidebar reads the settings row, so an operator's name, tagline and
+		// login logo appear before authentication too. Empty values are sent as
+		// empty strings rather than omitted, so the client can use "|| default"
+		// without a separate "is the key present" check.
+		"appName":    stringOr(raw, appNameSettingKey, ""),
+		"appTagline": stringOr(raw, appTaglineSettingKey, ""),
+		"loginLogo":  stringOr(raw, loginLogoSettingKey, ""),
 	})
 }
 
@@ -182,8 +215,6 @@ func (h *DashboardHandler) HandleRequireLogin(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// settingsOrEmpty loads the raw settings map, falling back to an empty map so a
-// DB error degrades to "login required, no password" instead of panicking.
 func settingsOrEmpty(h *DashboardHandler) map[string]any {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil || raw == nil {
@@ -242,8 +273,6 @@ func ssoPasswordDisabled(raw map[string]any) (string, bool) {
 	return "", false
 }
 
-// ssoTypeOf resolves the active SSO flavor, defaulting to oidc unless the
-// legacy saml authMode (without an explicit ssoType) says otherwise.
 func ssoTypeOf(raw map[string]any, authMode string) string {
 	if v := strings.ToLower(strings.TrimSpace(stringOr(raw, "ssoType", ""))); v != "" {
 		return v

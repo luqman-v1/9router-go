@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// apiKeyColumnNames reads the column set of apiKeys through PRAGMA.
 func apiKeyColumnNames(t *testing.T, conn *sql.DB) map[string]bool {
 	t.Helper()
 	rows, err := conn.Query(`PRAGMA table_info(apiKeys)`)

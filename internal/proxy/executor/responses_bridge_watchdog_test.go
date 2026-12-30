@@ -43,8 +43,6 @@ func (u *stalledUpstream) Read(p []byte) (int, error) {
 	}
 }
 
-// Close releases the stalled read. Idempotent: the scan closes the reader when
-// the idle bound elapses and the test closes it again on the way out.
 func (u *stalledUpstream) Close() error {
 	u.once.Do(func() { close(u.done) })
 	return nil
@@ -57,15 +55,10 @@ const (
 	usageFrame = `data: {"id":"c1","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4}}` + "\n\n"
 )
 
-// countCompleted counts the terminal events that reached the client. Two is a
-// contract violation: a Responses client that receives response.completed
-// twice has to decide which one won.
 func countCompleted(body string) int {
 	return strings.Count(body, `"type":"response.completed"`)
 }
 
-// withFlushTimeout shrinks the watchdog window so the test drives the bound
-// instead of sleeping through the production one.
 func withFlushTimeout(t *testing.T, d time.Duration) {
 	t.Helper()
 	prev := PendingCompletionFlushTimeout
@@ -171,8 +164,6 @@ func TestStreamChatToResponses_WatchdogDoesNotCutOffAQuietUpstream(t *testing.T)
 	}
 }
 
-// frameCollector collects what the bridge writes. It locks because the
-// watchdog writes from its own goroutine, which is the whole point of it.
 type frameCollector struct {
 	mu   sync.Mutex
 	body strings.Builder

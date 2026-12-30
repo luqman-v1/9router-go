@@ -171,11 +171,6 @@ func TestDeepSeekRenewalClearsStaleHealth(t *testing.T) {
 	}
 }
 
-// deepSeekRenewalFixture is a repository and a connection to renew.
-//
-// The repository is a real one over a temporary database, so the connection
-// lookup and the data write are the code that runs in production. Only the
-// browser is stood in for.
 func deepSeekRenewalFixture(t *testing.T) (*db.Repo, *models.ProviderConnection) {
 	t.Helper()
 	sqldb, err := db.OpenDatabase(t.TempDir() + "/renewal.sqlite")
@@ -188,7 +183,7 @@ func deepSeekRenewalFixture(t *testing.T) (*db.Repo, *models.ProviderConnection)
 	}
 	repo := db.NewRepo(sqldb)
 	conn := &models.ProviderConnection{ID: "conn-1", Provider: "deepseek-web"}
-	if err := repo.CreateProviderConnectionFull(conn.ID, conn.Provider, "cookie", "renewal-test", nil, "{}"); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), conn.ID, conn.Provider, "cookie", "renewal-test", nil, "{}"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,17 +193,14 @@ func deepSeekRenewalFixture(t *testing.T) (*db.Repo, *models.ProviderConnection)
 	return repo, conn
 }
 
-// deepSeekRenewalSetData writes a connection's data column, so the row and
-// the stubbed lookup agree.
 func deepSeekRenewalSetData(t *testing.T, repo *db.Repo, conn *models.ProviderConnection, data string) {
 	t.Helper()
 	conn.Data = data
-	if err := repo.UpdateConnectionData(conn.ID, data); err != nil {
+	if err := repo.UpdateConnectionData(context.Background(), conn.ID, data); err != nil {
 		t.Fatalf("write the connection's data: %v", err)
 	}
 }
 
-// restoreConn stands the connection lookup in for one connection.
 func restoreConn(t *testing.T, repo *db.Repo, conn *models.ProviderConnection) {
 	t.Helper()
 	original := deepSeekRenewalConn
@@ -221,7 +213,6 @@ func restoreConn(t *testing.T, repo *db.Repo, conn *models.ProviderConnection) {
 	t.Cleanup(func() { deepSeekRenewalConn = original })
 }
 
-// restoreOpen stands the browser in for the renewal.
 func restoreOpen(t *testing.T, open func(context.Context) (*browserlogin.DeepSeekResult, error)) {
 	t.Helper()
 	original := deepSeekRenewalOpen
@@ -229,7 +220,6 @@ func restoreOpen(t *testing.T, open func(context.Context) (*browserlogin.DeepSee
 	t.Cleanup(func() { deepSeekRenewalOpen = original })
 }
 
-// deepSeekRenewalStoredData reads the data column back off the row.
 func deepSeekRenewalStoredData(t *testing.T, repo *db.Repo, id string) string {
 	t.Helper()
 	conn, err := repo.GetProviderConnectionByID(id)

@@ -23,8 +23,6 @@ import (
 // stalled dial must not eat the client's whole timeout budget.
 const bedrockConnectTimeout = 30 * time.Second
 
-// Bedrock in-band error types, surfaced verbatim so a throttled or validation-failed
-// call is not reported to the client as a generic failure.
 const (
 	bedrockErrValidation   = "ValidationException"
 	bedrockErrThrottling   = "ThrottlingException"
@@ -98,10 +96,17 @@ func ForwardBedrock(ctx context.Context, client *http.Client, cfg *providers.Pro
 	}
 	// Content-Length is deliberately not signed: the transport sets it itself, and signing
 	// a value the runtime may normalise differently is a needless SignatureDoesNotMatch.
+	//
+	// The operator's Custom Headers join the map *before* signing, so SigV4 covers them
+	// and the request stays valid. Applying them after the signature would send headers
+	// AWS did not authenticate, which Bedrock rejects when the header is signed by its
+	// own service-side policy.
+	baseHeaders := map[string]string{"Content-Type": "application/json", "Accept": accept}
+	baseHeaders = providers.ApplyHeaderOverrides(baseHeaders, cfg.HeaderOverrides)
 	headers, err := aws.SignRequest(aws.SignOptions{
 		Method:  http.MethodPost,
 		URL:     endpoint,
-		Headers: map[string]string{"Content-Type": "application/json", "Accept": accept},
+		Headers: baseHeaders,
 		Body:    string(payload),
 		Region:  resolved.Region,
 		Service: providers.BedrockService,
@@ -116,24 +121,30 @@ func ForwardBedrock(ctx context.Context, client *http.Client, cfg *providers.Pro
 	}
 
 	connectCtx, cancel := context.WithTimeout(ctx, bedrockConnectTimeout)
-	defer cancel()
 
 	resp, err := DoRequest(connectCtx, client, http.MethodPost, endpoint, headers, payload)
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("forward to %s: %w", endpoint, err)
 	}
+	// bedrockConnectTimeout bounds dialling, not the read: the executor only
+	// starts reading the body after this returns, and a deferred cancel would
+	// abort that read mid-stream. Hand the deadline to the body — closing it
+	// releases the context.
+	resp.Body = &cancelReadCloser{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
 }
 
-// bedrockRuntimeURL builds the signed request URL.
-//
-// The host is regionalised from the validated region — an unvalidated region would let a
-// connection redirect signed traffic to an arbitrary origin — unless the connection or a
-// custom node names its own base URL, which is how a VPC endpoint or a local fake is
-// dialed instead of the public runtime.
-//
-// The model id is escaped once here; the signer escapes it a second time for the
-// canonical request, which is what Bedrock expects for a ":0"-suffixed version.
+type cancelReadCloser struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelReadCloser) Close() error {
+	c.cancel()
+	return c.ReadCloser.Close()
+}
+
 func bedrockRuntimeURL(cfg *providers.ProviderConfig, region, model string, isStream bool) string {
 	action := providers.BedrockInvokePath
 	if isStream {
@@ -259,8 +270,6 @@ func DecodeBedrockEvents(upstream io.Reader) ([]BedrockStreamEvent, error) {
 	}
 }
 
-// bedrockChunkPayload base64-decodes a chunk frame's `bytes` field into the Anthropic (or
-// Chat Completions) event it carries.
 func bedrockChunkPayload(payload []byte) ([]byte, error) {
 	var wrapper struct {
 		Bytes string `json:"bytes"`
@@ -405,7 +414,6 @@ func BedrockProbe(ctx context.Context, client *http.Client, apiKey string, psd m
 	return false, "AWS rejected the credentials (" + reason + ")"
 }
 
-// psdStr reads a trimmed string from a provider-specific-data map.
 func psdStr(psd map[string]any, key string) string {
 	if psd == nil {
 		return ""

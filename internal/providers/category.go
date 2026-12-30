@@ -33,9 +33,6 @@ var CategoryOrder = []Category{
 	CategoryWebCookie,
 }
 
-// categorySections folds "free" into the "Free Tier" section, which is how the
-// dashboard groups them: both are providers an operator can use without paying,
-// and two adjacent sections labelled Free would be noise.
 var categorySections = map[Category]Category{
 	CategoryFree: CategoryFreeTier,
 }
@@ -138,19 +135,6 @@ func ClassifyProvider(providerID string) (category Category, categoryLabel strin
 	return CategoryAPIKey, GetCategoryLabel(CategoryAPIKey), raw
 }
 
-// GetCatalogByCategory groups the registry by the section the dashboard
-// renders, in CategoryOrder. The custom section is seeded with the two endpoint
-// shapes the dashboard offers before any node exists, so an empty install still
-// shows what can be created.
-// The three reads below are derived entirely from ProviderRegistry, which is a
-// package-level literal written once at init and never mutated at runtime. They
-// are computed once and shared: on the 1-vCPU target (§4.G) recomputing them
-// per request cost 181 µs of CPU and 158 KB of garbage for data that cannot
-// have changed — measured on the endpoint that serves them.
-//
-// The slices are handed out by reference, so a caller must treat them as
-// read-only. Both are internal to this package and their only production
-// consumer is the catalog handler, which marshals them and returns.
 var (
 	catalogByCategoryOnce sync.Once
 	catalogByCategory     map[Category][]ProviderMeta
@@ -186,6 +170,19 @@ func GetCatalogByCategory() map[Category][]ProviderMeta {
 		}
 		for _, meta := range ProviderRegistry {
 			catalog[meta.Category] = append(catalog[meta.Category], meta)
+		}
+		// The published prefix is what /v1/models serves, so it is what the
+		// dashboard must copy. It comes from GetProviderAlias, not from the
+		// registry entry's own alias field: the two differ for a handful of
+		// providers (`freebuff` publishes as "freebuff", not "fb"), and the
+		// published one is the value that resolves at the router.
+		for cat, metas := range catalog {
+			for i := range metas {
+				if metas[i].ModelPrefix == "" {
+					metas[i].ModelPrefix = GetProviderAlias(metas[i].ID)
+				}
+			}
+			catalog[cat] = metas
 		}
 		for cat := range catalog {
 			sort.SliceStable(catalog[cat], func(i, j int) bool {

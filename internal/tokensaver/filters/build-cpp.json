@@ -1,0 +1,34 @@
+{
+  "id": "build-cpp",
+  "label": "C/C++ Build",
+  "description": "Fold repeated gcc/clang warning signatures into one counter per signature; keep every error diagnostic, linker error and first occurrence verbatim.",
+  "category": "build",
+  "priority": 85,
+  "match": {
+    "outputTypes": ["build-cpp"],
+    "commands": ["^(?:gcc|g\\+\\+|cc|c(?:89|99|11|17)|clang(?:\\+\\+)?)\\b"],
+    "patterns": []
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [],
+    "dropPatterns": [],
+    "collapsePatterns": [],
+    "deduplicate": false,
+    "maxLines": 0,
+    "headLines": 0,
+    "tailLines": 0
+  },
+  "preserve": {
+    "errorPatterns": ["error:", "undefined reference", "ld returned"],
+    "summaryPatterns": ["warnings? generated"]
+  },
+  "tests": [
+    {
+      "name": "inline sample: 20 warnings sharing one signature dedupe, error and summary kept",
+      "command": "gcc -O2 -c foo.c",
+      "input": "src/w.c:1:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:2:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:3:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:4:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:5:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:6:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:7:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:8:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:9:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:10:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:11:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:12:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:13:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:14:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:15:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:16:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:17:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:18:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:19:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/w.c:20:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/main.c:10:5: error: expected ';' before 'return'\n20 warnings generated.",
+      "expected": "src/w.c:1:1: warning: implicit declaration of function 'foo' [-Wimplicit-function-declaration]\nsrc/main.c:10:5: error: expected ';' before 'return'\n20 warnings generated.\n... (warning ×19: implicit declaration of function 'foo' [-Wimplicit-function-declaration])"
+    }
+  ]
+}

@@ -12,7 +12,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// apiKeyRow is one row of GET /api/keys.
 type apiKeyRow struct {
 	ID       string `json:"id"`
 	Key      string `json:"key"`
@@ -20,7 +19,6 @@ type apiKeyRow struct {
 	IsActive int    `json:"isActive"`
 }
 
-// listApiKeys fetches every client key the dashboard can see.
 func listApiKeys(t *testing.T, env *Env) []apiKeyRow {
 	t.Helper()
 	res := env.Get(t, "/api/keys")
@@ -32,9 +30,6 @@ func listApiKeys(t *testing.T, env *Env) []apiKeyRow {
 	return rows
 }
 
-// requireApiKey returns the row with the given id, failing when it is absent.
-// Callers assert on one specific row, so a list that came back empty (or
-// without it) must fail rather than silently skip the assertion.
 func requireApiKey(t *testing.T, rows []apiKeyRow, id string) apiKeyRow {
 	t.Helper()
 	row, ok := lo.Find(rows, func(r apiKeyRow) bool { return r.ID == id })
@@ -142,14 +137,12 @@ func TestApiKeysAreMaskedForApiKeyCallers(t *testing.T) {
 	}
 }
 
-// comboRow is one row of GET /api/combos.
 type comboRow struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Models string `json:"models"`
 }
 
-// listCombos fetches every combo.
 func listCombos(t *testing.T, env *Env) []comboRow {
 	t.Helper()
 	res := env.Get(t, "/api/combos")
@@ -161,7 +154,6 @@ func listCombos(t *testing.T, env *Env) []comboRow {
 	return rows
 }
 
-// requireCombo returns the row with the given id, failing when it is absent.
 func requireCombo(t *testing.T, rows []comboRow, id string) comboRow {
 	t.Helper()
 	row, ok := lo.Find(rows, func(r comboRow) bool { return r.ID == id })

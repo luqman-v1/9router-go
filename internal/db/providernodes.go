@@ -5,16 +5,16 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/models"
 )
 
-// providerNodeColumns is the shared column list for every providerNodes read.
 const providerNodeColumns = `id, type, name, data, createdAt, updatedAt`
 
-// scanProviderNode fills a node from a row shaped like providerNodeColumns.
 func scanProviderNode(scan func(dest ...any) error, node *models.ProviderNode) error {
 	return scan(&node.ID, &node.Type, &node.Name, &node.Data, &node.CreatedAt, &node.UpdatedAt)
 }
@@ -30,8 +30,6 @@ type ProviderNodeData struct {
 	DisabledKinds      []string       `json:"disabledKinds,omitempty"`
 }
 
-// IsMediaActive reports whether the provider node data permits media routing for the service kind.
-// Defaults to true when unspecified for backward compatibility.
 func (d *ProviderNodeData) IsMediaActive(serviceKind ...string) bool {
 	if d == nil {
 		return false
@@ -53,7 +51,6 @@ func (d *ProviderNodeData) IsMediaActive(serviceKind ...string) bool {
 	return true
 }
 
-// parseProviderNodeData extracts the JSON-encoded data field from a providerNode row.
 func parseProviderNodeData(raw string) *ProviderNodeData {
 	if raw == "" {
 		return nil
@@ -65,9 +62,6 @@ func parseProviderNodeData(raw string) *ProviderNodeData {
 	return &d
 }
 
-// GetProviderNodeByID retrieves a provider node by its primary key.
-// It parses the embedded data JSON to populate BaseURL, Prefix, and APIType.
-// Returns nil, nil when no row matches.
 func (r *Repo) GetProviderNodeByID(id string) (*models.ProviderNode, *ProviderNodeData, error) {
 	var node models.ProviderNode
 	err := scanProviderNode(r.db.QueryRow(
@@ -75,7 +69,7 @@ func (r *Repo) GetProviderNodeByID(id string) (*models.ProviderNode, *ProviderNo
 		id,
 	).Scan, &node)
 
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil, nil
 	}
 	if err != nil {
@@ -86,9 +80,10 @@ func (r *Repo) GetProviderNodeByID(id string) (*models.ProviderNode, *ProviderNo
 	return &node, nodeData, nil
 }
 
-// GetProviderNodeByPrefix searches providerNodes for one whose data JSON "prefix" field matches.
-// Returns nil, nil when no row matches.
 func (r *Repo) GetProviderNodeByPrefix(prefix string) (*models.ProviderNode, *ProviderNodeData, error) {
+	if prefix == "" {
+		return nil, nil, nil
+	}
 	rows, err := r.db.Query("SELECT " + providerNodeColumns + " FROM providerNodes")
 	if err != nil {
 		return nil, nil, err
@@ -112,7 +107,6 @@ func (r *Repo) GetProviderNodeByPrefix(prefix string) (*models.ProviderNode, *Pr
 	return nil, nil, nil
 }
 
-// GetProviderNodePrefixMap returns a mapping of providerNode.id -> prefix from the data JSON.
 func (r *Repo) GetProviderNodePrefixMap() (map[string]string, error) {
 	rows, err := r.db.Query("SELECT id, data FROM providerNodes")
 	if err != nil {
@@ -136,7 +130,6 @@ func (r *Repo) GetProviderNodePrefixMap() (map[string]string, error) {
 	return prefixMap, nil
 }
 
-// GetProviderNodes returns all provider nodes from the database.
 func (r *Repo) GetProviderNodes() ([]*models.ProviderNode, error) {
 	rows, err := r.db.Query(
 		"SELECT " + providerNodeColumns + " FROM providerNodes ORDER BY createdAt ASC",
@@ -160,7 +153,6 @@ func (r *Repo) GetProviderNodes() ([]*models.ProviderNode, error) {
 	return nodes, nil
 }
 
-// CreateProviderNode inserts a new provider node.
 func (r *Repo) CreateProviderNode(id, nodeType, name, data string) (*models.ProviderNode, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var nameVal any
@@ -215,8 +207,6 @@ func (r *Repo) UpdateProviderNode(id, name, data string) (*models.ProviderNode, 
 	return &node, nil
 }
 
-// DeleteProviderNode deletes a provider node, its associated connections,
-// and any custom models registered under its alias.
 func (r *Repo) DeleteProviderNode(ctx context.Context, id string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -224,12 +214,17 @@ func (r *Repo) DeleteProviderNode(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM providerNodes WHERE id = ?`, id).Scan(&exists); err != nil {
+	var rawData sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT data FROM providerNodes WHERE id = ?`, id).Scan(&rawData)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("delete provider node %s: check existence: %w", id, err)
 	}
-	if exists == 0 {
-		return nil
+	var nodePrefix string
+	if nd := parseProviderNodeData(rawData.String); nd != nil {
+		nodePrefix = nd.Prefix
 	}
 
 	if _, err := tx.ExecContext(ctx, "DELETE FROM providerNodes WHERE id = ?", id); err != nil {
@@ -242,15 +237,23 @@ func (r *Repo) DeleteProviderNode(ctx context.Context, id string) error {
 	if err := pruneCustomModels(ctx, tx, id); err != nil {
 		return fmt.Errorf("delete provider node %s: prune custom models: %w", id, err)
 	}
+	if _, err := pruneComboModelsTx(ctx, tx, func(entry string) bool {
+		prov, _, ok := strings.Cut(entry, "/")
+		if !ok {
+			return false
+		}
+		return prov == id || (nodePrefix != "" && prov == nodePrefix)
+	}); err != nil {
+		return fmt.Errorf("delete provider node %s: prune combos: %w", id, err)
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("delete provider node %s: commit: %w", id, err)
 	}
+	r.InvalidateCustomModelExtraBody()
 	return nil
 }
 
-// pruneCustomModels removes any customModels kv rows whose key starts with the
-// node's alias or whose JSON value declares the node as its providerAlias.
 func pruneCustomModels(ctx context.Context, tx *sql.Tx, id string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = 'customModels'`)
 	if err != nil {
@@ -288,8 +291,6 @@ func pruneCustomModels(ctx context.Context, tx *sql.Tx, id string) error {
 	return nil
 }
 
-// customModelValueAlias extracts the providerAlias from the JSON-encoded value,
-// returning an empty string if unmarshaling fails or providerAlias is absent.
 func customModelValueAlias(value string) string {
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(value), &decoded); err != nil {

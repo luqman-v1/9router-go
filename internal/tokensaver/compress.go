@@ -1,6 +1,7 @@
 package tokensaver
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -35,36 +36,25 @@ const (
 // exact-case map protected only the clients that happened to use the
 // capitalised spelling, which is the opposite of what the list is for.
 var protectedTools = map[string]bool{
-	"read":     true,
-	"grep":     true,
-	"edit":     true,
-	"write":    true,
-	"patch":    true,
-	"anchor":   true,
-	"glob":     true,
-	"view":     true,
-	"list_dir": true,
+	"read":         true,
+	"read_file":    true,
+	"readfile":     true,
+	"read_file_v2": true,
+	"view_file":    true,
+	"grep":         true,
+	"edit":         true,
+	"write":        true,
+	"patch":        true,
+	"anchor":       true,
+	"glob":         true,
+	"view":         true,
+	"list_dir":     true,
 }
 
 func isProtectedTool(name string) bool {
 	return protectedTools[strings.ToLower(strings.TrimSpace(name))]
 }
 
-// isErrorToolResult reports whether a tool result carries an error.
-//
-// The structured flags cover the Anthropic shape, where the error is a field
-// on the tool_result block. The OpenAI Chat Completions shape has no such
-// field: `{"role":"tool","tool_call_id":…,"content":"…"}` carries the failure
-// in the content text, so the only way to see it is to read the text.
-//
-// The markers are the ones the repo's own RTK filters already treat as an
-// error output (`internal/tokensaver/filters/generic-output.json` matches
-// "Error:", "Exception:" and "Traceback (most recent call last):"), so the
-// rule stays in one place. Matching is anchored at the start of the content:
-// a result that merely mentions the word somewhere in the middle is not an
-// error, and the cost of a false positive is only that the result is left
-// uncompressed, while a false negative rewrites the very text the agent
-// needed.
 func isErrorToolResult(m map[string]any) bool {
 	if m == nil {
 		return false
@@ -90,17 +80,12 @@ func isErrorToolResult(m map[string]any) bool {
 	return false
 }
 
-// errorToolContentMarkers are the prefixes that open an error output. They
-// mirror the match patterns of the generic-output RTK filter.
 var errorToolContentMarkers = []string{
 	"Error:",
 	"Exception:",
 	"Traceback (most recent call last):",
 }
 
-// hasErrorToolContent reports whether a tool result's content opens with one
-// of the error markers. The OpenAI tool shape has no error flag, so this is
-// the only signal it has.
 func hasErrorToolContent(content any) bool {
 	text, ok := content.(string)
 	if !ok {
@@ -115,14 +100,6 @@ func hasErrorToolContent(content any) bool {
 	return false
 }
 
-// buildToolCallMap indexes every tool call in the conversation by the id its
-// result will reference, and records the command it ran.
-//
-// The name is what the protected-tool skip list matches. The command is what
-// identifies the output: a filter's rules are written for the output of one
-// command, so the command is what decides which filter may apply to it.
-// Without it the only signal left is the content, and content matches text
-// that merely mentions what the filter keys on.
 func buildToolCallMap(items []map[string]any) (map[string]string, map[string]string) {
 	toolMap := make(map[string]string)
 	cmdMap := make(map[string]string)
@@ -182,12 +159,6 @@ func buildToolCallMap(items []map[string]any) (map[string]string, map[string]str
 	return toolMap, cmdMap
 }
 
-// commandFromToolArgs reads the command out of a tool call's arguments.
-//
-// The arguments arrive in three shapes: a JSON string (the Chat Completions
-// and Responses shapes), a decoded object (the Claude tool_use shape), or
-// absent. The keys are the ones the translator's own bash-argument
-// sanitiser accepts, so the same spellings resolve here.
 func commandFromToolArgs(args any) string {
 	switch a := args.(type) {
 	case string:
@@ -231,9 +202,57 @@ func CompressMessages(body []byte) ([]byte, bool) {
 	return CompressMessagesWithConfig(body, DefaultRTKConfig())
 }
 
+var rtkGateLiterals = [][]byte{
+	[]byte("tool"),
+	[]byte("function_call_output"),
+}
+
+func bodyMentionsToolOutput(body []byte) bool {
+	if bytes.IndexByte(body, '\\') >= 0 {
+		return true
+	}
+	for _, literal := range rtkGateLiterals {
+		if bytes.Contains(body, literal) {
+			return true
+		}
+	}
+	return false
+}
+
+// compressToolText routes one tool-result payload: a resolved shell command
+// keeps the command-scoped path; a known tool with no command still gets the
+// normalize stage (upstream 7f621680); an unknown tool is content-scoped only.
+func compressToolText(text, command, toolName string, cfg RTKConfig) string {
+	if command != "" {
+		return CompressTextWithCommand(text, command, cfg)
+	}
+	if toolName != "" {
+		return compressTextWithTool(text, toolName, cfg)
+	}
+	return CompressTextWithCommand(text, "", cfg)
+}
+
+func compressToolTextDetailed(text, command, toolName string, cfg RTKConfig) RTKCompressResult {
+	if command != "" {
+		return CompressTextDetailedWithCommand(text, command, cfg)
+	}
+	if toolName != "" {
+		return compressTextWithToolDetailed(text, toolName, cfg)
+	}
+	return CompressTextDetailedWithCommand(text, "", cfg)
+}
+
 // CompressMessagesWithConfig compresses tool_result content in LLM request bodies in-place using RTKConfig.
-// Returns modified body and true if any compression was applied.
-func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
+// Returns modified body and true if any compression was applied. An optional
+// stats sink receives the per-filter savings of the request.
+func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategoryCounts) ([]byte, bool) {
+	var sink *RTKCategoryCounts
+	if len(stats) > 0 {
+		sink = stats[0]
+	}
+	if !bodyMentionsToolOutput(body) {
+		return body, false
+	}
 	var rawMap map[string]jsontext.Value
 	if err := json.Unmarshal(body, &rawMap); err != nil {
 		return body, false
@@ -277,19 +296,23 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				continue
 			}
 			if isProtectedTool(name) {
-				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
-				msg["output"] = CompressTextWithCommand(output, command, cfg)
-				compressed = true
+				if next, did := compressTextIfChanged(output, command, name, cfg, sink); did {
+					msg["output"] = next
+					compressed = true
+				}
 			} else if outputArr, ok := msg["output"].([]any); ok {
 				for _, part := range outputArr {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && (t == "input_text" || t == "text") {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								partMap["text"] = CompressTextWithCommand(text, command, cfg)
-								compressed = true
+								if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
+									partMap["text"] = next
+									compressed = true
+								}
 							}
 						}
 					}
@@ -312,19 +335,23 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				continue
 			}
 			if isProtectedTool(name) {
-				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
-				msg["content"] = CompressTextWithCommand(content, command, cfg)
-				compressed = true
+				if next, did := compressTextIfChanged(content, command, name, cfg, sink); did {
+					msg["content"] = next
+					compressed = true
+				}
 			} else if contentArr, ok := msg["content"].([]any); ok {
 				for _, part := range contentArr {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && t == "text" {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								partMap["text"] = CompressTextWithCommand(text, command, cfg)
-								compressed = true
+								if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
+									partMap["text"] = next
+									compressed = true
+								}
 							}
 						}
 					}
@@ -356,24 +383,30 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 					continue
 				}
 				if isProtectedTool(name) {
-					// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 					continue
 				}
 
 				if text, ok := block["text"].(string); ok && len(text) > MinCompressSize {
-					block["text"] = CompressTextWithCommand(text, command, cfg)
-					compressed = true
+					if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
+						block["text"] = next
+						compressed = true
+					}
 				}
 				if content, ok := block["content"].(string); ok && len(content) > MinCompressSize {
-					block["content"] = CompressTextWithCommand(content, command, cfg)
-					compressed = true
+					if next, did := compressTextIfChanged(content, command, name, cfg, sink); did {
+						block["content"] = next
+						compressed = true
+					}
 				} else if innerArr, ok := block["content"].([]any); ok {
 					for _, innerPart := range innerArr {
 						if innerBlock, ok := innerPart.(map[string]any); ok {
 							if innerBlock["type"] == "text" {
 								if text, ok := innerBlock["text"].(string); ok && len(text) > MinCompressSize {
-									innerBlock["text"] = CompressTextWithCommand(text, command, cfg)
-									compressed = true
+									if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
+										innerBlock["text"] = next
+										compressed = true
+									}
 								}
 							}
 						}
@@ -400,26 +433,24 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 	return out, true
 }
 
-// CompressText applies content-aware compression.
+func compressTextIfChanged(text, command, toolName string, cfg RTKConfig, stats *RTKCategoryCounts) (string, bool) {
+	res := compressToolTextDetailed(text, command, toolName, cfg)
+	if res.Text != text && stats != nil && res.SavedTokens > 0 && res.MatchedFilter != "" {
+		stats.Add(res.MatchedFilter, res.SavedTokens)
+	}
+	return res.Text, res.Text != text
+}
+
+// CompressText is the content-scoped legacy entry point. The lossy
+// content-shape filters (git-diff, git-log, grep, tree, smart-truncate) are
+// disabled — upstream rtk DISABLED_FILTERS — so text that matches them is
+// returned untouched instead of being truncated; compression only happens
+// through the command-scoped filters in CompressTextDetailedWithCommand.
 func CompressText(text string) string {
 	if len(text) < MinCompressSize {
 		return text
 	}
-	trimmed := strings.TrimSpace(text)
-
-	if isGitDiff(trimmed) {
-		return compressGitDiff(trimmed)
-	}
-	if isGitLog(trimmed) {
-		return compressGitLog(trimmed)
-	}
-	if isGrepOutput(trimmed) {
-		return compressGrep(trimmed)
-	}
-	if isTreeOutput(trimmed) {
-		return compressTree(trimmed)
-	}
-	return smartTruncate(trimmed)
+	return CompressTextWithCommand(text, "", DefaultRTKConfig())
 }
 
 func isGitDiff(s string) bool {

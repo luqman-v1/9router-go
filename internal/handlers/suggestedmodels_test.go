@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/proxy"
 )
 
 // TestSuggestedModelsVercelFree covers the Vercel AI Gateway free-tier filter.
@@ -34,7 +36,8 @@ func TestSuggestedModelsVercelFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=vercel-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=vercel-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -91,7 +94,8 @@ func TestSuggestedModelsCommandCodeFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=commandcode-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=commandcode-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -135,7 +139,8 @@ func TestSuggestedModelsOpencodeFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=opencode-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=opencode-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -171,7 +176,8 @@ func TestSuggestedModelsOpenRouterFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openrouter-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openrouter-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	var out struct {
@@ -235,7 +241,8 @@ func TestSuggestedModelsNousFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=nous-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=nous-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -258,5 +265,45 @@ func TestSuggestedModelsNousFree(t *testing.T) {
 	// would then see is indistinguishable from an empty feed.
 	if gotUA != constants.DefaultClientUserAgent {
 		t.Errorf("feed User-Agent = %q, want %q", gotUA, constants.DefaultClientUserAgent)
+	}
+}
+
+// TestSuggestedModelsOpenAICatalog covers the passthrough filter for
+// providers whose registry modelsFetcher declares type "openai" (kado,
+// atlara, …). Kado's real feed is a single managed model with no
+// context_length and no name: both must still be suggested, with the
+// gateway capability table supplying the window downstream.
+func TestSuggestedModelsOpenAICatalog(t *testing.T) {
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"kado","object":"model","created":1764000000,"owned_by":"kado"},{"id":"big","context_length":1048576},{"object":"model"}]}`))
+	}))
+	defer feed.Close()
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openai", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
+	rec := httptest.NewRecorder()
+	HandleSuggestedModels(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Data []suggestedModel `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("failed to unmarshal: %v", err)
+	}
+	if len(out.Data) != 2 {
+		t.Fatalf("expected 2 rows (id-less row skipped), got %v", out.Data)
+	}
+	if out.Data[0].ID != "kado" || out.Data[0].Name != "kado" {
+		t.Errorf("kado row = %+v, want id/name kado", out.Data[0])
+	}
+	if out.Data[0].ContextLength != nil {
+		t.Errorf("kado has no feed window, got %v", *out.Data[0].ContextLength)
+	}
+	if out.Data[1].ContextLength == nil || *out.Data[1].ContextLength != 1048576 {
+		t.Errorf("big row contextLength = %v, want 1048576", out.Data[1].ContextLength)
 	}
 }

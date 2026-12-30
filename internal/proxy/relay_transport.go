@@ -77,8 +77,6 @@ func (t *relayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(relayed)
 }
 
-// requestPath is the path plus query a relay should forward to. A URL with no
-// path still needs one, or the relay forwards to an empty target.
 func requestPath(u *url.URL) string {
 	path := u.Path
 	if path == "" {

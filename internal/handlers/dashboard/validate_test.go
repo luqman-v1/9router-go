@@ -3,16 +3,18 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// capturedProbe records one stubbed outbound probe.
 type capturedProbe struct {
 	method  string
 	url     string
@@ -20,11 +22,10 @@ type capturedProbe struct {
 	body    string
 }
 
-// withProbeStub replaces validateProbeDo for the duration of a test and records
-// every probe. respond maps (call index, probe) to a status / body / error.
 func withProbeStub(t *testing.T, respond func(call int, p capturedProbe) (int, []byte, error)) *[]capturedProbe {
 	t.Helper()
 	orig := validateProbeDo
+	var mu sync.Mutex
 	var calls []capturedProbe
 	validateProbeDo = func(_ context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 		h := http.Header{}
@@ -32,15 +33,16 @@ func withProbeStub(t *testing.T, respond func(call int, p capturedProbe) (int, [
 			h.Set(k, v)
 		}
 		p := capturedProbe{method: method, url: rawURL, headers: h, body: string(body)}
+		mu.Lock()
 		calls = append(calls, p)
-		return respond(len(calls)-1, p)
+		idx := len(calls) - 1
+		mu.Unlock()
+		return respond(idx, p)
 	}
 	t.Cleanup(func() { validateProbeDo = orig })
 	return &calls
 }
 
-// staticProbeStub answers every probe with the given statuses in order, reusing
-// the last status once the list is exhausted.
 func staticProbeStub(t *testing.T, statuses ...int) *[]capturedProbe {
 	t.Helper()
 	return withProbeStub(t, func(call int, _ capturedProbe) (int, []byte, error) {
@@ -51,8 +53,6 @@ func staticProbeStub(t *testing.T, statuses ...int) *[]capturedProbe {
 	})
 }
 
-// errorMessage digs the message out of the standard error envelope
-// ({"error":{"message":...,"code":...}}).
 func errorMessage(t *testing.T, out map[string]any) string {
 	t.Helper()
 	switch e := out["error"].(type) {
@@ -376,8 +376,6 @@ func TestHandleValidateProvider_ProbeFailureIsReportedAsInvalid(t *testing.T) {
 	}
 }
 
-// --- grok-web ---
-
 func TestHandleValidateProvider_GrokWebCookieProbe(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
 
@@ -424,8 +422,6 @@ func TestHandleValidateProvider_GrokWebRejectsBadCookie(t *testing.T) {
 	}
 }
 
-// --- perplexity-web ---
-
 func TestHandleValidateProvider_PerplexityWebSessionProbe(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusTooManyRequests)
 
@@ -468,9 +464,6 @@ func TestHandleValidateProvider_PerplexityWebRejectsBadCookie(t *testing.T) {
 	}
 }
 
-// --- qoder ---
-
-// qoderProbeStub answers the PAT exchange, userinfo and model list by URL.
 func qoderProbeStub(t *testing.T, listStatus int, listBody string) *[]capturedProbe {
 	t.Helper()
 	return withProbeStub(t, func(_ int, p capturedProbe) (int, []byte, error) {
@@ -503,7 +496,7 @@ func TestHandleValidateProvider_QoderPATExchangesAndListsModels(t *testing.T) {
 	if !strings.Contains(exchange.body, `"personal_token":"pt-personal-token"`) {
 		t.Errorf("exchange body missing PAT: %s", exchange.body)
 	}
-	if got := exchange.headers.Get("User-Agent"); got != "qodercli/1.0.0" {
+	if got := exchange.headers.Get("User-Agent"); got != "qodercli/1.2.1" {
 		t.Errorf("unexpected exchange user agent %q", got)
 	}
 
@@ -597,8 +590,6 @@ func TestHandleValidateProvider_QoderWithoutUserIDOrModels(t *testing.T) {
 		t.Errorf("expected full qoder chain, got %d calls", len(*calls))
 	}
 }
-
-// --- iflow (generic OpenAI-compatible path) ---
 
 func TestHandleValidateProvider_IflowUsesGenericProbe(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
@@ -847,8 +838,6 @@ func TestHandleValidateProvider_Nous(t *testing.T) {
 	})
 }
 
-// --- runcrate ---
-
 func TestHandleValidateProvider_RuncrateProbesBillingBalance(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
 
@@ -931,6 +920,29 @@ func TestHandleValidateProvider_OpencodeSuccess(t *testing.T) {
 	}
 }
 
+func TestHandleValidateProvider_OpencodeGoSendsSessionHeader(t *testing.T) {
+	calls := withProbeStub(t, func(call int, p capturedProbe) (int, []byte, error) {
+		return http.StatusOK, []byte(`data: {"choices":[{"delta":{"content":"Hello!"}}]}\n\n`), nil
+	})
+
+	rec, out := postValidate(t, `{"provider":"opencode-go","apiKey":"sk-test"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("expected 1 probe, got %d", len(*calls))
+	}
+	p := (*calls)[0]
+	sum := sha256.Sum256([]byte("sk-test"))
+	want := "validate-" + hex.EncodeToString(sum[:])[:16]
+	if got := p.headers.Get("x-opencode-session"); got != want {
+		t.Errorf("x-opencode-session = %q, want %q", got, want)
+	}
+	if out["valid"] != true {
+		t.Errorf("expected valid=true, got %v", out["valid"])
+	}
+}
+
 func TestHandleValidateProvider_OpencodeQuotaLimit(t *testing.T) {
 	errMsg := "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go"
 	withProbeStub(t, func(call int, p capturedProbe) (int, []byte, error) {
@@ -983,5 +995,77 @@ func TestHandleValidateProvider_KenariAliasResolves(t *testing.T) {
 	}
 	if len(*calls) != 1 || (*calls)[0].url != "https://kenari.id/v1/models" {
 		t.Fatalf("alias ki did not resolve to kenari: %+v", *calls)
+	}
+}
+
+func TestHandleValidateProvider_DeepRelayProbesBillingBalance(t *testing.T) {
+	calls := staticProbeStub(t, http.StatusOK)
+
+	rec, out := postValidate(t, `{"provider":"deeprelay","apiKey":"deeprelay_live_test"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if out["valid"] != true || out["supported"] != true {
+		t.Errorf("expected valid+supported, got %v", out)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("expected exactly one probe, got %d", len(*calls))
+	}
+	probe := (*calls)[0]
+	if probe.method != http.MethodGet || probe.url != "https://api.deeprelay.ai/v1/billing/balance" {
+		t.Errorf("unexpected probe %s %s", probe.method, probe.url)
+	}
+	if got := probe.headers.Get("Authorization"); got != "Bearer deeprelay_live_test" {
+		t.Errorf("expected bearer auth header, got %q", got)
+	}
+}
+
+func TestHandleValidateProvider_DeepRelayAliasResolves(t *testing.T) {
+	calls := staticProbeStub(t, http.StatusOK)
+
+	rec, _ := postValidate(t, `{"provider":"dr","apiKey":"k"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if len(*calls) != 1 || (*calls)[0].url != "https://api.deeprelay.ai/v1/billing/balance" {
+		t.Fatalf("alias dr did not resolve to deeprelay: %+v", *calls)
+	}
+}
+
+func TestHandleValidateProvider_DeepRelayInvalidKey(t *testing.T) {
+	staticProbeStub(t, http.StatusUnauthorized)
+
+	rec, out := postValidate(t, `{"provider":"deeprelay","apiKey":"nope"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid=false, got %d", rec.Code)
+	}
+	if out["valid"] != false {
+		t.Errorf("expected valid=false, got %v", out["valid"])
+	}
+	if out["error"] != "Invalid API key" {
+		t.Errorf("expected 'Invalid API key', got %v", out["error"])
+	}
+}
+
+// A Teams PAT must run the same chain as qoder-cn but against the CN hosts:
+// exchange on openapi.qoder.com.cn, then the CN gateway's model list.
+func TestHandleValidateProvider_QoderTeamUsesCNHosts(t *testing.T) {
+	calls := qoderProbeStub(t, http.StatusOK, `{"chat":[{"key":"auto","enable":true}]}`)
+
+	rec, out := postValidate(t, `{"provider":"qoder-team","apiKey":"pt-team-token"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if out["valid"] != true {
+		t.Fatalf("expected valid=true, got %v (%v)", out["valid"], out["error"])
+	}
+	if len(*calls) != 3 {
+		t.Fatalf("expected exchange + userinfo + model list, got %d: %+v", len(*calls), *calls)
+	}
+	if got := (*calls)[0].url; got != "https://openapi.qoder.com.cn/api/v1/jobToken/exchange" {
+		t.Errorf("exchange url = %q", got)
+	}
+	if got := (*calls)[2].url; got != "https://gateway.qoder.com.cn/algo/api/v2/model/list" {
+		t.Errorf("model list url = %q", got)
 	}
 }

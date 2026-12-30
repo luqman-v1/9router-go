@@ -71,14 +71,14 @@ func ForwardCodebuddyCNWithTelemetry(w http.ResponseWriter, req *Request) error 
 	return err
 }
 
-// codebuddyCredentialFromRequest derives the telemetry credential material from
-// an executor request. req.APIKey is the access token / API key of the
-// connection; ConnectionID and ConnData carry the rest.
 func codebuddyCredentialFromRequest(req *Request) codebuddyCredential {
 	c := codebuddyCredential{
 		APIKey:      req.APIKey,
 		AccessToken: req.APIKey,
 		ID:          req.ConnectionID,
+	}
+	if req.Config != nil {
+		c.HeaderOverrides = req.Config.HeaderOverrides
 	}
 	if req.ConnData != nil {
 		if uid, ok := req.ConnData["uid"].(string); ok && uid != "" {
@@ -88,7 +88,6 @@ func codebuddyCredentialFromRequest(req *Request) codebuddyCredential {
 	return c
 }
 
-// requestModelFromBody extracts the "model" field of a request body, or "".
 func requestModelFromBody(body []byte) string {
 	var m struct {
 		Model string `json:"model"`
@@ -102,7 +101,6 @@ func requestModelFromBody(body []byte) string {
 	return strings.TrimSpace(m.Model)
 }
 
-// messagesCountFromBody counts the "messages" array length, or 0 when absent.
 func messagesCountFromBody(body []byte) int {
 	var m struct {
 		Messages []any `json:"messages"`
@@ -116,8 +114,6 @@ func messagesCountFromBody(body []byte) int {
 	return len(m.Messages)
 }
 
-// firstBodyID reads a string field from a request body, used as the telemetry
-// correlation fallback when the headers carry no explicit value.
 func firstBodyID(body []byte, key string) string {
 	if len(body) == 0 {
 		return ""

@@ -20,9 +20,6 @@ import (
 // test does (upstream decolua/9router#4929).
 const customJSONProbePrompt = "ping"
 
-// storedCustomJSON is the configuration a node row reports, or nil when the
-// node is not a custom JSON one (a stale template left in the blob of a node
-// switched away from custom JSON is never surfaced).
 func storedCustomJSON(apiType string, raw jsontext.Value) jsontext.Value {
 	if apiType != customjson.APIType || len(raw) == 0 || raw.Kind() != '{' {
 		return nil
@@ -30,8 +27,6 @@ func storedCustomJSON(apiType string, raw jsontext.Value) jsontext.Value {
 	return raw
 }
 
-// setConnCustomJSON copies a node's configuration into a connection's
-// providerSpecificData, or removes it when the node has none.
 func setConnCustomJSON(psd map[string]any, customJSON jsontext.Value) {
 	if len(customJSON) == 0 {
 		delete(psd, "customJson")
@@ -45,8 +40,6 @@ func setConnCustomJSON(psd map[string]any, customJSON jsontext.Value) {
 	psd["customJson"] = decoded
 }
 
-// rawAuthType reads the auth type of a not yet validated configuration, so a
-// no-auth endpoint can be tested without an API key.
 func rawAuthType(raw jsontext.Value) customjson.AuthType {
 	var head struct {
 		AuthType customjson.AuthType `json:"authType"`
@@ -55,11 +48,6 @@ func rawAuthType(raw jsontext.Value) customjson.AuthType {
 	return head.AuthType
 }
 
-// customJSONProbeDo sends the test request exactly once. The shared probe
-// helpers replay a request directly when the answer looks like a proxy
-// failure, and a text/plain 403 from the business endpoint itself looks like
-// one, so a test could run the operation twice. Package-level so tests can
-// stub the network. A nil client is the default client.
 var customJSONProbeDo = func(ctx context.Context, client *http.Client, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, validateProbeTimeout)
 	defer cancel()
@@ -72,11 +60,6 @@ var customJSONProbeDo = func(ctx context.Context, client *http.Client, method, r
 	return resp.StatusCode, out, err
 }
 
-// probeCustomJSON sends one real request to a custom JSON endpoint, exactly
-// as the router would for a "ping" prompt, and reports whether the reply
-// could be read at the configured response path. client is nil for node
-// validation, or the connection's own (possibly proxied) client for a
-// connection test.
 func probeCustomJSON(ctx context.Context, client *http.Client, endpoint string, raw jsontext.Value, apiKey, model string) map[string]any {
 	if model == "" {
 		model = "custom"
@@ -119,9 +102,6 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// validateCustomJSONConnection answers /api/providers/validate for a custom
-// JSON node. Saving a connection sends validateOnly and only re-checks the
-// node's configuration; a real request goes out only for an explicit test.
 func validateCustomJSONConnection(ctx context.Context, nodeData *db.ProviderNodeData, apiKey, modelID string, validateOnly bool) map[string]any {
 	baseURL := strings.TrimSpace(nodeData.BaseURL)
 	if validateOnly {

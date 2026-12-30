@@ -38,7 +38,7 @@ jobs:
       prerelease: ${{ steps.resolve.outputs.prerelease }}
       docker_tags: ${{ steps.resolve.outputs.docker_tags }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve channel and verify version sources
         id: resolve
@@ -124,10 +124,10 @@ jobs:
     needs: channel
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2
 
@@ -137,11 +137,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       - name: Warm the module cache (retried)
         run: |
@@ -272,7 +269,7 @@ jobs:
       # read — regenerating the notes in a second job would duplicate the
       # 40-line fallback chain and let the two answers disagree.
       - name: Share release notes with the notify job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: /tmp/notes.md
@@ -280,7 +277,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload binaries to release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           # What marks the GitHub Release itself as experimental, which is what
           # keeps it out of /releases/latest. The YAML value must be a real
@@ -295,6 +292,7 @@ jobs:
             9router-go-darwin-arm64
             9router-go-windows-amd64.exe
             9router-go-tray-windows-amd64.exe
+            9router-go-android-arm64
             SHA256SUMS.txt
           body_path: /tmp/notes.md
           generate_release_notes: false
@@ -307,35 +305,41 @@ jobs:
     runs-on: ubuntu-latest
     environment: prod
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: ${{ needs.channel.outputs.docker_tags }}
 
+      - name: Resolve pinned Go version from go.mod
+        id: goversion
+        run: echo "go-version=$(bash scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GO_VERSION=${{ steps.goversion.outputs.go-version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -356,10 +360,10 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download release notes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: /tmp
@@ -370,3 +374,29 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
+
+  # One reusable workflow owns the org-wide fan-out, so the loop exists in one
+  # place: `dispatch-org.yml` asks the org API for the repositories instead of
+  # naming them, so a repository added to `9router-go` starts receiving releases
+  # without a change here — and a maintainer can re-drive the whole org, or one
+  # channel, by hand from that same workflow.
+  #
+  # It is not `continue-on-error`: a reusable workflow job cannot carry that key,
+  # and a dispatch failure here is already non-fatal for the release, because
+  # every artifact is published before this job starts.
+  #
+  # A dispatch needs a receiver. GitHub answers 204 No Content (not 404) for a
+  # repository with no matching `repository_dispatch` subscriber and starts
+  # nothing, so the reusable workflow prints that per repository rather than
+  # reporting a build it did not start.
+  dispatch:
+    name: Dispatch to the org
+    needs: [binaries, docker]
+    # `!cancelled()`, not the implicit success(): the release exists even when
+    # the notification job failed, and the receivers still need to hear about it.
+    # Only a tag push is a release; a manual run of this workflow has no tag.
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
+    uses: ./.github/workflows/dispatch-org.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit

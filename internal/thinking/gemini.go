@@ -4,7 +4,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// geminiLevelOutputFloor ports GEMINI_LEVEL_OUTPUT_FLOOR.
 var geminiLevelOutputFloor = map[string]int{
 	"minimal": 4096,
 	"low":     8192,

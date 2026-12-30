@@ -10,19 +10,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// The gemini-web executor talks to the site over its own protocol: a
-// bootstrap page that carries the session tokens, a registry RPC that names
-// the models the session can reach, and a StreamGenerate call that carries the
-// prompt.
-//
-// These tests boot the real router against a fake site and assert on what the
-// gateway sent and what the client received, because a unit test on the
-// executor cannot see whether the connection, the model resolution and the
-// answer all line up.
-
-// geminiWebRegistryLine renders one otAQ7b line in the wire shape the site
-// uses: a wrb.fr envelope whose payload is a 19-slot array with the model list
-// at 15 and the tier flags at 16/17.
 func geminiWebRegistryLine(id, category, displayName string) string {
 	models := []any{[]any{id, category, "Fastest answers", []int{2, 140, 1}, nil, nil, nil, nil, nil, nil, nil, displayName, "Fastest answers"}}
 	payload := make([]any, 19)
@@ -34,9 +21,6 @@ func geminiWebRegistryLine(id, category, displayName string) string {
 	return string(envelope)
 }
 
-// geminiWebStreamBody is a whole answer as the site streams it: the answer
-// grows across frames, the identity rides the first one, and the terminal
-// marker closes it.
 func geminiWebStreamBody(answer, modelID string) string {
 	var sb strings.Builder
 	sb.WriteString(")]}'\n\n")
@@ -56,7 +40,6 @@ func geminiWebStreamBody(answer, modelID string) string {
 	return sb.String()
 }
 
-// geminiWebFakeSite serves the three endpoints the executor calls.
 func geminiWebFakeSite(t *testing.T, modelID, answer string) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -158,12 +141,6 @@ func TestGeminiWebServesAStreamingChatClient(t *testing.T) {
 	}
 }
 
-// geminiWebStreamedContent reassembles the answer a client reads out of a
-// chat completion stream.
-//
-// The answer arrives as one delta per character, so the content is only
-// readable once the frames are put back together — which is exactly what a
-// client does.
 func geminiWebStreamedContent(t *testing.T, body string) string {
 	t.Helper()
 	var answer strings.Builder

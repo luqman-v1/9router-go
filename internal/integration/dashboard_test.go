@@ -10,9 +10,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// connectionRow is the sanitized shape GET /api/connections returns. The
-// dashboard reads it; the important part is that apiKey never appears, since
-// the response is reachable by any client holding an API key.
 type connectionRow struct {
 	ID       string `json:"id"`
 	Provider string `json:"provider"`
@@ -22,7 +19,6 @@ type connectionRow struct {
 	Priority int    `json:"priority"`
 }
 
-// listConnections fetches every connection the dashboard can see.
 func listConnections(t *testing.T, env *Env) []connectionRow {
 	t.Helper()
 	res := env.Get(t, "/api/connections")
@@ -34,9 +30,6 @@ func listConnections(t *testing.T, env *Env) []connectionRow {
 	return rows
 }
 
-// requireConnection returns the row with the given id, failing when it is
-// absent. Every caller asserts on one specific row, so a list that came back
-// empty (or without it) has to be a failure rather than a silently skipped loop.
 func requireConnection(t *testing.T, rows []connectionRow, id string) connectionRow {
 	t.Helper()
 	row, ok := lo.Find(rows, func(r connectionRow) bool { return r.ID == id })

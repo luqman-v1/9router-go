@@ -1,15 +1,3 @@
-// Package modelhealth holds the automatic model-health loop: it probes the
-// models an operator has already looked at, counts consecutive failures, and
-// disables a model that has failed often enough to be considered dead — then
-// re-enables it once a probe succeeds again.
-//
-// The loop is deliberately narrow about what it touches. It probes only models
-// that already have a history (a manual probe verdict, or a previous failure),
-// so a fresh install with a hundred-model provider costs nothing until the
-// operator asks about a model. It disables only on repeated failure, so one
-// transient 502 does not take a working model off the listing. And it
-// re-enables only what it disabled itself, never what an operator switched off
-// by hand — an operator's decision outranks the scheduler's.
 package modelhealth
 
 import (
@@ -34,9 +22,6 @@ const (
 	ScopeFailed Scope = "failed"
 )
 
-// Valid reports whether the scope is one this package understands. An unknown
-// scope read from a hand-edited settings blob is treated as "do nothing"
-// rather than as the default, so a typo cannot silently widen the probe set.
 func (s Scope) Valid() bool {
 	return s == ScopeHistory || s == ScopeFailed
 }
@@ -94,8 +79,6 @@ func Default() Config {
 	}
 }
 
-// Interval returns the configured cadence, falling back to the default when
-// the stored value is zero or out of range.
 func (c Config) Interval() time.Duration {
 	if c.IntervalMin <= 0 || c.IntervalMin > MaxIntervalMin {
 		return DefaultIntervalMin * time.Minute
@@ -103,9 +86,6 @@ func (c Config) Interval() time.Duration {
 	return time.Duration(c.IntervalMin) * time.Minute
 }
 
-// FailureThreshold returns the configured threshold, clamped into range. A
-// stored 1 is raised to the minimum rather than honoured: the point of the
-// threshold is that one error is not enough.
 func (c Config) FailureThreshold() int {
 	if c.Threshold < MinThreshold {
 		return DefaultThreshold
@@ -116,8 +96,6 @@ func (c Config) FailureThreshold() int {
 	return c.Threshold
 }
 
-// ProbeScope returns the scope to use, falling back to the default when the
-// stored value is unknown.
 func (c Config) ProbeScope() Scope {
 	if !c.Scope.Valid() {
 		return ScopeHistory
@@ -187,10 +165,6 @@ func MergeConfig(stored, payload any) (map[string]any, error) {
 	return cfg.toMap(), nil
 }
 
-// toMap renders the canonical stored shape. The values written are the
-// effective ones, not the raw request: a threshold of 1 is stored as the
-// minimum it will actually run with, so what the dashboard reads back is what
-// the loop does.
 func (c Config) toMap() map[string]any {
 	scope := c.ProbeScope()
 	return map[string]any{
@@ -202,15 +176,10 @@ func (c Config) toMap() map[string]any {
 	}
 }
 
-// Marshal renders the configuration for a settings read.
 func (c Config) Marshal() map[string]any {
 	return c.toMap()
 }
 
-// failureKey builds the counter key for one provider/model pair. Both parts
-// are lowercased because the same model reaches this loop from a connection
-// row, a dashboard query and a probe verdict, and the three spellings do not
-// always agree on case.
 func failureKey(provider, model string) string {
 	return strings.ToLower(provider) + "/" + strings.ToLower(model)
 }
@@ -293,7 +262,6 @@ func DecodeFailures(stored any) Failures {
 	return decodeFailures(stored)
 }
 
-// decodeFailures is the internal form DecodeFailures exposes.
 func decodeFailures(stored any) Failures {
 	var f Failures
 	if stored == nil {

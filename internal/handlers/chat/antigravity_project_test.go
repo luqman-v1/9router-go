@@ -38,11 +38,13 @@ func TestFetchAntigravityProjectID_outcomes(t *testing.T) {
 		{
 			name:       "token rejected 401",
 			loadAssist: 401,
+			onboard:    401,
 			wantAuth:   true,
 		},
 		{
 			name:       "token rejected 403",
 			loadAssist: 403,
+			onboard:    403,
 			wantAuth:   true,
 		},
 		{
@@ -65,8 +67,12 @@ func TestFetchAntigravityProjectID_outcomes(t *testing.T) {
 			wantAuth:   false,
 		},
 		{
+			// A refused loadCodeAssist (503 while Google rotates a backend)
+			// is transient: onboarding retries it and the verdict stays
+			// non-definitive, so the connection is not cached as no-project.
 			name:       "concurrent connection refused is transient",
 			loadAssist: 503,
+			onboard:    503,
 			wantNoProj: false,
 		},
 	}

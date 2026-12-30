@@ -14,12 +14,8 @@ import (
 	"9router/proxy/internal/proxy/oauth"
 )
 
-// errRefreshRefused stands in for a refresh token the provider will not honour.
 var errRefreshRefused = errors.New("refresh token revoked")
 
-// stubOllamaUsage repoints the ollama quota endpoints at a test server. ollama
-// is the one usage fetcher with both endpoints behind package vars, so it is
-// the cheapest seam for exercising the generic refresh-then-read handler.
 func stubOllamaUsage(t *testing.T, usageURL, meURL string) {
 	t.Helper()
 	previousUsage, previousMe := ollamaUsageURL, ollamaMeURL
@@ -27,8 +23,6 @@ func stubOllamaUsage(t *testing.T, usageURL, meURL string) {
 	t.Cleanup(func() { ollamaUsageURL, ollamaMeURL = previousUsage, previousMe })
 }
 
-// hasQuotaRow reports whether a usage response carries a named quota row, so a
-// test asserts on the reading instead of on a raw JSON substring.
 func hasQuotaRow(body, name string) bool {
 	var payload struct {
 		Quotas map[string]jsontext.Value `json:"quotas"`
@@ -40,8 +34,6 @@ func hasQuotaRow(body, name string) bool {
 	return ok
 }
 
-// registerStubRefresher installs a process-wide refresher for a synthetic
-// provider and restores the previous registration afterwards.
 func registerStubRefresher(t *testing.T, provider string, fn oauth.Refresher) {
 	previous := oauth.Get(provider)
 	oauth.Register(provider, fn)
@@ -189,7 +181,7 @@ func TestHandleGetConnectionUsage_RefreshesExpiredTokenBeforeReading(t *testing.
 	// the blob mirrors that shape: a refresh that rotated one field but not the
 	// other would leave the stale copy in place for the fetcher to send.
 	payload := `{"accessToken":"stale","apiKey":"stale","refreshToken":"rt","expiresAt":"` + expired + `"}`
-	if err := repo.CreateProviderConnectionFull("conn-refresh", "ollama", "oauth", "Refresh", nil, payload); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-refresh", "ollama", "oauth", "Refresh", nil, payload); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 
@@ -242,7 +234,7 @@ func TestHandleGetConnectionUsage_RetriesOnceWhenProviderReportsAuthExpired(t *t
 	// A live expiresAt keeps the pre-read refresh out of the way, so this
 	// exercises the retry half on its own.
 	payload := `{"accessToken":"stale","apiKey":"stale","refreshToken":"rt","expiresAt":"2099-01-01T00:00:00Z"}`
-	if err := repo.CreateProviderConnectionFull("conn-retry", "ollama", "oauth", "Retry", nil, payload); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-retry", "ollama", "oauth", "Retry", nil, payload); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 
@@ -279,7 +271,7 @@ func TestHandleGetConnectionUsage_FailedRefreshStillReadsWithStoredToken(t *test
 
 	expired := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	payload := `{"accessToken":"still-valid","apiKey":"still-valid","refreshToken":"rt","expiresAt":"` + expired + `"}`
-	if err := repo.CreateProviderConnectionFull("conn-fail", "ollama", "oauth", "Fail", nil, payload); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-fail", "ollama", "oauth", "Fail", nil, payload); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 
@@ -315,7 +307,7 @@ func TestRunUsageRefresh_SpendsTheStoredRefreshToken(t *testing.T) {
 	// taken before that write and is now the stale one.
 	expired := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	stored := `{"accessToken":"stale","apiKey":"stale","refreshToken":"rt-rotated","expiresAt":"` + expired + `"}`
-	if err := repo.CreateProviderConnectionFull("conn-reuse", "ollama", "oauth", "Reuse", nil, stored); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-reuse", "ollama", "oauth", "Reuse", nil, stored); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 	snapshot := map[string]any{"accessToken": "stale", "apiKey": "stale", "refreshToken": "rt-stale", "expiresAt": expired}
@@ -353,7 +345,7 @@ func TestRunUsageRefresh_KeepsSnapshotWhenRowUnchanged(t *testing.T) {
 
 	expired := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	stored := `{"accessToken":"stale","apiKey":"stale","refreshToken":"rt-same","expiresAt":"` + expired + `"}`
-	if err := repo.CreateProviderConnectionFull("conn-same", "ollama", "oauth", "Same", nil, stored); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-same", "ollama", "oauth", "Same", nil, stored); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 	conn, err := repo.GetProviderConnectionByID("conn-same")
@@ -384,7 +376,7 @@ func TestRunUsageRefresh_FallsBackToSnapshotWhenRowIsUnreadable(t *testing.T) {
 	})
 
 	expired := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	if err := repo.CreateProviderConnectionFull("conn-gone", "ollama", "oauth", "Gone", nil, `{"refreshToken":"rt-only-on-row"}`); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-gone", "ollama", "oauth", "Gone", nil, `{"refreshToken":"rt-only-on-row"}`); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 	conn := &models.ProviderConnection{ID: "conn-does-not-exist", Provider: "ollama", AuthType: "oauth"}
@@ -608,5 +600,96 @@ func TestClaudeAutoPingCatchup_FailureRetainsDeadlineAndRespectsCooldown(t *test
 	}
 	if state.ShouldSkipAfterFailure(key, t3) {
 		t.Error("failureCache must be cleared after success")
+	}
+}
+
+// TestRunUsageRefresh_HoldsRefreshLockAndSpendsStoredToken pins the lock
+// invariant every other refresh caller already keeps: the usage path must
+// not spend a refresh token while another holder is mid-rotation, and the
+// token it finally spends must be the one the winner persisted while the
+// lock was held. Providers with single-use rotating refresh tokens (Nous,
+// OpenAI, minimax-code) revoke the whole session when a rotated token is
+// presented again, so spending the caller's snapshot token here bricks the
+// account with a permanent invalid_grant.
+func TestRunUsageRefresh_HoldsRefreshLockAndSpendsStoredToken(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	t.Cleanup(cleanup)
+
+	spentCh := make(chan string, 4)
+	registerStubRefresher(t, "ollama", func(_ context.Context, p *oauth.Params) (*oauth.TokenResult, error) {
+		spentCh <- p.RefreshToken
+		return &oauth.TokenResult{AccessToken: "at-after-lock", RefreshToken: "rt-after-lock", ExpiresIn: 3600}, nil
+	})
+
+	expired := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	stored := `{"accessToken":"stale","apiKey":"stale","refreshToken":"rt-lock-1","expiresAt":"` + expired + `"}`
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-lockrace", "ollama", "oauth", "LockRace", nil, stored); err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	conn, err := repo.GetProviderConnectionByID("conn-lockrace")
+	if err != nil || conn == nil {
+		t.Fatalf("read connection: %v", err)
+	}
+	snapshot := map[string]any{"accessToken": "stale", "apiKey": "stale", "refreshToken": "rt-lock-1", "expiresAt": expired}
+
+	h := &DashboardHandler{Repo: repo}
+	outcomeCh := make(chan usageRefreshOutcome, 1)
+
+	// Hold the per-connection lock the way the chat, background and probe
+	// paths do. While it is held, persist the winner's rotation the way
+	// those paths would, then release.
+	lockErr := oauth.WithRefreshLock(conn.ID, func() error {
+		go func() {
+			outcomeCh <- h.runUsageRefresh(t.Context(), conn, usageCredentials{raw: snapshot, provider: "ollama"})
+		}()
+		select {
+		case tok := <-spentCh:
+			t.Errorf("usage refresh spent %q while the per-connection refresh lock was held", tok)
+		case <-time.After(500 * time.Millisecond):
+		}
+		row, err := repo.GetProviderConnectionByID(conn.ID)
+		if err != nil || row == nil {
+			return errors.New("read row while holding lock failed")
+		}
+		var data map[string]any
+		if err := json.Unmarshal([]byte(row.Data), &data); err != nil {
+			return err
+		}
+		data["refreshToken"] = "rt-lock-2"
+		merged, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		return repo.UpdateConnectionData(context.Background(), conn.ID, string(merged))
+	})
+	if lockErr != nil {
+		t.Fatalf("hold refresh lock: %v", lockErr)
+	}
+
+	var outcome usageRefreshOutcome
+	select {
+	case outcome = <-outcomeCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("usage refresh did not finish after the lock was released")
+	}
+	if outcome.err != nil {
+		t.Fatalf("runUsageRefresh: %v", outcome.err)
+	}
+	if !outcome.attempted {
+		t.Fatal("refresh was not attempted")
+	}
+
+	var spent []string
+drain:
+	for {
+		select {
+		case tok := <-spentCh:
+			spent = append(spent, tok)
+		default:
+			break drain
+		}
+	}
+	if len(spent) != 1 || spent[0] != "rt-lock-2" {
+		t.Errorf("spent = %v, want exactly [rt-lock-2] (the token persisted while the lock was held)", spent)
 	}
 }

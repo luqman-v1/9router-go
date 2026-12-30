@@ -10,7 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// apply builds a fresh body, runs Apply, and returns it.
 func apply(t *testing.T, target, provider, model string, body map[string]any, override *Intent) map[string]any {
 	t.Helper()
 	b, _ := json.Marshal(body)

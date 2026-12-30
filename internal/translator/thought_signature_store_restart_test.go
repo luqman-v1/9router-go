@@ -9,8 +9,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// openTestSignatureRepo builds a real SQLite database through the normal schema
-// path, the same way the gateway bootstraps a fresh install.
 func openTestSignatureRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "signatures.sqlite")
@@ -25,8 +23,6 @@ func openTestSignatureRepo(t *testing.T) *db.Repo {
 	return db.NewRepo(conn)
 }
 
-// newProcess simulates a gateway restart: the in-memory map is rebuilt empty and
-// the signature store opens over the same backing database.
 func newProcess(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	SetThoughtSignaturePersistence(nil) // drops L1 memory, as a process exit would

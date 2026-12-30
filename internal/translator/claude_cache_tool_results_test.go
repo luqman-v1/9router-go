@@ -118,8 +118,6 @@ func TestAnchorClaudeCache_FinalToolResultsRespectTheBudget(t *testing.T) {
 	}
 }
 
-// toolLoopWithoutHeadAnchors is the same tool loop stripped of its system
-// prompt and tools array, so nothing but the client spends the budget.
 const toolLoopWithoutHeadAnchors = `{
 	"model": "claude-sonnet-4-5",
 	"messages": [
@@ -155,6 +153,37 @@ func TestAnchorClaudeCache_TypedFinalTurnIsUntouched(t *testing.T) {
 	assertMarkers(t, markerPositions(req), []string{"system[0]", "tools[1]"})
 }
 
+// A typed tail on a long conversation is the conversation: a session that wakes
+// after the 5m cache window would otherwise re-bill its entire history at full
+// price on every request that ends in text.
+func TestAnchorClaudeCache_LongTypedTailTakesAFreeSlot(t *testing.T) {
+	long := strings.Repeat("context ", 30000) // ~240 KB of history
+	body := withExtraTurns(toolLoopBody,
+		`{"role": "assistant", "content": [{"type": "text", "text": "`+long+`"}]},
+		 {"role": "user", "content": [{"type": "text", "text": "Thanks, and the tests?"}]}`)
+
+	req := anchoredRequest(t, []byte(body))
+
+	assertMarkers(t, markerPositions(req), []string{"system[0]", "tools[1]", "messages[6].0"})
+}
+
+// A string-content typed tail is wrapped into a block so it can carry the
+// breakpoint, and its text survives.
+func TestAnchorClaudeCache_LongTypedTailStringContent(t *testing.T) {
+	long := strings.Repeat("context ", 30000)
+	body := withExtraTurns(toolLoopBody,
+		`{"role": "assistant", "content": [{"type": "text", "text": "`+long+`"}]},
+		 {"role": "user", "content": "and the tests?"}`)
+
+	req := anchoredRequest(t, []byte(body))
+
+	assertMarkers(t, markerPositions(req), []string{"system[0]", "tools[1]", "messages[6].0"})
+	block := blockAt(t, req, 6, 0)
+	if block["type"] != "text" || block["text"] != "and the tests?" {
+		t.Errorf("tail block = %#v, want the original text", block)
+	}
+}
+
 // Re-anchoring an already anchored body must land on the same markers, or every
 // step of a tool loop would invalidate the cache the previous one wrote.
 func TestAnchorClaudeCache_FinalToolResultsAreIdempotent(t *testing.T) {
@@ -164,8 +193,6 @@ func TestAnchorClaudeCache_FinalToolResultsAreIdempotent(t *testing.T) {
 	assertMarkers(t, second, first)
 }
 
-// toolLoopWithClientMarkers returns base with a client breakpoint planted on
-// the given [message, block] positions.
 func toolLoopWithClientMarkers(t *testing.T, base string, positions [][2]int) []byte {
 	t.Helper()
 	var req map[string]any
@@ -195,15 +222,12 @@ func toolLoopWithClientMarkers(t *testing.T, base string, positions [][2]int) []
 	return out
 }
 
-// withExtraTurns appends turns to a request body's messages array, so a test
-// can vary the tail of the same conversation.
 func withExtraTurns(body, extraTurns string) string {
 	// Splice inside the messages array, not after the request object: the
 	// string suffix is `]` then `}`, and the new turns belong between them.
 	return strings.TrimSuffix(body, "]\n}") + ",\n\t\t" + extraTurns + "\n\t]\n}"
 }
 
-// anchoredRequest runs AnchorClaudeCache and decodes the result.
 func anchoredRequest(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var req map[string]any
@@ -213,9 +237,6 @@ func anchoredRequest(t *testing.T, body []byte) map[string]any {
 	return req
 }
 
-// markerPositions names every cache_control breakpoint in document order
-// ("system[0]", "tools[1]", "messages[3].1") so a test can assert the exact
-// anchoring rather than only counting markers.
 func markerPositions(req map[string]any) []string {
 	var out []string
 	appendMarked := func(prefix string, items []any) {
@@ -251,7 +272,6 @@ func asMessages(req map[string]any) []any {
 	return msgs
 }
 
-// markersIn lists the content-block indices carrying a breakpoint in one turn.
 func markersIn(req map[string]any, msgIdx int) []int {
 	var out []int
 	msgs := asMessages(req)

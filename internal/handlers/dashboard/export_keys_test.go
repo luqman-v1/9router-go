@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"context"
+
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -12,18 +14,26 @@ import (
 func TestHandleExportProviderKeys(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
+	// requireLogin is on by default in the fixture, so a caller with no
+	// credential is anonymous and #2037 refuses it the raw keys. This test
+	// pins the raw-credential contract for the operator caller, so it models
+	// the default local install with login disabled, which
+	// CallerIsDashboardPrivileged documents as privileged.
+	if err := repo.UpdateSettingsRaw(map[string]any{"requireLogin": false}); err != nil {
+		t.Fatalf("disable requireLogin: %v", err)
+	}
 
 	handler := NewDashboardHandler(repo)
 
 	p1 := 1
 	p2 := 2
-	if err := repo.CreateProviderConnectionFull("conn-1", "anthropic", "apikey", "Key 1", &p1, `{"apiKey":"sk-ant-12345"}`); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-1", "anthropic", "apikey", "Key 1", &p1, `{"apiKey":"sk-ant-12345"}`); err != nil {
 		t.Fatalf("failed to seed conn-1: %v", err)
 	}
-	if err := repo.CreateProviderConnectionFull("conn-2", "anthropic", "oauth", "OAuth 1", &p2, `{"accessToken":"tok-ant-67890"}`); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-2", "anthropic", "oauth", "OAuth 1", &p2, `{"accessToken":"tok-ant-67890"}`); err != nil {
 		t.Fatalf("failed to seed conn-2: %v", err)
 	}
-	if err := repo.CreateProviderConnectionFull("conn-3", "openai", "apikey", "OpenAI Key", &p1, `{"apiKey":"sk-oai-99999"}`); err != nil {
+	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-3", "openai", "apikey", "OpenAI Key", &p1, `{"apiKey":"sk-oai-99999"}`); err != nil {
 		t.Fatalf("failed to seed conn-3: %v", err)
 	}
 

@@ -2,20 +2,19 @@ package chat
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	json "encoding/json/v2"
-	"errors"
 	"fmt"
-	"hash/fnv"
+	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
-	"unicode/utf8"
 
+	"9router/proxy/internal/budget"
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/detection"
-	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
@@ -23,15 +22,21 @@ import (
 	"9router/proxy/internal/pricing"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/usagetracker"
+	"9router/proxy/internal/webhook"
 )
 
-// shouldLogRequestDetail checks if request detail logging is enabled by settings.
-func shouldLogRequestDetail(repo *db.Repo, isError bool) bool {
-	if repo == nil {
+func reqIDNonce() string {
+	var b [4]byte
+	_, _ = crand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (h *ChatHandler) shouldLogRequestDetail(ctx context.Context, isError bool) bool {
+	if h == nil || h.Repo == nil {
 		return true
 	}
-	settings, err := repo.GetSettings()
-	if err != nil || settings == nil {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return true
 	}
 	if settings.ObservabilityMode == "off" {
@@ -43,218 +48,6 @@ func shouldLogRequestDetail(repo *db.Repo, isError bool) bool {
 	return true
 }
 
-var dailyUsageMu sync.Mutex
-
-const maxPersistedErrorLen = 512
-
-// LogFailure persists a bounded, credential-free diagnostic for a failed or
-// aborted request. It intentionally does not touch usageHistory/daily totals.
-//
-// ctx is the request context, and it is not optional: the abort verdict is
-// taken from it, so a call site that passes a nil context records a client
-// abort as an ordinary 502 while the response says 499. The same context and
-// the same classifier decide both, so the row and the response agree.
-func (h *ChatHandler) LogFailure(
-	ctx context.Context,
-	info *UsageLogInfo,
-	usage *translator.OpenAIUsage,
-	err error,
-	latencyMs int64,
-	requestBody []byte,
-	metrics *streamMetrics,
-) {
-	if info == nil || h.Repo == nil || err == nil {
-		return
-	}
-	if usage == nil {
-		usage = &translator.OpenAIUsage{}
-	}
-	now := time.Now().UTC()
-	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
-	tokens := map[string]int{
-		"prompt_tokens":               usage.PromptTokens,
-		"completion_tokens":           usage.CompletionTokens,
-		"cached_tokens":               usage.GetCachedTokens(),
-		"cache_creation_input_tokens": usage.CacheCreationInputTokens,
-	}
-	addCacheCreationSplit(tokens, usage)
-	if info.SavedTokens > 0 {
-		tokens["original_input_tokens"] = info.OriginalInputTokens
-		tokens["compressed_input_tokens"] = info.OriginalInputTokens - info.SavedTokens
-		tokens["saved_tokens"] = info.SavedTokens
-		tokens["saved_percent"] = info.SavedPercent
-	}
-	statusCode := http.StatusBadGateway
-	var upstreamErr *upstreamError
-	if errors.As(err, &upstreamErr) && upstreamErr.StatusCode > 0 {
-		statusCode = upstreamErr.StatusCode
-	}
-	if isClientCanceled(ctx, err) {
-		statusCode = StatusClientClosedRequest
-	}
-	message := extractErrorText([]byte(err.Error()))
-	if message == "" {
-		var upstreamErr *upstreamError
-		if errors.As(err, &upstreamErr) {
-			message = extractErrorText(upstreamErr.Body)
-		}
-	}
-	if message == "" {
-		message = "request failed"
-	}
-	message = sanitizeDetailError(message)
-	var responseContent string
-	if metrics != nil {
-		responseContent = metrics.ResponseBuf.String()
-		if len(responseContent) > constants.MaxResponseContentLen {
-			responseContent = truncateDetailText(responseContent, constants.MaxResponseContentLen, "...[truncated]")
-		}
-	}
-	startedAt := info.StartedAt
-	if startedAt.IsZero() {
-		startedAt = now.Add(-time.Duration(latencyMs) * time.Millisecond)
-	}
-
-	status := "error"
-	if isClientCanceled(ctx, err) || statusCode == StatusClientClosedRequest {
-		status = "canceled"
-	}
-
-	var openaiReq translator.OpenAIRequest
-	_ = json.Unmarshal(requestBody, &openaiReq)
-	tools := detection.ExtractToolCallsFromOpenAIMessages(openaiReq.Messages)
-	findings := detection.DetectLoops(tools, message)
-	var loopWarning string
-
-	failurePayload := map[string]any{
-		"id":             reqID,
-		"provider":       info.Provider,
-		"model":          info.Model,
-		"requestedModel": info.RequestedModel,
-		"connectionId":   info.ConnectionID,
-		"connName":       info.ConnName,
-		"connEmail":      info.ConnEmail,
-		"account":        info.AccountLabel(),
-		"apiKey":         maskAPIKey(info.APIKey),
-		"combo":          info.ComboName,
-		"protocol":       info.Protocol,
-		"cacheSource":    info.CacheSource,
-		"status":         status,
-		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
-		"startedAt":      startedAt.Format("2006-01-02T15:04:05.000Z"),
-		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
-		"latency": map[string]int64{
-			"ttft":  metricsTTFT(metrics),
-			"total": latencyMs,
-		},
-		"tokens":   tokens,
-		"request":  map[string]any{"messages": extractMessagesForLogging(openaiReq.Messages)},
-		"response": map[string]any{"error": message, "status": statusCode, "content": responseContent},
-	}
-	if len(findings) > 0 {
-		failurePayload["anomalies"] = findings
-		loopWarning = findings[0].Message
-	}
-
-	if rec := FallbackAttemptRecorderFrom(ctx); rec != nil {
-		if attempts := rec.Snapshot(); len(attempts) > 0 {
-			failurePayload["attempts"] = attempts
-		}
-	}
-	reqData, marshalErr := json.Marshal(failurePayload)
-	if marshalErr != nil {
-		return
-	}
-
-	isProxyBlocked := upstreamErr != nil && strings.Contains(string(upstreamErr.Body), `"proxy_error"`)
-
-	failureRepo := h.Repo
-	failureID, failureProvider := reqID, info.Provider
-	failureModel, failureConn := info.Model, info.ConnectionID
-	failureData := string(reqData)
-	failureAPIKey, failureEndpoint := info.APIKey, info.Endpoint
-
-	logDetail := shouldLogRequestDetail(h.Repo, true)
-
-	enqueueUsageWrite(func() {
-		if logDetail {
-			if insertErr := failureRepo.InsertRequestDetail(
-				failureID,
-				failureProvider,
-				failureModel,
-				failureConn,
-				"error",
-				failureData,
-			); insertErr != nil {
-				log.Error("usage", "insert failed request detail failed", "error", insertErr)
-			}
-		}
-		if !isProxyBlocked {
-			h.upsertDailyUsageError(failureProvider, failureModel, failureEndpoint, failureConn, failureAPIKey, status)
-		}
-	})
-
-	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
-		Timestamp:        now.Format(time.RFC3339),
-		Model:            info.Model,
-		Provider:         info.Provider,
-		PromptTokens:     usage.PromptTokens,
-		CompletionTokens: usage.CompletionTokens,
-		CachedTokens:     usage.GetCachedTokens(),
-		Status:           status,
-		RequestedModel:   info.RequestedModel,
-		ComboName:        info.ComboName,
-		LatencyMs:        latencyMs,
-		LoopWarning:      loopWarning,
-	}, h.Repo)
-
-	observ.RecordRequest(info.Provider, info.Model, info.Endpoint, statusCode)
-	observ.RecordDuration(info.Provider, info.Model, time.Duration(latencyMs)*time.Millisecond)
-}
-
-func metricsTTFT(metrics *streamMetrics) int64 {
-	if metrics == nil {
-		return 0
-	}
-	return metrics.TTFT
-}
-
-func sanitizeDetailError(message string) string {
-	return truncateDetailText(message, maxPersistedErrorLen, "...[truncated]")
-}
-
-// truncateDetailText bounds text stored in a request-detail row.
-//
-// The cut is by byte, so it can land inside a multi-byte rune and leave a
-// fragment that is no longer valid UTF-8. encoding/json/v2 — the marshaler
-// used for these rows — rejects such a string outright instead of replacing
-// the bad bytes as encoding/json v1 did, so one CJK or emoji character
-// straddling the limit used to fail the whole marshal and silently drop the
-// row, the daily aggregate and the recent-requests entry with it.
-//
-// Invalid bytes are scrubbed on the untruncated path too: a value that
-// arrived already malformed is just as fatal to the marshal as one this
-// function damaged. The ContainsFunc guard keeps that path free — measured
-// at 0 allocs/op — by returning the original string when nothing needs
-// fixing. The truncated path allocates once for the concatenated result,
-// which is what the bare s[:max] + suffix did as well.
-func truncateDetailText(s string, max int, suffix string) string {
-	if len(s) > max {
-		if !strings.ContainsFunc(s[:max], isInvalidRune) {
-			return s[:max] + suffix
-		}
-		return strings.ToValidUTF8(s[:max], "") + suffix
-	}
-	if !strings.ContainsFunc(s, isInvalidRune) {
-		return s
-	}
-	return strings.ToValidUTF8(s, "")
-}
-
-// isInvalidRune reports whether r is a byte sequence Go could not decode.
-func isInvalidRune(r rune) bool { return r == utf8.RuneError }
-
-// LogUsage is the exported method to persist a usage record and update connection metadata.
 func (h *ChatHandler) LogUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
 	h.logUsage(ctx, info, usage, latencyMs, requestBody, metrics)
 }
@@ -272,23 +65,24 @@ func addCacheCreationSplit(tokens map[string]int, usage *translator.OpenAIUsage)
 	}
 }
 
-// cacheCreationSplitJSON renders the split as trailing JSON fields, or "" when
-// the upstream never reported it.
+// cacheCreationSplitJSON renders the split as comma-free JSON members, or ""
+// when the upstream never reported it. joinJSONTail adds the separators.
 func cacheCreationSplitJSON(usage *translator.OpenAIUsage) string {
-	out := ""
+	var parts []string
 	if usage.CacheCreation5mInputTokens > 0 {
-		out += fmt.Sprintf(`,"cache_creation_5m_input_tokens":%d`, usage.CacheCreation5mInputTokens)
+		parts = append(parts, fmt.Sprintf(`"cache_creation_5m_input_tokens":%d`, usage.CacheCreation5mInputTokens))
 	}
 	if usage.CacheCreation1hInputTokens > 0 {
-		out += fmt.Sprintf(`,"cache_creation_1h_input_tokens":%d`, usage.CacheCreation1hInputTokens)
+		parts = append(parts, fmt.Sprintf(`"cache_creation_1h_input_tokens":%d`, usage.CacheCreation1hInputTokens))
 	}
-	return out
+	return strings.Join(parts, ",")
 }
 
 func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
 	if usage == nil {
 		usage = &translator.OpenAIUsage{}
 	}
+	omit := logOmissionFromContext(ctx)
 
 	var ttftMs int64
 	var respContent string
@@ -301,20 +95,19 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		metrics.OutputTokens = usage.CompletionTokens
 	}
 
-	// Fallback token estimation if upstream emitted zero tokens
-	if usage.PromptTokens == 0 && len(requestBody) > 0 {
-		usage.PromptTokens = CountValueChars(requestBody) / 4
-		if usage.PromptTokens == 0 {
-			usage.PromptTokens = 1
-		}
-	}
-	if usage.CompletionTokens == 0 && len(respContent) > 0 {
-		usage.CompletionTokens = CountValueChars(respContent) / 4
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = 1
-		}
+	// The repair runs before the evidence is derived, and the counter it fills
+	// is tagged by hand rather than left to the derivation: a filled input
+	// arrives as a positive count, which the derivation would otherwise read as
+	// reported (#1758).
+	repairedInput := repairTrailingInput(usage, requestBody)
+	evidence := deriveUsageEvidence(usage, requestBody, respContent)
+	if repairedInput {
+		evidence.Input = usageFieldEvidence{Source: usageEstimated, Method: "body_estimate"}
 	}
 
+	// A total computed from a repaired input is derived, not reported: the
+	// provider never stated it, and a caller reading the row must be able to
+	// tell. The evidence carries that beside the number.
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
 	cachedTokens := usage.GetCachedTokens()
 	cacheCreationTokens := usage.CacheCreationInputTokens
@@ -333,20 +126,25 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	})
 	metaJSON := fmt.Sprintf(`{"provider":"%s","model":"%s","connectionId":"%s"}`, info.Provider, info.Model, info.ConnectionID)
 
-	usageKVs := []any{
-		"provider", info.Provider, "model", info.Model,
-		"prompt", usage.PromptTokens, "completion", usage.CompletionTokens, "cached", cachedTokens,
-		"cache_creation", cacheCreationTokens, "cache_creation_5m", usage.CacheCreation5mInputTokens,
-		"cache_creation_1h", usage.CacheCreation1hInputTokens,
-		"ttft_ms", ttftMs, "latency_ms", latencyMs, "cost", cost,
+	// Built only when an Info line will actually be emitted: at LOG_LEVEL=error
+	// — the level most deployments run at — the slice, the two metric calls and
+	// the formatted compression summary were all discarded by shouldLog.
+	if log.InfoEnabled() {
+		usageKVs := []any{
+			"provider", info.Provider, "model", info.Model,
+			"prompt", usage.PromptTokens, "completion", usage.CompletionTokens, "cached", cachedTokens,
+			"cache_creation", cacheCreationTokens, "cache_creation_5m", usage.CacheCreation5mInputTokens,
+			"cache_creation_1h", usage.CacheCreation1hInputTokens,
+			"ttft_ms", ttftMs, "latency_ms", latencyMs, "cost", cost,
+		}
+		if metrics != nil {
+			usageKVs = append(usageKVs, "tok_per_sec", metrics.TokPerSec(), "max_gap_ms", metrics.MaxGapMs)
+		}
+		if info.SavedTokens > 0 {
+			usageKVs = append(usageKVs, "compressed", fmt.Sprintf("%d->%d (%d%% saved)", info.OriginalInputTokens, info.OriginalInputTokens-info.SavedTokens, info.SavedPercent))
+		}
+		log.Info("usage", "logged", append(usageKVs, info.ConnIdentityKV()...)...)
 	}
-	if metrics != nil {
-		usageKVs = append(usageKVs, "tok_per_sec", metrics.TokPerSec(), "max_gap_ms", metrics.MaxGapMs)
-	}
-	if info.SavedTokens > 0 {
-		usageKVs = append(usageKVs, "compressed", fmt.Sprintf("%d->%d (%d%% saved)", info.OriginalInputTokens, info.OriginalInputTokens-info.SavedTokens, info.SavedPercent))
-	}
-	log.Info("usage", "logged", append(usageKVs, info.ConnIdentityKV()...)...)
 
 	// Reconcile the limiter's TPM reservation against what the turn actually
 	// cost. Without this the bucket is charged an estimate forever: a key whose
@@ -361,7 +159,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// reasoning_tokens belongs here for the same reason as the cache figures:
 	// the stored row is what the dashboard bills and charts from, so omitting
 	// it makes every reasoning turn look cheaper than it was.
-	tokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d,"reasoning_tokens":%d%s}`, usage.PromptTokens, usage.CompletionTokens, totalTokens, cachedTokens, cacheCreationTokens, usage.ReasoningTokens(), cacheCreationSplitJSON(usage))
+	tokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d,"reasoning_tokens":%d%s}`,
+		usage.PromptTokens, usage.CompletionTokens, totalTokens, cachedTokens, cacheCreationTokens,
+		usage.ReasoningTokens(), joinJSONTail(cacheCreationSplitJSON(usage), usageEvidenceJSON(evidence)))
 	// The caller is recorded beside the upstream credential (#365). A per-key
 	// token budget is measured from what THAT client spent, and
 	// usageHistory.apiKey holds the provider credential — which attributed every
@@ -370,6 +170,10 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
 		clientKey = maskAPIKey(caller.Key)
 	}
+	// Per-request spam capture (#2661): the capture middleware stamped the
+	// real client IP on the request; the row rides the bundle's transaction,
+	// so the ledger and the ranking always agree.
+	bundleSpam := spamCaptureFromContext(ctx, clientKey, "success", http.StatusOK)
 	// The three persistence units below leave the response goroutine: the row,
 	// the detail payload and the daily aggregate are booked by the usage
 	// writer in the order they are enqueued here. Everything the client or the
@@ -380,14 +184,46 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	usageConnID, usageAPIKey, usageEndpoint := info.ConnectionID, info.APIKey, info.Endpoint
 	usagePrompt, usageCompletion := usage.PromptTokens, usage.CompletionTokens
 	usageTotal := totalTokens
-	enqueueUsageWrite(func() {
-		if repo == nil {
-			return
-		}
-		if err := repo.InsertUsageHistory(usageProvider, usageModel, usageConnID, maskAPIKey(usageAPIKey), usageEndpoint, usagePrompt, usageCompletion, cost, "success", usageTotal, metaJSON, tokensJSON, clientKey); err != nil {
-			log.Error("usage", "insert failed", "error", err)
-		}
-	})
+	// The request's rows go into one bundle and one transaction. The detail row
+	// is filled in below when detail logging is on; without it the bundle is a
+	// history row alone, which is what a logs-off deployment writes anyway.
+	// A pointer, not a value: the detail row below is filled in after this
+	// enqueue, and the job must see it. Both writes stay in the same job, so the
+	// bundle is fully built before the worker runs it.
+	bundle := &db.UsageBundleWrite{
+		Provider: usageProvider, Model: usageModel, ConnectionID: usageConnID,
+		APIKey: maskAPIKey(usageAPIKey), Endpoint: usageEndpoint,
+		PromptTokens: usagePrompt, CompletionTkns: usageCompletion,
+		Cost: cost, Status: "success", TotalTokens: usageTotal,
+		Meta: metaJSON, TokensJSON: tokensJSON, ClientKey: clientKey,
+		// #2716: the tags the budget gate measured this request under, so the
+		// next one reads its spend from the rows its own turns wrote.
+		Tags: tagLedgerAttribution(ctx),
+		// #2712: the client's per-run cost tag, stored verbatim on the row
+		// so GET /api/usage/by-run returns this call under its run.
+		SessionTag: handlerutil.GetRunTag(ctx),
+		// #2661: the capture row built above, written inside the same tx.
+		Spam: bundleSpam,
+	}
+	// The agent-session aggregate (#2710): the session identity rides the ctx
+	// the chat handlers built, and the counters upsert inside the bundle's
+	// transaction, so they always move with the usage row.
+	bundle.Session = &db.AgentSessionUpsert{
+		ClientKey:       clientKey,
+		ClientSessionID: handlerutil.GetSessionID(ctx),
+		Provider:        info.Provider,
+		Model:           info.Model,
+		ConnectionID:    info.ConnectionID,
+		Cost:            cost,
+		Success:         true,
+		Tokens: db.AgentSessionTokens{
+			Input:         int64(usage.PromptTokens),
+			Output:        int64(usage.CompletionTokens),
+			CacheRead:     int64(cachedTokens),
+			CacheCreation: int64(cacheCreationTokens),
+			Reasoning:     int64(usage.ReasoningTokens()),
+		},
+	}
 
 	// Prometheus mirrors the row that was just inserted: a request is counted
 	// once, labelled with the provider/model the usage row names, and never
@@ -399,8 +235,50 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		cost*1_000_000, ttftMs,
 	)
 
+	// Session budget attribution (#2721): the served turn's settled cost
+	// lands on the session's process-local counter — the measured number the
+	// gate read — while the hold released at turn end kept the in-flight
+	// window honest. A turn the pricing table cannot price contributes
+	// nothing, the same zero the ledger row records.
+	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil && caller.MaxBudgetPerSession > 0 {
+		if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" {
+			budget.ChargeSession(caller.Key, sessionID, int64(math.Round(cost*1_000_000)))
+		}
+	}
+
+	// Request-completion webhook (issue #2665): aggregates only, fired
+	// fire-and-forget. The caller key travels in its masked form and the
+	// emitter's masker may replace it with "[masked]" unless the operator
+	// opted out. The settings row is this request's own holder, so the gate
+	// costs no read of its own.
+	if s := h.settingsForRequest(ctx); s != nil && s.WebhookEnabled && s.WebhookEvents.Usage {
+		callerID := ""
+		if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
+			callerID = caller.ID
+		}
+		webhook.Notify("usage", map[string]any{
+			"event":            "usage",
+			"name":             "request_completed",
+			"provider":         info.Provider,
+			"model":            info.Model,
+			"endpoint":         info.Endpoint,
+			"apiKeyId":         callerID,
+			"apiKey":           clientKey,
+			"promptTokens":     usage.PromptTokens,
+			"completionTokens": usage.CompletionTokens,
+			"totalTokens":      totalTokens,
+			"costMicros":       cost * 1_000_000,
+			"latencyMs":        latencyMs,
+			"status":           "success",
+		})
+	}
+
 	now := time.Now().UTC()
-	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
+	// The crypto/rand suffix keeps concurrent turns to one model (the normal
+	// agent-loop pattern) off the same id: UnixMilli+model collided, and the
+	// requestDetails insert is ON CONFLICT(id) DO NOTHING, so the loser's row
+	// was silently dropped (#2826).
+	reqID := fmt.Sprintf("%d-%s-%s", now.UnixMilli(), info.Model, reqIDNonce())
 
 	if h.Repo != nil && (info.SavedTokens > 0 || info.OriginalInputTokens > 0) {
 		mode := resolveCompressionMode(h.TokenSaver)
@@ -424,6 +302,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 			ActualCacheReadTokens:  cachedTokens,
 			ActualCacheWriteTokens: cacheCreationTokens,
 			SkipReason:             skipReason,
+			RTKCategoryCounts:      info.RTKCategoryCounts,
 		}
 		compressionRepo := h.Repo
 		enqueueUsageWrite(func() {
@@ -434,22 +313,33 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	_ = json.Unmarshal(requestBody, &openaiReq)
 	tools := detection.ExtractToolCallsFromOpenAIMessages(openaiReq.Messages)
 	findings := detection.DetectLoops(tools, "")
-	var loopWarning string
-	reqMsgs := extractMessagesForLogging(openaiReq.Messages)
-
-	tokensMap := map[string]int{
-		"prompt_tokens":               usage.PromptTokens,
-		"completion_tokens":           usage.CompletionTokens,
-		"cached_tokens":               cachedTokens,
-		"cache_creation_input_tokens": cacheCreationTokens,
-		"reasoning_tokens":            usage.ReasoningTokens(),
+	// A body the caller asked to omit is never captured into the row — the
+	// extraction is skipped, not run and redacted. The response capture above
+	// stays: deriveUsageEvidence reads it for the accounting metadata the
+	// usageHistory row stores, and only the detail row's body field drops it.
+	var reqMsgs []loggedMessage
+	if !omit.omitRequest {
+		reqMsgs = extractMessagesForLogging(openaiReq.Messages)
 	}
-	addCacheCreationSplit(tokensMap, usage)
+	var loopWarning string
+
+	// The five base keys are always stored, zero included; the rest stay zero
+	// unless the upstream or the compressor reported them, which the omitzero
+	// tags turn into absence — the same shape the map's conditional inserts gave.
+	tokensMap := requestDetailTokens{
+		PromptTokens:          usage.PromptTokens,
+		CompletionTokens:      usage.CompletionTokens,
+		CachedTokens:          cachedTokens,
+		CacheCreationInTokens: cacheCreationTokens,
+		ReasoningTokens:       usage.ReasoningTokens(),
+	}
+	tokensMap.CacheCreation5mIn = usage.CacheCreation5mInputTokens
+	tokensMap.CacheCreation1hIn = usage.CacheCreation1hInputTokens
 	if info.SavedTokens > 0 {
-		tokensMap["original_input_tokens"] = info.OriginalInputTokens
-		tokensMap["compressed_input_tokens"] = info.OriginalInputTokens - info.SavedTokens
-		tokensMap["saved_tokens"] = info.SavedTokens
-		tokensMap["saved_percent"] = info.SavedPercent
+		tokensMap.OriginalInputTokens = info.OriginalInputTokens
+		tokensMap.CompressedInputTokens = info.OriginalInputTokens - info.SavedTokens
+		tokensMap.SavedTokens = info.SavedTokens
+		tokensMap.SavedPercent = info.SavedPercent
 	}
 
 	startedAtUsage := info.StartedAt
@@ -457,55 +347,85 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		startedAtUsage = now.Add(-time.Duration(latencyMs) * time.Millisecond)
 	}
 
-	detailPayload := map[string]any{
-		"id":             reqID,
-		"provider":       info.Provider,
-		"model":          info.Model,
-		"requestedModel": info.RequestedModel,
-		"connectionId":   info.ConnectionID,
-		"connName":       info.ConnName,
-		"connEmail":      info.ConnEmail,
-		"account":        info.AccountLabel(),
-		"apiKey":         maskAPIKey(info.APIKey),
-		"combo":          info.ComboName,
-		"protocol":       info.Protocol,
-		"cacheSource":    info.CacheSource,
-		"status":         "success",
-		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
-		"startedAt":      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
-		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
-		"latency":        map[string]int64{"ttft": ttftMs, "total": latencyMs},
-		"tokens":         tokensMap,
-		"cost":           cost,
-		"request":        map[string]any{"messages": reqMsgs},
-		"response":       map[string]any{"content": respContent},
+	row := requestDetailRow{
+		ID:             reqID,
+		Provider:       info.Provider,
+		Model:          info.Model,
+		RequestedModel: info.RequestedModel,
+		ConnectionID:   info.ConnectionID,
+		ConnName:       info.ConnName,
+		ConnEmail:      info.ConnEmail,
+		Account:        info.AccountLabel(),
+		APIKey:         maskAPIKey(info.APIKey),
+		Combo:          info.ComboName,
+		Protocol:       info.Protocol,
+		CacheSource:    info.CacheSource,
+		Status:         "success",
+		Timestamp:      now.Format("2006-01-02T15:04:05.000Z"),
+		StartedAt:      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
+		EndedAt:        now.Format("2006-01-02T15:04:05.000Z"),
+		Latency:        requestDetailLatency{Ttft: ttftMs, Total: latencyMs},
+		Tokens:         tokensMap,
+		Cost:           cost,
+		Response:       requestDetailResponse{Content: collapseOversizedDataURLForLog(respContent)},
+	}
+	row.Request.Messages = reqMsgs
+	// The header may only narrow the operator's mode — shouldLogRequestDetail
+	// still decides whether this row exists — so the row keeps its accounting
+	// fields and each omitted body is replaced by the marker the dashboard's
+	// payload view shows.
+	if omit.omitRequest {
+		row.Request.Messages = []loggedMessage{{Content: omitMarker}}
+	}
+	if omit.omitResponse {
+		row.Response.Content = omitMarker
 	}
 	if len(findings) > 0 {
-		detailPayload["anomalies"] = findings
+		row.Anomalies = findings
 		loopWarning = findings[0].Message
 	}
 	if rec := FallbackAttemptRecorderFrom(ctx); rec != nil {
 		if attempts := rec.Snapshot(); len(attempts) > 0 {
-			detailPayload["attempts"] = attempts
+			row.Attempts = attempts
+		}
+		if decision := rec.RouteDecision(info, "success", http.StatusOK, latencyMs); len(decision) > 0 {
+			row.Decision = decision
 		}
 	}
-	reqData, err := json.Marshal(detailPayload)
+	// The settings read decides the row's fate: the mask runs only when a row
+	// will actually be written, so "off"/"errors_only" on a success pays no
+	// scan for a payload that is never stored. Tail sampling narrows the same
+	// decision on a success: a fast trace survives only by the sample rate.
+	// The row goes to disk, so a credential the client pasted is masked out
+	// of it before the write.
+	logDetail := h.shouldLogRequestDetail(ctx, false) && h.keepSampledTrace(ctx, latencyMs)
+	reqData, err := json.Marshal(row)
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
 	}
-	// The settings read decides the row's fate now; only the write leaves.
-	if shouldLogRequestDetail(h.Repo, false) {
-		detailRepo := h.Repo
-		detailID, detailProvider := reqID, info.Provider
-		detailModel, detailConn := info.Model, info.ConnectionID
-		detailData := string(reqData)
-		enqueueUsageWrite(func() {
-			if err := detailRepo.InsertRequestDetail(detailID, detailProvider, detailModel, detailConn, "success", detailData); err != nil {
-				log.Error("usage", "insert request detail failed", "error", err)
-			}
-		})
+	if logDetail {
+		if masked, changed := redactStoredDetailBytes(reqData); changed {
+			reqData = masked
+		}
 	}
+	// Only the write leaves.
+	if logDetail {
+		bundle.DetailID, bundle.DetailData = reqID, reqData
+	}
+
+	// Enqueued here, after the detail fields are set: the async worker runs a
+	// job inline when the writer is in synchronous mode (tests, and the
+	// deploy-time switch), so a bundle enqueued earlier would land without the
+	// detail row beside it.
+	enqueueUsageWrite(func() {
+		if repo == nil {
+			return
+		}
+		if err := repo.WriteUsageBundle(*bundle); err != nil {
+			log.Error("usage", "insert failed", "error", err)
+		}
+	})
 
 	dailyProvider, dailyModel, dailyEndpoint := info.Provider, info.Model, info.Endpoint
 	dailyConn, dailyAPIKey := info.ConnectionID, info.APIKey
@@ -518,6 +438,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		Timestamp:        now.Format(time.RFC3339),
 		Model:            info.Model,
 		Provider:         info.Provider,
+		Endpoint:         info.Endpoint,
 		RequestedModel:   info.RequestedModel,
 		ComboName:        info.ComboName,
 		LatencyMs:        latencyMs,
@@ -526,363 +447,6 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		CachedTokens:     cachedTokens,
 		Status:           "ok",
 		LoopWarning:      loopWarning,
+		RequestID:        reqID,
 	}, h.Repo)
-}
-
-// extractRequestMessages extracts truncated messages from the request body for logging.
-func extractRequestMessages(body []byte) []map[string]string {
-	var req translator.OpenAIRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		return nil
-	}
-	return extractMessagesForLogging(req.Messages)
-}
-
-func extractMessagesForLogging(messages []translator.OpenAIMessage) []map[string]string {
-	if len(messages) == 0 {
-		return nil
-	}
-	msgs := make([]map[string]string, 0, len(messages))
-	for _, m := range messages {
-		content := extractContent(m.Content)
-		content = truncateDetailText(content, constants.MaxMessageContentLen, "...")
-		entry := map[string]string{"role": m.Role, "content": content}
-		if len(m.ToolCalls) > 0 {
-			names := make([]string, 0, len(m.ToolCalls))
-			for _, tc := range m.ToolCalls {
-				names = append(names, toolCallSignature(tc.Function.Name, tc.Function.Arguments))
-			}
-			entry["tool_calls"] = strings.Join(names, ",")
-		}
-		msgs = append(msgs, entry)
-	}
-	if len(msgs) > constants.MaxLoggedMessages {
-		msgs = msgs[len(msgs)-constants.MaxLoggedMessages:]
-	}
-	return msgs
-}
-
-// toolCallSignature renders one tool call as "name#hash8" for request-detail logs.
-// The full arguments can be large, secret-laden or schema-quirked, so the log
-// keeps only the name (what the loop detector actually reports) plus a short
-// hash of the arguments (enough to prove in the detail modal whether the
-// flagged calls were really identical, which is the stuck-loop definition).
-func toolCallSignature(name, args string) string {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(strings.TrimSpace(args)))
-	return fmt.Sprintf("%s#%08x", name, h.Sum32())
-}
-
-// extractContent handles content that is either a string or array of content blocks.
-func extractContent(content any) string {
-	switch v := content.(type) {
-	case string:
-		return v
-	case []any:
-		parts := make([]string, 0, len(v))
-		for _, block := range v {
-			if m, ok := block.(map[string]any); ok {
-				if text, ok := m["text"].(string); ok {
-					parts = append(parts, text)
-				}
-			}
-		}
-		return strings.Join(parts, " ")
-	default:
-		return fmt.Sprintf("%v", content)
-	}
-}
-
-// upsertDailyUsage reads the existing daily aggregate, merges new tokens, and upserts.
-func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, apiKey string, promptTokens, completionTokens, cachedTokens int, cost float64) {
-	dailyUsageMu.Lock()
-	defer dailyUsageMu.Unlock()
-
-	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-
-	data := parseDailyData(existing)
-
-	data["requests"] = getJSONInt(data, "requests") + 1
-	data["promptTokens"] = getJSONInt(data, "promptTokens") + promptTokens
-	data["completionTokens"] = getJSONInt(data, "completionTokens") + completionTokens
-	data["cachedTokens"] = getJSONInt(data, "cachedTokens") + cachedTokens
-	data["cost"] = getJSONFloat(data, "cost") + cost
-
-	data["totalPromptTokens"] = getJSONInt(data, "totalPromptTokens") + promptTokens
-	data["totalCompletionTokens"] = getJSONInt(data, "totalCompletionTokens") + completionTokens
-	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
-
-	// byProvider
-	byProvider := getJSONMap(data, "byProvider")
-	pp := getJSONMap(byProvider, provider)
-	pp["requests"] = getJSONInt(pp, "requests") + 1
-	pp["promptTokens"] = getJSONInt(pp, "promptTokens") + promptTokens
-	pp["completionTokens"] = getJSONInt(pp, "completionTokens") + completionTokens
-	pp["cachedTokens"] = getJSONInt(pp, "cachedTokens") + cachedTokens
-	pp["cost"] = getJSONFloat(pp, "cost") + cost
-	byProvider[provider] = pp
-	data["byProvider"] = byProvider
-
-	// byModel
-	modelKey := model + "|" + provider
-	byModel := getJSONMap(data, "byModel")
-	mm := getJSONMap(byModel, modelKey)
-	mm["requests"] = getJSONInt(mm, "requests") + 1
-	mm["promptTokens"] = getJSONInt(mm, "promptTokens") + promptTokens
-	mm["completionTokens"] = getJSONInt(mm, "completionTokens") + completionTokens
-	mm["cachedTokens"] = getJSONInt(mm, "cachedTokens") + cachedTokens
-	mm["cost"] = getJSONFloat(mm, "cost") + cost
-	if mm["rawModel"] == nil {
-		mm["rawModel"] = model
-	}
-	if mm["provider"] == nil {
-		mm["provider"] = provider
-	}
-	byModel[modelKey] = mm
-	data["byModel"] = byModel
-
-	// byApiKey
-	apiKeyVal := maskAPIKey(apiKey)
-	if apiKeyVal == "" {
-		apiKeyVal = "local-no-key"
-	}
-	akKey := apiKeyVal + "|" + model + "|" + provider
-	byApiKey := getJSONMap(data, "byApiKey")
-	ak := getJSONMap(byApiKey, akKey)
-	ak["requests"] = getJSONInt(ak, "requests") + 1
-	ak["promptTokens"] = getJSONInt(ak, "promptTokens") + promptTokens
-	ak["completionTokens"] = getJSONInt(ak, "completionTokens") + completionTokens
-	ak["cachedTokens"] = getJSONInt(ak, "cachedTokens") + cachedTokens
-	ak["cost"] = getJSONFloat(ak, "cost") + cost
-	ak["rawModel"] = model
-	ak["provider"] = provider
-	ak["apiKey"] = apiKeyVal
-	byApiKey[akKey] = ak
-	data["byApiKey"] = byApiKey
-
-	// byEndpoint
-	epKey := endpoint + "|" + model + "|" + provider
-	byEndpoint := getJSONMap(data, "byEndpoint")
-	ep := getJSONMap(byEndpoint, epKey)
-	ep["requests"] = getJSONInt(ep, "requests") + 1
-	ep["promptTokens"] = getJSONInt(ep, "promptTokens") + promptTokens
-	ep["completionTokens"] = getJSONInt(ep, "completionTokens") + completionTokens
-	ep["cachedTokens"] = getJSONInt(ep, "cachedTokens") + cachedTokens
-	ep["cost"] = getJSONFloat(ep, "cost") + cost
-	if ep["endpoint"] == nil {
-		ep["endpoint"] = endpoint
-	}
-	if ep["rawModel"] == nil {
-		ep["rawModel"] = model
-	}
-	if ep["provider"] == nil {
-		ep["provider"] = provider
-	}
-	byEndpoint[epKey] = ep
-	data["byEndpoint"] = byEndpoint
-
-	// byAccount
-	if connectionID != "" {
-		byAccount := getJSONMap(data, "byAccount")
-		acc := getJSONMap(byAccount, connectionID)
-		acc["requests"] = getJSONInt(acc, "requests") + 1
-		acc["promptTokens"] = getJSONInt(acc, "promptTokens") + promptTokens
-		acc["completionTokens"] = getJSONInt(acc, "completionTokens") + completionTokens
-		acc["cachedTokens"] = getJSONInt(acc, "cachedTokens") + cachedTokens
-		acc["cost"] = getJSONFloat(acc, "cost") + cost
-		if acc["rawModel"] == nil {
-			acc["rawModel"] = model
-		}
-		if acc["provider"] == nil {
-			acc["provider"] = provider
-		}
-		byAccount[connectionID] = acc
-		data["byAccount"] = byAccount
-	}
-
-	// providers (legacy nested format)
-	providers := getJSONMap(data, "providers")
-	pd := getJSONMap(providers, provider)
-	pd["promptTokens"] = getJSONInt(pd, "promptTokens") + promptTokens
-	pd["completionTokens"] = getJSONInt(pd, "completionTokens") + completionTokens
-	pd["requests"] = getJSONInt(pd, "requests") + 1
-
-	models := getJSONMap(pd, "models")
-	md := getJSONMap(models, model)
-	md["promptTokens"] = getJSONInt(md, "promptTokens") + promptTokens
-	md["completionTokens"] = getJSONInt(md, "completionTokens") + completionTokens
-	md["requests"] = getJSONInt(md, "requests") + 1
-	models[model] = md
-	pd["models"] = models
-	providers[provider] = pd
-	data["providers"] = providers
-
-	dataJSON, err := json.Marshal(data)
-	if err != nil {
-		log.Error("usage", "marshal daily usage failed", "error", err)
-		return
-	}
-	if err := h.Repo.UpsertUsageDaily(dateKey, string(dataJSON)); err != nil {
-		log.Error("usage", "upsert daily usage failed", "error", err)
-	}
-}
-
-// parseDailyData parses an existing daily JSON string into a mutable map.
-func parseDailyData(raw string) map[string]any {
-	if raw == "" {
-		return make(map[string]any)
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || m == nil {
-		return make(map[string]any)
-	}
-	return m
-}
-
-// getJSONInt extracts an int from a JSON map (stored as float64 after unmarshal).
-func getJSONInt(m map[string]any, key string) int {
-	if v, ok := m[key]; ok {
-		if n, ok := v.(float64); ok {
-			return int(n)
-		}
-	}
-	return 0
-}
-
-func getJSONFloat(m map[string]any, key string) float64 {
-	if v, ok := m[key]; ok {
-		if n, ok := v.(float64); ok {
-			return n
-		}
-	}
-	return 0
-}
-
-// getJSONMap extracts or creates a nested map from a JSON map.
-func getJSONMap(m map[string]any, key string) map[string]any {
-	if v, ok := m[key]; ok {
-		if sub, ok := v.(map[string]any); ok {
-			return sub
-		}
-	}
-	return make(map[string]any)
-}
-
-// maskAPIKey returns a masked version of an API key for storage. The canonical
-// implementation lives in handlerutil so the usage-stats reader can derive the
-// same mask from a stored row to recover the key's name.
-func maskAPIKey(key string) string {
-	return handlerutil.MaskAPIKey(key)
-}
-
-// resolveCompressionMode names the saver configuration that produced a saving,
-// so the usage page's mode breakdown says which one did the work.
-//
-// The mode comes from the switches alone. It used to be seeded from
-// savedTokens > 0, which attributed a saving from any stage to "rtk" —
-// headroom-only compression was filed as RTK, and an operator could not tell
-// which engine did the work.
-//
-// Headroom is a stage of its own rather than folded into "rtk": it is a separate
-// switch, with its own engine, and an operator reading the breakdown needs to
-// see it separately from the in-process savers that ran before it.
-func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
-	hasRTK := false
-	hasCaveman := false
-	hasPonytail := false
-	hasADHD := false
-	hasHeadroom := false
-
-	if ts != nil {
-		hasRTK = ts.RTKEnabled()
-		hasCaveman = ts.CavemanEnabled()
-		hasPonytail = ts.PonytailEnabled()
-		hasADHD = ts.ADHDEnabled()
-		hasHeadroom = ts.HeadroomEnabled()
-	}
-
-	personaCount := 0
-	if hasCaveman {
-		personaCount++
-	}
-	if hasPonytail {
-		personaCount++
-	}
-	if hasADHD {
-		personaCount++
-	}
-
-	// "stacked" means more than one distinct stage acted on the same request:
-	// RTK, headroom and the style prompts are all separate stages.
-	stageCount := personaCount
-	if hasRTK {
-		stageCount++
-	}
-	if hasHeadroom {
-		stageCount++
-	}
-	if stageCount > 1 {
-		return "stacked"
-	}
-	if hasHeadroom {
-		return "headroom"
-	}
-	if hasRTK {
-		return "rtk"
-	}
-	if hasCaveman {
-		return "caveman"
-	}
-	if hasADHD {
-		return "adhd"
-	}
-	if hasPonytail {
-		return "ponytail"
-	}
-	// Nothing was switched on, so no stage ran. "none" rather than "rtk":
-	// the old fallback claimed RTK compressed a request on an instance where
-	// RTK was off, which is the one mode an operator would never question.
-	return "none"
-}
-
-func (h *ChatHandler) upsertDailyUsageError(provider, model, endpoint, connectionID, apiKey, status string) {
-	if status == "canceled" {
-		return
-	}
-	dailyUsageMu.Lock()
-	defer dailyUsageMu.Unlock()
-	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-	data := parseDailyData(existing)
-	data["requests"] = getJSONInt(data, "requests") + 1
-	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
-	data["errors"] = getJSONInt(data, "errors") + 1
-
-	byProvider := getJSONMap(data, "byProvider")
-	pp := getJSONMap(byProvider, provider)
-	pp["requests"] = getJSONInt(pp, "requests") + 1
-	pp["errors"] = getJSONInt(pp, "errors") + 1
-	byProvider[provider] = pp
-	data["byProvider"] = byProvider
-
-	modelKey := model + "|" + provider
-	byModel := getJSONMap(data, "byModel")
-	mm := getJSONMap(byModel, modelKey)
-	mm["requests"] = getJSONInt(mm, "requests") + 1
-	mm["errors"] = getJSONInt(mm, "errors") + 1
-	if mm["rawModel"] == nil {
-		mm["rawModel"] = model
-	}
-	if mm["provider"] == nil {
-		mm["provider"] = provider
-	}
-	byModel[modelKey] = mm
-	data["byModel"] = byModel
-
-	updatedJSON, err := json.Marshal(data)
-	if err != nil {
-		return
-	}
-	_ = h.Repo.UpsertUsageDaily(dateKey, string(updatedJSON))
 }

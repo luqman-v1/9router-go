@@ -140,7 +140,6 @@ func deepSeekArgumentsObject(encoded string) (map[string]any, bool) {
 	return args, true
 }
 
-// deepSeekWithoutNonce strips the binding property and re-encodes the object.
 func deepSeekWithoutNonce(args map[string]any) (string, bool) {
 	trimmed := make(map[string]any, len(args))
 	for key, value := range args {
@@ -219,11 +218,6 @@ func deepSeekCompiledSchema(raw string) (func(map[string]any) error, bool) {
 	return validate, true
 }
 
-// deepSeekSchemaCacheMaxEntries caps the compiled-schema cache. The key is
-// the client-supplied schema bytes, so an uncapped cache grows with every
-// distinct schema a client sends (#1167 item 1). The cap and the
-// evict-the-oldest rule mirror the repo's session caches
-// (pplxSessionMaxEntries, deepSeekSessionStore.evictOldestLocked).
 const deepSeekSchemaCacheMaxEntries = 200
 
 type deepSeekSchemaCacheEntry struct {
@@ -236,9 +230,6 @@ var (
 	deepSeekSchemaCacheMu sync.RWMutex
 )
 
-// deepSeekSchemaCacheStore records one compiled schema (a nil validator is a
-// cached compile failure) and evicts the oldest entry when the cache grows
-// past its cap.
 func deepSeekSchemaCacheStore(key string, validate func(map[string]any) error) {
 	deepSeekSchemaCacheMu.Lock()
 	defer deepSeekSchemaCacheMu.Unlock()
@@ -257,18 +248,10 @@ func deepSeekSchemaCacheStore(key string, validate func(map[string]any) error) {
 	}
 }
 
-// deepSeekDSMLMarkup matches the DSML dialect in every spelling the site emits:
-// the bars may be full-width (U+FF5C) or ASCII, padded or not, and the marker
-// may name `calls`, `invoke` or `parameter`.
 var deepSeekDSMLMarkup = regexp.MustCompile(`(?i)</?(?:｜｜|\|\|?)DSML(?:｜｜|\|\|?)\s*(?:calls|invoke|parameter)\b`)
 
-// deepSeekToolMarkup matches a bare `<tool>` or `<tool_call>` opener.
 var deepSeekToolMarkup = regexp.MustCompile(`(?i)</?(?:tool|tool_call)(?::|\s|>)`)
 
-// deepSeekStrayToolTag matches a tool tag left outside an accepted call — the
-// empty `<tool></tool>` shell a JSON-body wrapper leaves behind once the inner
-// object has been promoted, the unmatched opener of a doubled wrapper, and the
-// `</tool_call>` of a block the parser rejected for its name only.
 var deepSeekStrayToolTag = regexp.MustCompile(`(?i)</?(?:tool|tool_call)(?::[A-Za-z0-9_.+-]+)?(?:\s[^>]*)?>`)
 
 // deepSeekStripStrayToolTags removes those shells from the text around accepted

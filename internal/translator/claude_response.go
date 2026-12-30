@@ -20,12 +20,14 @@ type ClaudeToOpenAIStreamState struct {
 	NextToolCallIndex int
 	ToolCalls         map[int]*ClaudeStreamToolCall // key: block_index
 	Usage             *OpenAIUsage
+
+	// structuredTextBlocks marks block indices whose tool_use is the
+	// gateway's forced structured-output tool (StructuredOutputTool),
+	// rewritten to text so the JSON lands in message.content (key:
+	// block_index).
+	structuredTextBlocks map[int]bool
 }
 
-// modelUnknown is what a Messages stream that omits `model` falls back to
-// when the request did not name one either. It is a placeholder, not a claim
-// about which model answered: a real model id hardcoded here outlives the
-// model it names, and the client echoes it in every chunk.
 const modelUnknown = "unknown"
 
 // ClaudeStreamToolCall tracks an in-flight tool call block.
@@ -33,6 +35,11 @@ type ClaudeStreamToolCall struct {
 	Index int
 	ID    string
 	Name  string
+	// StreamedInput records that at least one input_json_delta arrived for
+	// this block. A tool that takes no input sends none, so its streamed
+	// arguments stay "" — which OpenAI clients reject when they parse them
+	// as JSON. content_block_stop closes such a call with "{}".
+	StreamedInput bool
 }
 
 // TranslateClaudeChunkToOpenAI converts a single Claude SSE payload into OpenAI SSE format chunk(s).
@@ -103,6 +110,11 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 				if err == nil {
 					cached := CachedTokensFromJSON(rawUsage)
 					cacheCreate := usageInt(u["cache_creation_input_tokens"])
+					// A gateway that nests the write instead of reporting the
+					// flat Anthropic key still has to have it counted.
+					if n, ok := cacheCreationTokensFromUsage(rawUsage); ok {
+						cacheCreate = n
+					}
 					cache5m, cache1h := claudeCacheCreationFromMap(u["cache_creation"])
 					state.Usage = NormalizeClaudeUsage(&OpenAIUsage{
 						PromptTokens:               usageInt(u["input_tokens"]),
@@ -132,28 +144,39 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 		if block != nil {
 			bType, _ := block["type"].(string)
 			if bType == "tool_use" {
-				callIdx := state.NextToolCallIndex
-				state.NextToolCallIndex++
-				toolID, _ := block["id"].(string)
-				toolName, _ := block["name"].(string)
-				state.ToolCalls[blockIdx] = &ClaudeStreamToolCall{
-					Index: callIdx,
-					ID:    toolID,
-					Name:  toolName,
-				}
-				writeChunk(map[string]any{
-					"tool_calls": []map[string]any{
-						{
-							"index": callIdx,
-							"id":    toolID,
-							"type":  "function",
-							"function": map[string]any{
-								"name":      toolName,
-								"arguments": "",
+				if name, _ := block["name"].(string); name == StructuredOutputTool {
+					// The gateway's forced structured-output tool, not a client
+					// tool: rewrite the block to text so the JSON lands in
+					// message.content.
+					if state.structuredTextBlocks == nil {
+						state.structuredTextBlocks = make(map[int]bool)
+					}
+					state.structuredTextBlocks[blockIdx] = true
+					writeChunk(map[string]any{"content": ""}, nil, nil)
+				} else {
+					callIdx := state.NextToolCallIndex
+					state.NextToolCallIndex++
+					toolID, _ := block["id"].(string)
+					toolName, _ := block["name"].(string)
+					state.ToolCalls[blockIdx] = &ClaudeStreamToolCall{
+						Index: callIdx,
+						ID:    toolID,
+						Name:  toolName,
+					}
+					writeChunk(map[string]any{
+						"tool_calls": []map[string]any{
+							{
+								"index": callIdx,
+								"id":    toolID,
+								"type":  "function",
+								"function": map[string]any{
+									"name":      toolName,
+									"arguments": "",
+								},
 							},
 						},
-					},
-				}, nil, nil)
+					}, nil, nil)
+				}
 			}
 		}
 
@@ -175,6 +198,7 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 			case "input_json_delta":
 				if partial, ok := delta["partial_json"].(string); ok {
 					if tc, exists := state.ToolCalls[blockIdx]; exists {
+						tc.StreamedInput = true
 						writeChunk(map[string]any{
 							"tool_calls": []map[string]any{
 								{
@@ -186,9 +210,36 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 								},
 							},
 						}, nil, nil)
+					} else if state.structuredTextBlocks != nil && state.structuredTextBlocks[blockIdx] {
+						// Unwrapped structured-output block: the JSON lands in
+						// message.content, not in a tool call.
+						writeChunk(map[string]any{"content": partial}, nil, nil)
 					}
 				}
 			}
+		}
+
+	case "content_block_stop":
+		// A tool that takes no input streams no input_json_delta, so its
+		// arguments are still "". OpenAI clients parse the accumulated
+		// arguments as JSON and reject "" (the non-streaming path already
+		// sends "{}"), so close it as an empty object. Mirrors upstream
+		// decolua/9router f597cd2d.
+		idxVal, _ := raw["index"].(float64)
+		blockIdx := int(idxVal)
+		if tc, exists := state.ToolCalls[blockIdx]; exists && !tc.StreamedInput {
+			tc.StreamedInput = true // close once, even if the event repeats
+			writeChunk(map[string]any{
+				"tool_calls": []map[string]any{
+					{
+						"index": tc.Index,
+						"id":    tc.ID,
+						"function": map[string]any{
+							"arguments": "{}",
+						},
+					},
+				},
+			}, nil, nil)
 		}
 
 	case "message_delta":
@@ -205,6 +256,12 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 				switch stopReason {
 				case "tool_use":
 					finishReason = "tool_calls"
+					if len(state.structuredTextBlocks) > 0 {
+						// The only tool was the gateway's forced
+						// structured-output tool, unwrapped to text: the turn
+						// is a normal answer, not a tool call.
+						finishReason = "stop"
+					}
 				case "max_tokens":
 					finishReason = "length"
 				case "end_turn", "stop_sequence":
@@ -254,9 +311,6 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 	return buf.Bytes(), nil
 }
 
-// claudeCacheCreationFromMap reads the per-window cache-write split out of a
-// decoded usage map. A chunk without the object yields (0, 0), which the
-// dashboard renders as "not reported" rather than "no 5-minute write".
 func claudeCacheCreationFromMap(raw any) (int, int) {
 	m, ok := raw.(map[string]any)
 	if !ok {
@@ -310,6 +364,10 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 	var contentBuilder strings.Builder
 	var reasoningBuilder strings.Builder
 	var toolCalls []map[string]any
+	// structuredUnwrapped is set when a content block is the gateway's forced
+	// structured-output tool (CarryClaudeStructuredOutput): its JSON input is
+	// rewritten into message.content instead of a tool call.
+	structuredUnwrapped := false
 
 	for _, block := range raw.Content {
 		switch block.Type {
@@ -318,6 +376,15 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 		case "thinking":
 			reasoningBuilder.WriteString(block.Thinking)
 		case "tool_use":
+			if block.Name == StructuredOutputTool {
+				argsStr := string(block.Input)
+				if argsStr == "" {
+					argsStr = "{}"
+				}
+				contentBuilder.WriteString(argsStr)
+				structuredUnwrapped = true
+				continue
+			}
 			argsStr := string(block.Input)
 			if argsStr == "" {
 				argsStr = "{}"
@@ -337,6 +404,11 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 	switch raw.StopReason {
 	case "tool_use":
 		finishReason = "tool_calls"
+		if structuredUnwrapped {
+			// The only tool was the gateway's forced structured-output tool,
+			// unwrapped to text: the turn is a normal answer, not a tool call.
+			finishReason = "stop"
+		}
 	case "max_tokens":
 		finishReason = "length"
 	case "end_turn", "stop_sequence":
@@ -357,11 +429,20 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 		msgObj["tool_calls"] = toolCalls
 	}
 
+	cacheCreate := raw.Usage.CacheCreationInputTokens
+	var rawEnv struct {
+		Usage jsontext.Value `json:"usage"`
+	}
+	if json.Unmarshal(claudeBody, &rawEnv) == nil {
+		if n, ok := cacheCreationTokensFromUsage(rawEnv.Usage); ok {
+			cacheCreate = n
+		}
+	}
 	usage := NormalizeClaudeUsage(&OpenAIUsage{
 		PromptTokens:             raw.Usage.InputTokens,
 		CompletionTokens:         raw.Usage.OutputTokens,
 		CachedTokens:             raw.Usage.CacheReadInputTokens,
-		CacheCreationInputTokens: raw.Usage.CacheCreationInputTokens,
+		CacheCreationInputTokens: cacheCreate,
 	})
 	raw.Usage.CacheCreation.apply(usage)
 	respObj := map[string]any{

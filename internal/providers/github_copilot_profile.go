@@ -43,8 +43,6 @@ const (
 	GitHubCopilotRefreshUserAgent = "GithubCopilot/1.0"
 )
 
-// safeCopilotVersionPattern bounds the env override to a version-shaped token
-// so a malformed value cannot inject header syntax.
 var safeCopilotVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
 
 // GitHubCopilotCLIVersionString returns the effective CLI version, honouring a

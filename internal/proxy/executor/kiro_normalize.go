@@ -98,7 +98,6 @@ func normalizeKiroUpstreamModelId(model string) string {
 	return model
 }
 
-// kiroIntegrityGateEnv turns off the full-turn integrity pass.
 const kiroIntegrityGateEnv = "KIRO_INTEGRITY_GATE"
 
 // kiroIntegrityGateEnabled reports whether a Kiro turn is buffered to the end

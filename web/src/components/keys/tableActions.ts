@@ -2,15 +2,18 @@
 // one trigger, so the rules the table depends on are stated once here rather
 // than re-derived in the markup.
 //
-// Batch actions run one request per key on purpose: there is no bulk endpoint, and
-// a single failing key must not roll back the keys that already succeeded. The
-// outcome is therefore a tally, not a yes/no.
+// Delete runs one bulk request (#2659) and tallies the server's per-key
+// results; the toggle actions have no bulk endpoint and stay one request per
+// key here. Either way, a single failing key must not roll back the keys that
+// already succeeded, so the outcome is a tally, not a yes/no.
 
 export interface KeyOutcome {
   ok: number
   failed: number
-  /** Names or ids of the keys the server rejected, for the message. */
+  /** Ids of the keys the server rejected, for the batch selection (#2919). */
   failedIds: string[]
+  /** Display labels for `failedIds`, for the message — never for the selection. */
+  failedLabels: string[]
 }
 
 /** Whether a run of batch actions should stay disabled. */
@@ -28,14 +31,17 @@ export async function runBatch(
   action: (id: string) => Promise<unknown>,
   label: (id: string) => string = (id) => id,
 ): Promise<KeyOutcome> {
-  const outcome: KeyOutcome = { ok: 0, failed: 0, failedIds: [] }
+  const outcome: KeyOutcome = { ok: 0, failed: 0, failedIds: [], failedLabels: [] }
   for (const id of ids) {
     try {
       await action(id)
       outcome.ok += 1
     } catch {
       outcome.failed += 1
-      outcome.failedIds.push(label(id))
+      // The selection keeps ids so a retry re-sends the id; the label is for
+      // the message only.
+      outcome.failedIds.push(id)
+      outcome.failedLabels.push(label(id))
     }
   }
   return outcome
@@ -50,7 +56,7 @@ export function batchSummary(verb: string, outcome: KeyOutcome): string {
   }
   const base =
     outcome.ok === 0 ? `No key was ${verb}.` : `${outcome.ok} ${outcome.ok === 1 ? 'key was' : 'keys were'} ${verb}.`
-  return `${base} ${outcome.failed} failed: ${outcome.failedIds.join(', ')}.`
+  return `${base} ${outcome.failed} failed: ${outcome.failedLabels.join(', ')}.`
 }
 
 /**
@@ -89,4 +95,16 @@ export function toggleOne(selectedIds: string[], id: string): string[] {
   return selectedIds.includes(id)
     ? selectedIds.filter((current) => current !== id)
     : [...selectedIds, id]
+}
+
+/**
+ * A selection can outlive the filter that was active when it was made, and a
+ * batch action must never reach a row the operator cannot see (#2938). The raw
+ * selection is kept so clearing the filter restores it; the batch targets are
+ * the selection ordered by, and limited to, the visible list. Same contract as
+ * getVisibleProxyPoolSelection (components/proxypools/helpers.ts).
+ */
+export function visibleSelection(allIds: string[], selectedIds: string[]): string[] {
+  const selected = new Set(selectedIds)
+  return allIds.filter((id) => selected.has(id))
 }

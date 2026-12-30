@@ -106,6 +106,13 @@ func setupTestDB(t *testing.T) (*db.Repo, func()) {
 		cleanup()
 		t.Fatalf("failed to create ledger tables: %v", err)
 	}
+	// The assessment engine's row table (issue #2683): HandleAssess reads and
+	// writes it on every run, so a fixture without it fails every sweep with
+	// "no such table" rather than a measured verdict.
+	if err := db.EnsureAssessmentTables(database); err != nil {
+		cleanup()
+		t.Fatalf("failed to create assessment tables: %v", err)
+	}
 	if err := db.EnsureAdditiveColumns(database); err != nil {
 		cleanup()
 		t.Fatalf("failed to apply additive columns: %v", err)
@@ -115,12 +122,14 @@ func setupTestDB(t *testing.T) (*db.Repo, func()) {
 }
 
 func setupTestRouter(repo *db.Repo) chi.Router {
+	// Every test gets a cold models cache. The cache is package-level (the
+	// dashboard is a singleton in production), so without this two subtests
+	// that seed the same connection id would share a cached catalogue and the
+	// second would never reach its probe stub.
+	liveModelsCatalog = &modelsCatalog{entries: make(map[string]modelsCatalogEntry)}
 	return setupTestRouterWith(repo, NewDashboardHandler(repo))
 }
 
-// setupTestRouterWith mounts the real route table over a caller-built handler,
-// so a test can inject an optional dependency (the model-health loop, say) and
-// still exercise the route param population the handler depends on.
 func setupTestRouterWith(repo *db.Repo, h *DashboardHandler) chi.Router {
 	r := chi.NewRouter()
 	RegisterRoutes(r, h)

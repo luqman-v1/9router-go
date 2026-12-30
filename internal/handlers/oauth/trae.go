@@ -174,8 +174,6 @@ func parseTraeCallback(raw string) (refresh, loginHost, cloudTok string, err err
 	return refresh, loginHost, cloudTok, nil
 }
 
-// HandleTraeExchange exchanges the callback (or imports a pasted JWT) and stores the connection.
-// POST /api/oauth/trae/exchange
 func (h *OAuthHandler) HandleTraeExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code string `json:"code"`
@@ -284,7 +282,6 @@ func (h *OAuthHandler) HandleTraeExchange(w http.ResponseWriter, r *http.Request
 		connName = "Trae"
 	}
 	connID := "trae-" + shortHash(accessToken)
-	now := currentTimestamp()
 	dataMap := map[string]any{"apiKey": accessToken, "accessToken": accessToken}
 	if refreshToken != "" {
 		dataMap["refreshToken"] = refreshToken
@@ -305,29 +302,41 @@ func (h *OAuthHandler) HandleTraeExchange(w http.ResponseWriter, r *http.Request
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
-	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-				connName, string(dataBytes), now, connID,
-			)
-		} else {
-			_, err = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
-				connID, "trae", connName, string(dataBytes), now, now,
-			)
-		}
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
-			return
-		}
+	if err := h.upsertOAuthExchangeConnection(r.Context(), connID, "trae", connName, dataMap, dataBytes, true); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "authorized", "id": connID, "connectionId": connID,
 		"provider": "trae", "name": connName, "email": email,
 	})
+}
+
+func (h *OAuthHandler) upsertOAuthExchangeConnection(ctx context.Context, connID, provider, connName string, dataMap map[string]any, dataBytes []byte, preserveRefresh bool) error {
+	if h.Repo == nil || h.Repo.RawDB() == nil {
+		return nil
+	}
+	existing, getErr := h.Repo.GetProviderConnectionByID(connID)
+	if getErr == nil && existing != nil {
+		if preserveRefresh {
+			if rt, _ := dataMap["refreshToken"].(string); rt == "" {
+				var old map[string]any
+				if jerr := json.Unmarshal([]byte(existing.Data), &old); jerr == nil {
+					if prevRT, ok := old["refreshToken"].(string); ok && prevRT != "" {
+						dataMap["refreshToken"] = prevRT
+						remarshaled, merr := json.Marshal(dataMap)
+						if merr != nil {
+							return merr
+						}
+						dataBytes = remarshaled
+					}
+				}
+			}
+		}
+		return h.Repo.ReplaceProviderConnectionPayload(ctx, connID, connName, string(dataBytes))
+	}
+	priority := h.Repo.ResolveDefaultPriority(ctx, provider)
+	return h.Repo.CreateProviderConnectionFull(ctx, connID, provider, "oauth", connName, &priority, string(dataBytes))
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -339,7 +348,6 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// trimTokenPrefix strips a leading "Cloud-IDE-JWT " or "Bearer " (case-insensitive).
 func trimTokenPrefix(s string) string {
 	lowered := strings.ToLower(s)
 	for _, pfx := range []string{"cloud-ide-jwt ", "bearer "} {

@@ -20,12 +20,6 @@ func DeriveKey(masterKey []byte) []byte {
 	return mac.Sum(nil)
 }
 
-// entryHash is the chain hash of e, covering every stored column plus the
-// previous row's hash. The field order, the 0x1f separator and the
-// microsecond timestamp are the algorithm: a change to any of them breaks
-// verification of every previously written chain. Without a key it degrades
-// to plain SHA-256, which still catches accidental edits but not deliberate
-// forgery.
 func entryHash(key []byte, e Entry) string {
 	var h hash.Hash
 	if len(key) > 0 {
@@ -63,7 +57,6 @@ func entryHash(key []byte, e Entry) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// chainReader is the slice of the audit store Verify needs.
 type chainReader interface {
 	ChainIDs(ctx context.Context) ([]string, error)
 	Chain(ctx context.Context, chainID string, afterSeq int64, limit int) ([]Entry, error)

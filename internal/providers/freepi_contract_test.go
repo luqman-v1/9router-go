@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// freepiFixtureDir holds verbatim shapes of every api.freepi.ai response the
-// free-pi provider depends on (see the README there for provenance).
 const freepiFixtureDir = "testdata/freepi"
 
 // TestFreePiFixturesAreValidJSON is the cheap guard: a fixture that does not

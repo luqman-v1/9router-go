@@ -263,6 +263,36 @@ func TestMatchReleaseAsset(t *testing.T) {
 	if url := matchReleaseAsset(assets, "windows", "amd64"); url != "url-windows-amd64" {
 		t.Errorf("expected url-windows-amd64, got %s", url)
 	}
+
+	// Regression for #1229: in the v1.9.16 release the Windows tray
+	// companion asset is listed before the server binary, and its name
+	// also contains the "windows" and "amd64" substrings — the server
+	// binary must still win in the OS/arch match. An uncovered platform
+	// has no installable server asset and must not receive a fallback.
+	v1916 := []releaseAsset{
+		{Name: "9router-go-tray-windows-amd64.exe", BrowserDownloadURL: "url-tray-windows-amd64"},
+		{Name: "9router-go-windows-amd64.exe", BrowserDownloadURL: "url-server-windows-amd64"},
+		{Name: "9router-go-linux-amd64", BrowserDownloadURL: "url-server-linux-amd64"},
+		{Name: "SHA256SUMS.txt", BrowserDownloadURL: "url-checksums"},
+	}
+	cases := []struct {
+		name       string
+		assets     []releaseAsset
+		targetOS   string
+		targetArch string
+		want       string
+	}{
+		{"tray listed first, server wins", v1916, "windows", "amd64", "url-server-windows-amd64"},
+		{"uncovered platform has no asset", v1916, "freebsd", "amd64", ""},
+		{"other platforms unaffected", v1916, "linux", "amd64", "url-server-linux-amd64"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if url := matchReleaseAsset(tc.assets, tc.targetOS, tc.targetArch); url != tc.want {
+				t.Errorf("expected %s, got %s", tc.want, url)
+			}
+		})
+	}
 }
 
 func TestAutoUpdate_StatusAndToggle(t *testing.T) {
@@ -285,8 +315,6 @@ func TestAutoUpdate_StatusAndToggle(t *testing.T) {
 	}
 }
 
-// platformBinaryAsset is the release asset name for the platform the tests run
-// on, which is the entry the checksum manifest has to carry.
 func platformBinaryAsset() string {
 	name := fmt.Sprintf("9router-go_%s_%s", runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
@@ -295,8 +323,6 @@ func platformBinaryAsset() string {
 	return name
 }
 
-// releaseServer serves the release endpoints the cycle needs; the handlers
-// capture `base` after the call, so the asset URLs can point back here.
 func releaseServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Request)) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(handler))
@@ -464,9 +490,6 @@ func TestAssetFileName(t *testing.T) {
 	}
 }
 
-// updateAssetTarGz packs payload as the single entry of a .tar.gz, so the
-// checksum a release publishes for the archive is the digest of the extracted
-// binary PerformSelfUpdate compares against.
 func updateAssetTarGz(t *testing.T, payload []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -487,9 +510,6 @@ func updateAssetTarGz(t *testing.T, payload []byte) []byte {
 	return buf.Bytes()
 }
 
-// stubRunningBinary stands in for the executable PerformSelfUpdate swaps, so the
-// tests can observe the file it leaves behind without renaming the running test
-// binary itself.
 func stubRunningBinary(t *testing.T, payload []byte) string {
 	t.Helper()
 	stub := filepath.Join(t.TempDir(), "9router-go")
@@ -716,8 +736,11 @@ func TestCheckUpdate_ManifestWithoutDigestFallsThroughToReleaseDigest(t *testing
 	if info.SHA256 != digest {
 		t.Errorf("SHA256 = %q, want the release digest %q", info.SHA256, digest)
 	}
-	if info.Source != "github_releases" {
-		t.Errorf("Source = %q, want github_releases", info.Source)
+	if info.Source != "manifest" {
+		// opt85: the manifest's version is the pin, so the answer's
+		// authority is the manifest even when the digest (and only
+		// the digest) was filled from the release feed.
+		t.Errorf("Source = %q, want manifest: the pin is the answer, the feed only fills the digest", info.Source)
 	}
 	if !info.HasUpdate || info.LatestVersion != "1.9.7" {
 		t.Fatalf("expected 1.9.7 to be reported as available, got %+v", info)
@@ -795,5 +818,100 @@ func TestCheckUpdate_UpToDateManifestNeedsNoDigest(t *testing.T) {
 	}
 	if info.Source != "manifest" {
 		t.Errorf("Source = %q, want manifest", info.Source)
+	}
+}
+
+func TestCheckUpdate_ManifestWithoutDigestServesAsFallbackWhenGitHubFails(t *testing.T) {
+	previousVersion := CurrentVersion
+	previousAPI := githubReleasesAPI
+	t.Cleanup(func() {
+		CurrentVersion = previousVersion
+		githubReleasesAPI = previousAPI
+	})
+	CurrentVersion = "1.9.6"
+
+	var releaseRequests int
+	server := releaseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version.json" {
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"downloadUrl":   "https://example.invalid/releases/latest",
+				"latestVersion": "1.9.7",
+				"releaseNotes":  "notes from manifest",
+			})
+			return
+		}
+		releaseRequests++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+
+	githubReleasesAPI = server.URL + "/repos/%s/releases/latest"
+	t.Setenv("UPDATE_URL", server.URL+"/version.json")
+	t.Setenv("UPDATE_REPO", "owner/repo")
+
+	info, err := CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("expected manifest lead to serve as fallback on GitHub outage, got error: %v", err)
+	}
+	if releaseRequests != 1 {
+		t.Fatalf("expected 1 GitHub Releases attempt before falling back, got %d", releaseRequests)
+	}
+	if !info.HasUpdate || info.LatestVersion != "1.9.7" {
+		t.Fatalf("expected 1.9.7 update info from manifest fallback, got %+v", info)
+	}
+	if info.ReleaseNotes != "notes from manifest" {
+		t.Errorf("ReleaseNotes = %q, want %q", info.ReleaseNotes, "notes from manifest")
+	}
+	if info.Source != "manifest" {
+		t.Errorf("Source = %q, want manifest", info.Source)
+	}
+	if info.SHA256 != "" {
+		t.Errorf("SHA256 = %q, want empty", info.SHA256)
+	}
+	if cached := GetCachedInfo(); cached == nil || cached.LatestVersion != "1.9.7" {
+		t.Errorf("cached info = %+v, want LatestVersion 1.9.7", cached)
+	}
+}
+
+func TestRecoverInterruptedSwap_RestoresBinaryAfterCrash(t *testing.T) {
+	stub := stubRunningBinary(t, []byte("GOOD_RUNNING_BINARY"))
+	if err := os.Rename(stub, stub+".old"); err != nil {
+		t.Fatalf("move stub aside to simulate the crash: %v", err)
+	}
+	if err := os.WriteFile(stub+".new", []byte("STALE_STAGED_IMAGE"), 0o755); err != nil {
+		t.Fatalf("write stale staged image: %v", err)
+	}
+
+	RecoverInterruptedSwap()
+
+	got, err := os.ReadFile(stub)
+	if err != nil {
+		t.Fatalf("read restored binary: %v", err)
+	}
+	if string(got) != "GOOD_RUNNING_BINARY" {
+		t.Errorf("binary at exec path = %q, want restored image", got)
+	}
+	if _, err := os.Stat(stub + ".old"); !os.IsNotExist(err) {
+		t.Errorf("exec path + .old still present after recovery (stat err %v)", err)
+	}
+	if _, err := os.Stat(stub + ".new"); !os.IsNotExist(err) {
+		t.Errorf("stale exec path + .new still present after recovery (stat err %v)", err)
+	}
+}
+
+func TestRecoverInterruptedSwap_NoOpWhenBinaryPresent(t *testing.T) {
+	stub := stubRunningBinary(t, []byte("CURRENT_RUNNING_BINARY"))
+	if err := os.WriteFile(stub+".old", []byte("OLD_BACKUP"), 0o755); err != nil {
+		t.Fatalf("write leftover backup: %v", err)
+	}
+
+	RecoverInterruptedSwap()
+
+	got, err := os.ReadFile(stub)
+	if err != nil {
+		t.Fatalf("read binary: %v", err)
+	}
+	if string(got) != "CURRENT_RUNNING_BINARY" {
+		t.Errorf("binary at exec path = %q, want it left untouched", got)
 	}
 }

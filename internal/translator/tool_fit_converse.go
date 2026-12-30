@@ -1,17 +1,5 @@
 package translator
 
-// Bedrock Converse is the one wire shape that carries the callable name one
-// level deeper than every other: tools[].toolSpec.name, where OpenAI uses
-// tools[].function.name and the Responses API uses tools[].name.
-//
-// Both directions need it, and leaving either side out is the same defect
-// mirrored: fit the declaration and the response comes back naming a tool the
-// client never declared, so the shape lives in one file instead of being split
-// between the request walker and the response walker.
-
-// converseToolSpecName rewrites tools[].toolSpec.name. Both the collect and the
-// replace pass call it with the same holder, so a name one records is always a
-// name the other writes.
 func converseToolSpecName(holder map[string]any, fn func(string) string) {
 	spec, ok := holder["toolSpec"].(map[string]any)
 	if !ok {
@@ -59,8 +47,6 @@ func restoreConverseToolNames(m map[string]any, toolNameMap map[string]string) b
 	return false
 }
 
-// restoreConverseToolUse rewrites holder.toolUse.name when the holder carries one
-// and that name is one we fitted.
 func restoreConverseToolUse(holder any, toolNameMap map[string]string) bool {
 	hm, ok := holder.(map[string]any)
 	if !ok {

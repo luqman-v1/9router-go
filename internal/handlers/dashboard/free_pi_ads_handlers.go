@@ -8,16 +8,16 @@ import (
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy/executor"
 )
 
-// freePiConnectionForAd resolves a free-pi connection and its credential.
-func (h *DashboardHandler) freePiConnectionForAd(connID string) (baseURL, token string, ok bool) {
+func (h *DashboardHandler) freePiConnectionForAd(connID string) (baseURL, token, sessionID string, ok bool) {
 	if h.Repo == nil || connID == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	conn, err := h.Repo.GetProviderConnectionByID(connID)
 	if err != nil || conn == nil || conn.Provider != providers.FreePiProviderID {
-		return "", "", false
+		return "", "", "", false
 	}
 	var data map[string]any
 	if conn.Data != "" {
@@ -26,31 +26,39 @@ func (h *DashboardHandler) freePiConnectionForAd(connID string) (baseURL, token 
 	accessToken, apiKey, _ := usageCreds(data)
 	token = firstNonEmptyStr(accessToken, apiKey)
 	if token == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	base, _ := data["baseUrl"].(string)
-	return base, token, true
+	return base, token, freePiAdSessionID(token, data), true
 }
 
-// HandleGetFreePiAd serves the current banner creative for one connection.
-//
-// GET /api/free-pi/ad?connectionId=…
-//
-// Serving it stores it, which is what lets the impression endpoint verify that
-// the ad it is asked to report is one it actually handed out.
+func freePiAdSessionID(token string, _ map[string]any) string {
+	return executor.FreePiSessionID(token)
+}
+
 func (h *DashboardHandler) HandleGetFreePiAd(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	connID := r.URL.Query().Get("connectionId")
-	baseURL, token, ok := h.freePiConnectionForAd(connID)
+	baseURL, token, sessionID, ok := h.freePiConnectionForAd(connID)
 	if !ok {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "no free-pi connection with a credential for that id")
 		return
 	}
 
-	ad, err := freePiFetchAd(r.Context(), token, baseURL)
+	// A prefetched creative is served when one is warm and fresh: that is what
+	// makes the banner appear immediately rather than after a round trip. The
+	// fetch below stays as the fallback, so a connection the prefetch has not
+	// reached yet still gets an ad.
+	if warm, ok := freePiWarmAdFor(connID); ok {
+		freePiStorePendingAd(connID, warm)
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ad": warm})
+		return
+	}
+
+	ad, err := freePiFetchAd(r.Context(), token, baseURL, sessionID)
 	if err != nil {
 		// An ad is decoration: a failure here must not look like a broken
 		// provider, so report "no ad" and log the cause.
@@ -64,16 +72,10 @@ func (h *DashboardHandler) HandleGetFreePiAd(w http.ResponseWriter, r *http.Requ
 	}
 
 	freePiStorePendingAd(connID, *ad)
+	freePiStoreWarmAd(connID, *ad)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ad": ad})
 }
 
-// HandleFreePiImpression records that a served creative was actually painted.
-//
-// POST /api/free-pi/ad/impression {connectionId, adId}
-//
-// This is the only path that reports an impression, it requires the id of an ad
-// this server served, and it consumes that serving — so a client cannot report
-// an ad it was never shown, nor report the same view twice.
 func (h *DashboardHandler) HandleFreePiImpression(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -102,13 +104,13 @@ func (h *DashboardHandler) HandleFreePiImpression(w http.ResponseWriter, r *http
 		return
 	}
 
-	baseURL, token, ok := h.freePiConnectionForAd(body.ConnectionID)
+	baseURL, token, sessionID, ok := h.freePiConnectionForAd(body.ConnectionID)
 	if !ok {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "no free-pi connection with a credential for that id")
 		return
 	}
 
-	if err := freePiReportImpression(r.Context(), token, baseURL, ad); err != nil {
+	if err := freePiReportImpression(r.Context(), token, baseURL, sessionID, ad); err != nil {
 		log.Warn("free-pi", "impression report failed", "conn", body.ConnectionID, "error", err)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 		return

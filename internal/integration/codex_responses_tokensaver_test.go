@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"net/http"
 	"strings"
 	"testing"
@@ -21,8 +23,6 @@ import (
 // and that 400 takes the whole request down (issue #307; upstream
 // decolua/9router carries the same failure as #2497).
 
-// cavemanSaver turns the one token saver that injects a system prompt, leaving
-// RTK off so the outbound body differs only by the injected turn.
 func cavemanSaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	return app.ProvideTokenSaverConfig(repo, app.CLIParams{
 		RTK: false, RTKSet: true,
@@ -45,7 +45,7 @@ func codexResponsesEnv(t *testing.T, build func(*db.Repo) *handlers.TokenSaverCo
 
 	priority := 1
 	data := `{"apiKey":"sk-codex","baseUrl":"` + up.URL + `/responses"}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-codex", "codex", "apikey", "Codex Integration", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-codex", "codex", "apikey", "Codex Integration", &priority, data); err != nil {
 		t.Fatalf("create codex connection: %v", err)
 	}
 	stored, err := env.Repo.GetProviderConnectionByID("conn-codex")
@@ -55,10 +55,6 @@ func codexResponsesEnv(t *testing.T, build func(*db.Repo) *handlers.TokenSaverCo
 	return env, up
 }
 
-// assertCodexInputShape fails on any input[] item the Codex backend rejects: an
-// item type it does not know, or a message whose `content` is not an array of
-// content blocks. The lite `additional_tools` prefix item is a real item the
-// executor adds for these models and carries no content at all.
 func assertCodexInputShape(t *testing.T, body []byte) {
 	t.Helper()
 	var payload struct {
@@ -85,8 +81,6 @@ func assertCodexInputShape(t *testing.T, body []byte) {
 	}
 }
 
-// codexResponsesBody is a minimal /v1/responses request from a client that keeps
-// its own system turn inside input[], which is the shape that used to break.
 func codexResponsesBody() map[string]any {
 	return map[string]any{
 		"model":  "cx/gpt-6-sol",

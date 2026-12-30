@@ -1,11 +1,7 @@
-// Package sso implements the dashboard Single Sign-On settings endpoints that
-// the profile page calls: OIDC discovery + client-secret probe, SAML
-// configuration check, and SP metadata download. These mirror the Next
-// dashboard's /api/auth/oidc/test, /api/auth/saml/test and
-// /api/auth/saml/metadata routes.
 package sso
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -15,7 +11,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"time"
 
 	json "encoding/json/v2"
 
@@ -31,6 +26,7 @@ const (
 	defaultScopes    = "openid profile email"
 	testCode         = "__oidc_test_invalid_code__"
 	testCodeVerifier = "__oidc_test_invalid_verifier__"
+	maxSSOBodyBytes  = 1 << 20
 )
 
 // Handler serves the dashboard SSO settings routes.
@@ -43,10 +39,6 @@ func NewHandler(repo *db.Repo) *Handler {
 	return &Handler{Repo: repo}
 }
 
-// HandleOidcTest handles POST /api/auth/oidc/test: load the issuer's OIDC
-// discovery document and, when a client secret is known, probe the token
-// endpoint with a deliberately invalid code to see whether the secret is
-// accepted.
 func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IssuerURL    string `json:"issuerUrl"`
@@ -79,14 +71,14 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	discovery, err := fetchDiscovery(issuerURL)
+	discovery, err := fetchDiscovery(r.Context(), issuerURL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	redirectURI := publicOrigin(r) + oidcCallback
-	probe, err := probeClientSecret(discovery.TokenEndpoint, clientID, clientSecret, redirectURI)
+	probe, err := probeClientSecret(r.Context(), discovery.TokenEndpoint, clientID, clientSecret, redirectURI)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -109,12 +101,20 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 	if probe.tested && probe.valid == false {
 		result["ok"] = false
 		result["error"] = "Discovery loaded, but the client secret is not valid: " + probe.message
+		handlerutil.WriteJSON(w, http.StatusOK, result)
+		return
+	}
+	// Record the pass so the SSO-only gate can allow this exact
+	// configuration later. A failed secret check above records nothing, so
+	// it can never open the gate. A settings write that fails here answers
+	// 500: an unrecorded pass must not read as an armed one.
+	if err := recordSSOTestOK(h.Repo, "oidc", fingerprintOIDC(issuerURL, clientID, clientSecret)); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to record the SSO test result")
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, result)
 }
 
-// HandleSamlTest handles POST /api/auth/saml/test: validate the SSO URL, SP
-// issuer and IdP certificate before the settings are saved.
 func (h *Handler) HandleSamlTest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SamlEntryPoint string `json:"samlEntryPoint"`
@@ -153,6 +153,14 @@ func (h *Handler) HandleSamlTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Record the pass so the SSO-only gate can allow this exact
+	// configuration later. A settings write that fails here answers 500: an
+	// unrecorded pass must not read as an armed one.
+	if err := recordSSOTestOK(h.Repo, "saml", fingerprintSAML(entryPoint, issuer, cert)); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to record the SSO test result")
+		return
+	}
+
 	origin := publicOrigin(r)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
@@ -165,8 +173,6 @@ func (h *Handler) HandleSamlTest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleSamlMetadata handles GET /api/auth/saml/metadata: serve the SAML
-// Service Provider metadata XML for the configured issuer and ACS URL.
 func (h *Handler) HandleSamlMetadata(w http.ResponseWriter, r *http.Request) {
 	settings, err := h.Repo.GetSettingsRaw()
 	if err != nil {
@@ -186,7 +192,6 @@ func (h *Handler) HandleSamlMetadata(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, spMetadataXML(issuer, acsURL))
 }
 
-// spMetadataXML renders the Service Provider metadata document IdPs expect.
 func spMetadataXML(issuer, acsURL string) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>`+"\n"+
 		`<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="%s">`+"\n"+
@@ -198,7 +203,6 @@ func spMetadataXML(issuer, acsURL string) string {
 		xmlEscape(issuer), xmlEscape(acsURL))
 }
 
-// discoveryDocument holds the OIDC discovery fields the dashboard displays.
 type discoveryDocument struct {
 	Issuer                string `json:"issuer"`
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
@@ -206,18 +210,22 @@ type discoveryDocument struct {
 	JwksURI               string `json:"jwks_uri"`
 }
 
-// probeOutcome is the client-secret probe result (valid is tri-state like Next).
 type probeOutcome struct {
 	tested  bool
 	valid   any
 	message string
 }
 
-// fetchDiscovery loads <issuer>/.well-known/openid-configuration.
-func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
+func fetchDiscovery(ctx context.Context, issuerURL string) (*discoveryDocument, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	discoveryURL := strings.TrimRight(strings.TrimSpace(issuerURL), "/") + discoveryPath
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(discoveryURL)
+	req, err := handlerutil.NewOutboundRequest(ctx, http.MethodGet, discoveryURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load OIDC discovery document from %s", discoveryURL)
+	}
+	resp, err := oidcHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
 	}
@@ -226,7 +234,7 @@ func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
 	}
 	var doc discoveryDocument
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSSOBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("Failed to read OIDC discovery document from %s", discoveryURL)
 	}
@@ -241,9 +249,10 @@ var (
 	grantCodeRe     = regexp.MustCompile(`(?i)grant|code`)
 )
 
-// probeClientSecret exchanges a fake authorization code so the token endpoint
-// validates the client credentials without consuming a real code.
-func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string) (*probeOutcome, error) {
+func probeClientSecret(ctx context.Context, tokenEndpoint, clientID, clientSecret, redirectURI string) (*probeOutcome, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if clientSecret == "" {
 		return &probeOutcome{
 			tested:  false,
@@ -267,8 +276,12 @@ func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string
 	form.Set("redirect_uri", redirectURI)
 	form.Set("code_verifier", testCodeVerifier)
 
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.PostForm(tokenEndpoint, form)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := oidcHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -309,8 +322,6 @@ func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string
 	return &probeOutcome{tested: true, valid: nil, message: message}, nil
 }
 
-// validCertificate accepts a PEM block or raw base64 DER and reports whether it
-// parses as an X.509 certificate.
 func validCertificate(cert string) bool {
 	der := formatCertificate(cert)
 	if len(der) == 0 {
@@ -320,8 +331,6 @@ func validCertificate(cert string) bool {
 	return err == nil
 }
 
-// formatCertificate normalizes a certificate to DER bytes, mirroring Next's
-// formatX509Certificate (strip headers, keep base64 body, then decode).
 func formatCertificate(cert string) []byte {
 	if strings.TrimSpace(cert) == "" {
 		return nil
@@ -350,38 +359,22 @@ func formatCertificate(cert string) []byte {
 	return der
 }
 
-// decodeJSONBody parses the request body, tolerating a missing or invalid body
-// the way Next's body.json().catch(() => ({})) does.
 func decodeJSONBody(r *http.Request, dst any) {
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxSSOBodyBytes))
 	if err != nil {
 		return
 	}
 	_ = json.Unmarshal(body, dst)
 }
 
-// mustRead returns the raw response body bytes, empty on failure.
 func mustRead(resp *http.Response) []byte {
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSSOBodyBytes))
 	if err != nil {
 		return nil
 	}
 	return body
 }
 
-// publicOrigin resolves the externally visible origin for the SSO flows.
-//
-// It returns BASE_URL when set, and otherwise falls back to the Host header —
-// but never to X-Forwarded-Host or X-Forwarded-Proto. Those two are the pieces
-// an attacker in front of an unvalidating reverse proxy controls, and the value
-// they influence here becomes the OIDC redirect_uri / SAML ACS URL. A forged
-// redirect_uri lets the authorization code be delivered to the attacker's host,
-// which is code interception, not a cosmetic mismatch.
-//
-// The trade-off is deliberate: an operator behind a TLS-terminating proxy must
-// set BASE_URL. ssoBaseURLRequired reports that condition so the flow can fail
-// with an actionable message instead of silently building a wrong redirect_uri
-// from the internal scheme.
 func publicOrigin(r *http.Request) string {
 	if base := strings.TrimSpace(os.Getenv("BASE_URL")); base != "" {
 		return strings.TrimRight(base, "/")
@@ -393,24 +386,14 @@ func publicOrigin(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// baseURLConfigured reports whether BASE_URL is set. The browser-facing SSO
-// flows refuse to start without it when the request did not arrive over TLS,
-// because the only remaining origin source is a header.
 func baseURLConfigured() bool {
 	return strings.TrimSpace(os.Getenv("BASE_URL")) != ""
 }
 
-// originIsTrustworthy reports whether publicOrigin's answer can be used as a
-// redirect_uri. It is true when BASE_URL pins the origin, or when the request
-// itself arrived over TLS on the connection (the Host header still came from
-// the client, but a forged one only breaks the caller's own login — it cannot
-// redirect someone else's authorization code, because the same caller would
-// have had to start the flow).
 func originIsTrustworthy(r *http.Request) bool {
 	return baseURLConfigured() || r.TLS != nil
 }
 
-// firstNonEmpty returns the first non-blank value.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -420,19 +403,16 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// writeError answers with Next's flat { error: "message" } shape.
 func writeError(w http.ResponseWriter, status int, message string) {
 	handlerutil.WriteJSON(w, status, map[string]any{"error": message})
 }
 
-// writeMetadataError answers with Next's XML error document.
 func writeMetadataError(w http.ResponseWriter, message string) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(http.StatusInternalServerError)
 	fmt.Fprintf(w, `<?xml version="1.0"?><Error>%s</Error>`, xmlEscape(message))
 }
 
-// xmlEscape escapes XML text nodes/attributes.
 func xmlEscape(s string) string {
 	var b strings.Builder
 	for _, r := range s {

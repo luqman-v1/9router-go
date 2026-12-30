@@ -11,14 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// pinMCodeSite points a provider's token endpoint at a fixture for the life of
-// the test and restores it afterwards. Without it a refresh would reach the real
-// account host — a live request against a provider, with a made-up grant.
-//
-// The refresh result cache is process-wide and keyed by provider plus the spent
-// token value, so it is emptied for this test: an entry left behind by another
-// test — or by the previous repetition of this one under -count — would hand
-// this test an answer its own fixture never sent.
 func pinMCodeSite(t *testing.T, provider, tokenURL string) {
 	t.Helper()
 	prev, existed := miniMaxCodeSites[provider]
@@ -34,9 +26,6 @@ func pinMCodeSite(t *testing.T, provider, tokenURL string) {
 	})
 }
 
-// newMCodeServer starts a token endpoint whose replies the test controls and
-// counts how many times it was hit. The grant itself is asserted here, once,
-// rather than re-read in every case.
 func newMCodeServer(t *testing.T, provider string, hits *atomic.Int64, status int, body string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +52,6 @@ func newMCodeServer(t *testing.T, provider string, hits *atomic.Int64, status in
 	return srv
 }
 
-// mcodeParams is a refresh against the pinned fixture.
 func mcodeParams(server *httptest.Server, provider, refreshToken string) *Params {
 	return &Params{Client: server.Client(), Provider: provider, RefreshToken: refreshToken}
 }

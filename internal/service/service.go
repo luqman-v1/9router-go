@@ -1,7 +1,3 @@
-// Package service installs the gateway as an autostart service so it comes
-// back after a reboot: a systemd user unit on systemd Linux, a launchd agent
-// on macOS, an OpenRC/runit service where those inits run, a cron @reboot
-// entry everywhere else, and a scheduled task on Windows.
 package service
 
 import (
@@ -27,16 +23,13 @@ const (
 	BackendRunit       Backend = "runit"
 	BackendCron        Backend = "cron"
 	BackendWindowsTask Backend = "windows-task"
+	BackendWindowsRun  Backend = "windows-run"
 	BackendOverrideEnv         = "9ROUTER_SERVICE_BACKEND"
 )
 
 // ErrNotInstalled is returned when no autostart entry exists to remove.
 var ErrNotInstalled = errors.New("9router-go autostart is not installed")
 
-// Test seams. CI only runs one OS, so the live host facts detection and the
-// Windows guard depend on are read through these instead of the runtime
-// directly; tests swap them to drive every OS, privilege, and init branch from
-// a single runner. They are package-private and never exported.
 var (
 	goos = runtime.GOOS
 	// userHomeDir resolves the home directory the user-scoped backends write
@@ -100,7 +93,12 @@ func Install(extraArgs []string) (Info, error) {
 	case BackendCron:
 		return installCron(exe, extraArgs)
 	case BackendWindowsTask:
-		return installWindowsTask(exe, extraArgs)
+		if forcedBackend() == BackendWindowsTask {
+			return installWindowsTask(exe, extraArgs)
+		}
+		return installWindowsAuto(exe, extraArgs)
+	case BackendWindowsRun:
+		return installWindowsRun(exe, extraArgs)
 	default:
 		return Info{}, fmt.Errorf("service.Install: no supported autostart backend found on %s", goos)
 	}
@@ -128,6 +126,9 @@ func Uninstall() ([]Info, error) {
 	if info, ok := uninstallWindowsTask(); ok {
 		removed = append(removed, info)
 	}
+	if info, ok := uninstallWindowsRun(); ok {
+		removed = append(removed, info)
+	}
 	if len(removed) == 0 {
 		return nil, ErrNotInstalled
 	}
@@ -143,6 +144,7 @@ func Status() (Info, bool) {
 		statusRunit,
 		statusCron,
 		statusWindowsTask,
+		statusWindowsRun,
 	} {
 		if info, ok := probe(); ok {
 			return info, true
@@ -151,23 +153,33 @@ func Status() (Info, bool) {
 	return Info{}, false
 }
 
+func forcedBackend() Backend {
+	forced := strings.TrimSpace(os.Getenv(BackendOverrideEnv))
+	if forced == "" {
+		return ""
+	}
+	switch Backend(forced) {
+	case BackendSystemdUser, BackendLaunchd, BackendOpenRC, BackendRunit, BackendCron, BackendWindowsTask, BackendWindowsRun:
+		return Backend(forced)
+	case "systemd", "system", "systemd-system":
+		// This package only manages the unprivileged per-user unit, so
+		// every systemd alias (including the retired "systemd-system")
+		// resolves to it. There is no root-owned scope to opt into.
+		return BackendSystemdUser
+	}
+	return ""
+}
+
 // Detect picks the backend Install will use on this machine. The
 // 9ROUTER_SERVICE_BACKEND env var forces one (systemd, launchd, openrc,
-// runit, cron) for machines with several inits or for testing. The override is
-// read before the OS short-circuits so it is authoritative on every platform:
-// a pinned backend must win even on Windows, where the schtasks check would
-// otherwise return before the env var is ever consulted.
+// runit, cron, windows-task, windows-run) for machines with several inits or for
+// testing. The override is read before the OS short-circuits so it is
+// authoritative on every platform: a pinned backend must win even on Windows,
+// where the schtasks check would otherwise return before the env var is ever
+// consulted.
 func Detect() Backend {
-	if forced := strings.TrimSpace(os.Getenv(BackendOverrideEnv)); forced != "" {
-		switch Backend(forced) {
-		case BackendSystemdUser, BackendLaunchd, BackendOpenRC, BackendRunit, BackendCron:
-			return Backend(forced)
-		case "systemd", "system", "systemd-system":
-			// This package only manages the unprivileged per-user unit, so
-			// every systemd alias (including the retired "systemd-system")
-			// resolves to it. There is no root-owned scope to opt into.
-			return BackendSystemdUser
-		}
+	if forced := forcedBackend(); forced != "" {
+		return forced
 	}
 	if goos == "windows" {
 		if lookPath("schtasks.exe") != "" {
@@ -201,9 +213,6 @@ func Detect() Backend {
 	}
 }
 
-// hasSystemd reports whether this Linux host is actually supervised by
-// systemd. The /run/systemd/system directory is the authority: a stray
-// systemctl shim elsewhere must not select this backend.
 func hasSystemd() bool {
 	if lookPath("systemctl") == "" {
 		return false
@@ -226,19 +235,23 @@ func hasCron() bool {
 	return lookPath("crontab") != ""
 }
 
-// run runs a helper command, returning its combined output for diagnostics.
-// It is a var so tests can observe and stub supervisor calls without touching
-// the real init system.
 var run = func(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).CombinedOutput()
+	cmd := exec.Command(name, args...)
+	hideCommandWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("service: %s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
 }
 
-// commandLine joins the executable and args for display and for unit files
-// that take a plain command line.
+func appendSubcommand(args []string, sub string) []string {
+	out := make([]string, 0, len(args)+1)
+	out = append(out, args...)
+	out = append(out, sub)
+	return out
+}
+
 func commandLine(exe string, args []string) string {
 	parts := make([]string, 0, len(args)+1)
 	parts = append(parts, quoteArg(exe))

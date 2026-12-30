@@ -75,8 +75,6 @@ func EnsureTrailingUserTurn(messages []any, intentionalPrefill bool) []any {
 	})
 }
 
-// hasContent reports whether a decoded message content field carries anything
-// Anthropic will accept: a non-blank string, or a non-empty block array.
 func hasContent(content any) bool {
 	switch c := content.(type) {
 	case string:
@@ -89,8 +87,6 @@ func hasContent(content any) bool {
 	return true
 }
 
-// lastRole returns the role of the final entry of a decoded message list,
-// tolerating a non-object entry.
 func lastRole(items any) string {
 	list, ok := items.([]any)
 	if !ok || len(list) == 0 {
@@ -131,10 +127,6 @@ func EnsureTrailingUserTurnBody(body []byte, intentionalPrefill bool) []byte {
 	return out
 }
 
-// isTrailingUserTurn reports whether the message at index is the last message
-// of the conversation and carries the user role. That message must survive the
-// empty-content filter so the tail can be repaired instead of leaving an
-// assistant turn last.
 func isTrailingUserTurn(messages []any, index int) bool {
 	if index < 0 || index >= len(messages)-1 {
 		return false
@@ -147,9 +139,6 @@ func isTrailingUserTurn(messages []any, index int) bool {
 	return role == "user"
 }
 
-// sameTail reports whether a repaired message list still ends on the same
-// message it started with. The repair rewrites the emptied trailing turn in
-// place, so the length does not change and only the tail tells.
 func sameTail(repaired, original []any) bool {
 	if len(repaired) == 0 || len(original) == 0 {
 		return len(repaired) == len(original)
@@ -182,9 +171,6 @@ func NormalizeClaudeFinalAssistantWhitespace(messages []any) bool {
 	return changed
 }
 
-// normalizeClaudeFinalAssistantWhitespace is NormalizeClaudeFinalAssistantWhitespace
-// plus the labels of the text blocks it removed. Trimming a block is a repair,
-// not a removal, so it produces no label; dropping an all-blank block does.
 func normalizeClaudeFinalAssistantWhitespace(messages []any) ([]string, bool) {
 	var removed []string
 	if len(messages) == 0 {
@@ -253,11 +239,6 @@ func DropNonContentfulClaudeMessages(messages []any, intentionalPrefill bool) ([
 	return kept, changed
 }
 
-// dropNonContentfulClaudeMessages is DropNonContentfulClaudeMessages plus the
-// labels of what it actually removed: "block:message" for a dropped turn,
-// "block:text" for a blank text block removed from a kept turn. Trimming
-// whitespace and replacing an emptied trailing user turn are repairs, not
-// removals, so they produce no label; changed still reports them.
 func dropNonContentfulClaudeMessages(messages []any, intentionalPrefill bool) ([]any, []string, bool) {
 	removed, changed := normalizeClaudeFinalAssistantWhitespace(messages)
 	filtered := make([]any, 0, len(messages))

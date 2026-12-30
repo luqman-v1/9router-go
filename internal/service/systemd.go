@@ -10,13 +10,8 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// unitName is the service name under the user manager.
 const unitName = "9router-go.service"
 
-// systemdScope is the systemctl prefix for the per-user manager. Every
-// install/uninstall/status/control call goes through it: omitting --user sends
-// the command to the system bus, which prompts for root and leaves the user
-// unit untouched. This package only ever manages the unprivileged user scope.
 func systemdScope() []string {
 	return []string{"--user"}
 }
@@ -29,10 +24,6 @@ func userUnitPath() string {
 	return filepath.Join(home, ".config", "systemd", "user", unitName)
 }
 
-// renderSystemdUnit renders the user unit. DATA_DIR is baked in only when it
-// is exported in the installing shell: at boot the supervisor's environment
-// has no shell exports, while .env beside the binary is still found by the
-// server itself, so only the shell-only value needs preserving.
 func renderSystemdUnit(exe string, args []string) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
@@ -55,26 +46,10 @@ func renderSystemdUnit(exe string, args []string) string {
 	return b.String()
 }
 
-// escapeSystemdPath renders the value of a systemd setting that takes a single
-// path — WorkingDirectory=, the only one this package emits.
-//
-// It is deliberately not quoted. systemd parses that setting with
-// config_parse_working_directory, which runs path_simplify_and_warn(
-// PATH_CHECK_ABSOLUTE) on the whole remainder of the line: unlike ExecStart= it
-// does not unquote, so a quoted path reaches the check with the quote attached
-// and the unit is rejected —
-//
-//	WorkingDirectory= path is not absolute: "/usr/local/bin"
-//
-// Whitespace is not a separator here either, so a spaced path needs no quoting
-// to survive. The one transformation that does apply is specifier expansion
-// (unit_path_printf), so a literal '%' must be doubled.
 func escapeSystemdPath(value string) string {
 	return strings.ReplaceAll(value, "%", "%%")
 }
 
-// systemctl builds a systemctl invocation against the user manager. Every call
-// must go through it so --user can never be dropped.
 func systemctl(opArgs ...string) (string, error) {
 	full := append(append([]string{}, systemdScope()...), opArgs...)
 	return run("systemctl", full...)
@@ -113,7 +88,6 @@ func installSystemd(exe string, args []string) (Info, error) {
 	return info, nil
 }
 
-// waitSystemdActive polls until the unit is active or the budget runs out.
 func waitSystemdActive() bool {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -175,8 +149,6 @@ func systemctlActive() bool {
 	return err == nil
 }
 
-// tryEnableLinger keeps user units alive after logout. It only applies to the
-// user scope and is best-effort: failures surface as a hint from the caller.
 func tryEnableLinger() {
 	if user := strings.TrimSpace(os.Getenv("SUDO_USER")); user != "" {
 		_, _ = run("loginctl", "enable-linger", user)

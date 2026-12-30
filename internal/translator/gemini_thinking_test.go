@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// geminiThinkingConfig extracts generationConfig.thinkingConfig from a
-// translated Gemini body.
 func geminiThinkingConfig(t *testing.T, geminiBytes []byte) map[string]any {
 	t.Helper()
 	var m map[string]any

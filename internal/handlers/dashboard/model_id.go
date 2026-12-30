@@ -2,16 +2,6 @@ package dashboard
 
 import "strings"
 
-// Custom model ids are the half of an address a client copies into its own config:
-// "<node-prefix>/<id>". Nothing splits them, nothing quotes them, and /v1/models
-// publishes them verbatim — so a character that a client, a URL path or a shell would
-// treat as a boundary cannot be part of one.
-//
-// This is the check that was missing when a paste of "model1 model2:free model3-ext"
-// was saved as a single model with that whole string as its id: the dashboard sent one
-// id, the endpoint stored it, and the row was unusable — it could only be addressed by
-// reproducing the spaces exactly. The web form now splits a paste before sending, but
-// the server is the authority, because any other client can post the same body.
 const (
 	// modelIDMaxLength keeps an id short enough to be readable in a config file.
 	modelIDMaxLength = 200
@@ -24,8 +14,6 @@ const (
 	modelIDReserved = `|"'` + "`" + `\<>`
 )
 
-// invalidModelIDReason reports why id cannot be stored as a custom model id, or "" when
-// it can. The reason is written for the operator who pasted it, not for a log.
 func invalidModelIDReason(id string) string {
 	if id == "" {
 		return "empty id"

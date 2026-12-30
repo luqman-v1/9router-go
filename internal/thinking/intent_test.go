@@ -221,7 +221,6 @@ func TestStrip(t *testing.T) {
 	}
 }
 
-// hasPath reports whether a key path resolves inside body.
 func hasPath(body map[string]any, path ...string) bool {
 	var cur any = body
 	for _, k := range path {

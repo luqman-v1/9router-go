@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"encoding/json"
 	"io"
 	"net/http"
@@ -96,7 +98,6 @@ func newRecordingProxy(t *testing.T, upstream string, key string) *recordingProx
 	return p
 }
 
-// tokenFields reports which token-limit spellings the recorded body carries.
 func (p *recordingProxy) tokenFields(t *testing.T) (maxTokens, maxCompletion bool) {
 	t.Helper()
 	p.mu.Lock()
@@ -114,8 +115,6 @@ func (p *recordingProxy) tokenFields(t *testing.T) (maxTokens, maxCompletion boo
 	return maxTokens, maxCompletion
 }
 
-// sakooGateway boots an Env whose only provider is a custom OpenAI-compatible
-// node pointed at api.sakoo.biz.id through a recording proxy.
 func sakooGateway(t *testing.T) (*Env, *recordingProxy) {
 	t.Helper()
 	key := sakooLiveKey(t)
@@ -130,7 +129,7 @@ func sakooGateway(t *testing.T) (*Env, *recordingProxy) {
 	}
 	priority := 1
 	connData := `{"apiKey":"sk-through-proxy","baseUrl":"` + proxy.URL + `","providerSpecificData":{"apiType":"chat"}}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-sakoo", nodeID, "apikey", "Sakoo", &priority, connData); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-sakoo", nodeID, "apikey", "Sakoo", &priority, connData); err != nil {
 		t.Fatalf("create Sakoo connection: %v", err)
 	}
 	// Sakoo answers 403 client_router_denied to the gateway's parity default
@@ -145,8 +144,6 @@ func sakooGateway(t *testing.T) (*Env, *recordingProxy) {
 	return env, proxy
 }
 
-// assertSingleTokenField fails when the gateway forwarded both spellings, or
-// when it forwarded neither (which would mean it dropped a limit the client set).
 func assertSingleTokenField(t *testing.T, p *recordingProxy, wantCompletion bool) {
 	t.Helper()
 	maxTokens, maxCompletion := p.tokenFields(t)

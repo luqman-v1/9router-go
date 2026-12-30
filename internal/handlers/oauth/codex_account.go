@@ -7,17 +7,12 @@ import (
 	json "encoding/json/v2"
 )
 
-// codexAccountClaims is what the Codex OAuth id_token tells us about the
-// signed-in ChatGPT account.
 type codexAccountClaims struct {
 	Email     string
 	AccountID string
 	PlanType  string
 }
 
-// codexAuthClaimKey is the namespaced claim block OpenAI puts the ChatGPT
-// account metadata in. The claims live there rather than at the JWT root;
-// root-level account_id/plan_type are kept as the legacy fallback.
 const codexAuthClaimKey = "https://api.openai.com/auth"
 
 // codexAccountInfo decodes the Codex id_token and extracts the account email,
@@ -40,10 +35,6 @@ func codexAccountInfo(idToken string) codexAccountClaims {
 	}
 }
 
-// decodeJWTClaims base64url-decodes a JWT payload, tolerating both the padded
-// and unpadded encodings. Signature verification is the token endpoint's job:
-// the id_token reached us over TLS from the provider's own token endpoint, so
-// these claims are trusted for routing metadata only, never for authorization.
 func decodeJWTClaims(token string) (map[string]any, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 || parts[1] == "" {
@@ -60,7 +51,6 @@ func decodeJWTClaims(token string) (map[string]any, bool) {
 	return claims, true
 }
 
-// stringClaim reads a string field, tolerating a missing or non-string value.
 func stringClaim(claims map[string]any, key string) string {
 	if claims == nil {
 		return ""

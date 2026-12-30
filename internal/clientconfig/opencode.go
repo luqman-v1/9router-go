@@ -8,13 +8,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// OpenCode: ~/.config/opencode/opencode.json, JSONC.
-// docs/specs/client-schema-matrix.md §3.3.
-//
-// The one shape worth knowing: every model this writes carries a "9router/"
-// prefix, and Reset only touches keys that still carry it. A model the user
-// pointed somewhere else is theirs.
-
 const opencodePrefix = "9router/"
 
 type opencodeAdapter struct{ baseAdapter }
@@ -31,9 +24,6 @@ func (a opencodeAdapter) Plan(opts Options) ([]FilePlan, error) {
 	return []FilePlan{{File: paths.Files[0], Edits: opencodeApplyEdits(paths.Files[0], opts)}}, nil
 }
 
-// Current reports the model and base URL opencode is pointed at, mirroring
-// what the dashboard's OpenCode card reads back (config.model, provider
-// options.baseURL). The models map is skipped: the write side owns it.
 func (a opencodeAdapter) Current(opts Options) (map[string]any, error) {
 	paths, err := a.Paths(opts)
 	if err != nil || len(paths.Files) == 0 {
@@ -205,10 +195,6 @@ func opencodeEffortVariants(file TargetFile, opts Options) string {
 	return b.String()
 }
 
-// hasExistingVariant reports whether the target config already carries a
-// variants object under provider."9router".models.<model>. Any parse or read
-// failure returns false, so a file that cannot be inspected gets the generated
-// set rather than a silent no-op.
 func hasExistingVariant(file TargetFile, model string) bool {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {
@@ -241,12 +227,8 @@ func hasExistingVariant(file TargetFile, model string) bool {
 	return findJSONMember(entryMem.val, "variants") != nil
 }
 
-// jsonString renders a Go string as a JSON string literal.
 func jsonString(s string) string { return jsoncQuote(s) }
 
-// opencodeOwnedKeys reports which of the two model keys still point at us.
-// It is read-only and returns false on any error, so a file that cannot be
-// parsed leaves the keys alone rather than deleting them blind.
 type opencodeOwned struct{ model, explorer bool }
 
 func opencodeOwnedModelKeys(file TargetFile) opencodeOwned {
@@ -282,8 +264,6 @@ func opencodeOwnedModelKeys(file TargetFile) opencodeOwned {
 	return out
 }
 
-// jsonStringValue unquotes a JSON string literal, reporting false when the
-// bytes are not one.
 func jsonStringValue(raw []byte) (string, bool) {
 	if len(raw) < 2 || raw[0] != '"' {
 		return "", false

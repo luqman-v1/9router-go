@@ -4,17 +4,10 @@ import (
 	"bytes"
 	json "encoding/json/v2"
 	"net/http"
+	"slices"
 	"strings"
 )
 
-// scanWindowChars is how much model text an outbound scanner keeps back before
-// deciding on it.
-//
-// A value is routinely split across two deltas — "billing@acme-" then
-// "corp.com" — so judging each frame alone would miss every address that landed
-// on a boundary. The window is the largest plausible single value: anything
-// longer is not one entity, and keeping more would mean re-scanning an
-// ever-growing buffer on every chunk.
 const scanWindowChars = 512
 
 // BlockedMessage is what the client is told when a response is cut by a
@@ -22,9 +15,6 @@ const scanWindowChars = 512
 // was found would confirm to a prober exactly which patterns this install runs.
 const BlockedMessage = "Response blocked by a configured guardrail policy"
 
-// sseDoneFrame closes every event stream the gateway writes. A stream cut by a
-// policy must end the way any other completed stream does, or strict clients
-// (Oh My Pi, the OpenAI SDKs) wait for a terminal frame that never comes.
 const sseDoneFrame = "data: [DONE]\n\n"
 
 // sseStopTerminal completes a turn that ended deliberately. A blocked turn did
@@ -32,13 +22,8 @@ const sseDoneFrame = "data: [DONE]\n\n"
 // the network_error frame used for an upstream death is not.
 const sseStopTerminal = `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
 
-// claudeBlockFrame is the Anthropic end-of-turn event a /v1/messages client
-// waits for.
 const claudeBlockFrame = `data: {"type":"message_stop"}` + "\n\n"
 
-// responsesBlockFrames ends a /v1/responses stream. response.failed is the
-// terminal event a Responses client raises on; without it the client waits for
-// a completion that will never come.
 const responsesBlockFrames = "event: response.failed\n" +
 	`data: {"type":"response.failed","response":{"id":"guardrail","status":"failed","error":{"code":"guardrail_blocked","message":"` + BlockedMessage + `"}}}` + "\n\n"
 
@@ -57,13 +42,6 @@ const (
 	FormatResponses
 )
 
-// pendingFrame is one complete event held back while its text may still grow.
-//
-// A frame with no judged text — a comment, a "[DONE]" sentinel, a usage-only
-// chunk — is queued too, with empty text. It is never masked, but it still has
-// to reach the client in the order it arrived, so it waits its turn in the same
-// queue rather than being written straight through: writing it early would put
-// it ahead of every model frame still sitting in the window.
 type pendingFrame struct {
 	// prefix is the event's non-data lines, kept so a masked payload can be
 	// written back into the same envelope.
@@ -78,6 +56,8 @@ type pendingFrame struct {
 	raw []byte
 	// text is this frame's contribution to the window.
 	text string
+	// slots are text's parts, one per scannable field of the payload.
+	slots []textSlot
 }
 
 // Outbound applies an engine to a streamed response on its way to the client.
@@ -95,6 +75,10 @@ type Outbound struct {
 	audit  Audit
 	// format names the wire format a blocked stream has to be terminated in.
 	format StreamFormat
+	// maskAllow is the restore set (#2189): values the inbound tap masked
+	// for this request pass through the response tap unmasked.
+	maskAllow map[string]struct{}
+	restore   map[string]string
 
 	// heldFrames are the events withheld from the client because their text
 	// might still turn out to be the start of a match. They are masked and
@@ -103,6 +87,13 @@ type Outbound struct {
 	heldFrames []pendingFrame
 	// frame accumulates raw bytes until a complete event is available.
 	frame bytes.Buffer
+	// schema is the request's response_format json_schema (#2719), judged
+	// when the stream ends. Its verdict is audit-only: the bytes are on the
+	// wire before the last frame lands, so no action can take them back.
+	schema *ResponseSchema
+	// accText is the stream's full model text, accumulated only when a
+	// schema needs it.
+	accText strings.Builder
 	// blocked latches once a block action fires: the stream is cut and no
 	// further upstream bytes reach the client.
 	blocked bool
@@ -114,24 +105,22 @@ type Outbound struct {
 }
 
 // NewOutboundFor wraps w. It returns nil when the engine does nothing, so a
-// disabled policy costs the caller nothing.
-func NewOutboundFor(w http.ResponseWriter, e *Engine, audit Audit, format StreamFormat) *Outbound {
+// disabled policy costs the caller nothing. allow is the restore set (#2189):
+// values the inbound tap masked for this request pass through unmasked.
+func NewOutboundFor(w http.ResponseWriter, e *Engine, audit Audit, format StreamFormat, allow map[string]struct{}) *Outbound {
 	if !e.Enabled() {
 		return nil
 	}
-	return &Outbound{ResponseWriter: w, engine: e, audit: audit, format: format}
+	return &Outbound{ResponseWriter: w, engine: e, audit: audit, format: format, maskAllow: allow}
 }
 
-// Blocked reports whether the response was cut short.
 func (o *Outbound) Blocked() bool { return o != nil && o.blocked }
 
-// WriteHeader records that the status line is spent.
 func (o *Outbound) WriteHeader(code int) {
 	o.committed = true
 	o.ResponseWriter.WriteHeader(code)
 }
 
-// Write filters complete SSE events and withholds a partial one.
 func (o *Outbound) Write(p []byte) (int, error) {
 	if o.blocked {
 		// Swallow: the client must not receive upstream content after a block.
@@ -152,9 +141,6 @@ func (o *Outbound) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush forwards to the underlying writer so SSE streaming is not broken by the
-// wrapper. Held text is deliberately not released: emitting it would defeat
-// the window. Close is what discharges it.
 func (o *Outbound) Flush() {
 	if o.blocked {
 		return
@@ -164,8 +150,6 @@ func (o *Outbound) Flush() {
 	}
 }
 
-// Close releases the held text and terminates a blocked stream, so the last
-// tokens are not lost and a cut turn does not hang the client.
 func (o *Outbound) Close() {
 	if !o.blocked {
 		// A trailing event with no blank line still belongs to the client; the
@@ -181,6 +165,7 @@ func (o *Outbound) Close() {
 		if err := o.flushHeld(); err != nil {
 			return
 		}
+		o.checkStreamSchema()
 	}
 	o.writeTerminalFrames()
 	if f, ok := o.ResponseWriter.(http.Flusher); ok {
@@ -188,8 +173,21 @@ func (o *Outbound) Close() {
 	}
 }
 
-// handleEvent takes one complete event: relays it untouched, holds it into the
-// window, or releases settled frames.
+func (o *Outbound) checkStreamSchema() {
+	if o.schema == nil || o.accText.Len() == 0 {
+		return
+	}
+	d := o.schema.checkStream(o.accText.String(), o.engine)
+	if d == nil {
+		return
+	}
+	if o.audit != nil {
+		o.audit(*d, Target{})
+	} else if o.schema.Audit != nil {
+		o.schema.Audit(*d, Target{})
+	}
+}
+
 func (o *Outbound) handleEvent(event []byte) error {
 	prefix, _ := splitEvent(event)
 	frame := pendingFrame{prefix: prefix, raw: bytes.Clone(event)}
@@ -201,12 +199,18 @@ func (o *Outbound) handleEvent(event []byte) error {
 	payload, isData := ssePayload(event)
 	if decoded, ok := decodeOrNil(payload); isData && ok {
 		frame.payload = decoded
+		frame.slots = payloadSlots(decoded)
 		frame.text = joinText(payloadText(decoded))
+		if o.schema != nil {
+			// The schema judges the whole answer at Close, so every frame's
+			// text is kept, not only the masking window's share.
+			o.accText.WriteString(frame.text)
+		}
 	}
 
 	// The block is judged over the whole window, not just the new frame: the
 	// value that matched may have started several frames ago.
-	if decision := o.engine.Scan(windowText(o.heldFrames) + frame.text); decision.Blocked() {
+	if decision := o.scanText(windowText(o.heldFrames) + frame.text); decision.Blocked() {
 		return o.block(decision)
 	}
 
@@ -214,9 +218,6 @@ func (o *Outbound) handleEvent(event []byte) error {
 	return o.release(false)
 }
 
-// release writes the frames whose text can no longer change and keeps the rest
-// held. final is set on stream end, when nothing can arrive to extend the
-// window.
 func (o *Outbound) release(final bool) error {
 	if len(o.heldFrames) == 0 {
 		return nil
@@ -237,37 +238,28 @@ func (o *Outbound) release(final bool) error {
 	return nil
 }
 
-// writeFrames masks and writes frames[from:to] of the window, treating them as
-// one piece of text so a value that spans them is redacted once.
-//
-// When nothing in the window matched, every frame is relayed from its original
-// bytes. Re-encoding an untouched payload would be indistinguishable to a
-// client and visibly different to anyone reading a stream: Go maps do not keep
-// field order, so every clean frame of a filtered stream would come back with
-// its keys reshuffled.
 func (o *Outbound) writeFrames(from, to int) error {
 	if to <= from {
 		return nil
 	}
 	window := o.heldFrames[from:to]
-	decision := o.engine.Scan(windowText(window))
+	decision := o.scanText(windowText(window))
+	// Every window that found something is reported, not only one that
+	// rewrote a frame: log_only and warn record findings and change nothing,
+	// so an unconditional-write gate would leave those actions with no trail
+	// at all.
+	if len(decision.Findings) > 0 && o.audit != nil {
+		o.audit(*decision, Target{})
+	}
 	if !decision.WasMutated() {
 		return o.writeRawFrames(window)
 	}
-	if o.audit != nil {
-		o.audit(*decision, Target{})
-	}
-	original := windowText(window)
-	spans := make([]int, len(window))
-	for i, f := range window {
-		spans[i] = len(f.text)
-	}
-	parts := remap(original, decision.Mutated, spans)
+	parts := laneParts(o, window)
 	for i, f := range window {
 		// A frame the redaction did not touch is relayed untouched; only the
 		// one carrying the replacement is re-encoded.
 		frame := f.raw
-		if parts[i] != f.text {
+		if !slices.Equal(parts[i], slotTexts(f)) {
 			frame = rebuildEvent(f.prefix, encodePayload(f.payload, parts[i]))
 		}
 		if err := o.writeFrame(frame); err != nil {
@@ -277,7 +269,50 @@ func (o *Outbound) writeFrames(from, to int) error {
 	return nil
 }
 
-// writeRawFrames relays frames exactly as they arrived.
+// laneParts rewrites each scannable lane of the window on its own, so a
+// replacement found in one field never lands in another field of the same
+// frame. A lane is every slot sharing a key, in window order.
+func laneParts(o *Outbound, window []pendingFrame) [][]string {
+	parts := make([][]string, len(window))
+	var order []string
+	lanes := map[string][][2]int{}
+	for i, f := range window {
+		parts[i] = slotTexts(f)
+		for j, s := range f.slots {
+			if _, seen := lanes[s.key]; !seen {
+				order = append(order, s.key)
+			}
+			lanes[s.key] = append(lanes[s.key], [2]int{i, j})
+		}
+	}
+	for _, key := range order {
+		refs := lanes[key]
+		var original strings.Builder
+		spans := make([]int, len(refs))
+		for n, ref := range refs {
+			text := window[ref[0]].slots[ref[1]].text
+			original.WriteString(text)
+			spans[n] = len(text)
+		}
+		decision := o.scanText(original.String())
+		if !decision.WasMutated() {
+			continue
+		}
+		for n, part := range remap(original.String(), decision.Mutated, spans) {
+			parts[refs[n][0]][refs[n][1]] = part
+		}
+	}
+	return parts
+}
+
+func slotTexts(f pendingFrame) []string {
+	out := make([]string, len(f.slots))
+	for i, s := range f.slots {
+		out[i] = s.text
+	}
+	return out
+}
+
 func (o *Outbound) writeRawFrames(window []pendingFrame) error {
 	for _, f := range window {
 		if err := o.writeFrame(f.raw); err != nil {
@@ -287,9 +322,8 @@ func (o *Outbound) writeRawFrames(window []pendingFrame) error {
 	return nil
 }
 
-// encodePayload re-encodes a decoded payload carrying one judged string.
-func encodePayload(payload map[string]any, text string) []byte {
-	setPayloadText(payload, []string{text})
+func encodePayload(payload map[string]any, values []string) []byte {
+	setPayloadText(payload, values)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		// A payload that decoded cleanly always re-encodes, so this would be a
@@ -300,7 +334,6 @@ func encodePayload(payload map[string]any, text string) []byte {
 	return encoded
 }
 
-// windowText is the joined model text of a held window.
 func windowText(frames []pendingFrame) string {
 	var b strings.Builder
 	for _, f := range frames {
@@ -309,14 +342,10 @@ func windowText(frames []pendingFrame) string {
 	return b.String()
 }
 
-// flushHeld releases the window at end of stream, where nothing can extend it.
 func (o *Outbound) flushHeld() error {
 	return o.release(true)
 }
 
-// tailFrames is how many of the held frames cover the last scanWindowChars of
-// text. Those frames may still be part of a value that continues, so they stay
-// held; everything before them has settled.
 func tailFrames(held []pendingFrame) int {
 	keep := 0
 	budget := 0
@@ -330,8 +359,6 @@ func tailFrames(held []pendingFrame) int {
 	return keep
 }
 
-// block cuts the stream. Whatever is still held belongs to the same verdict and
-// must not be released afterwards.
 func (o *Outbound) block(decision *Decision) error {
 	o.blocked = true
 	o.heldFrames = nil
@@ -353,10 +380,6 @@ func (o *Outbound) block(decision *Decision) error {
 	return o.writeTerminalFrames()
 }
 
-// writeTerminalFrames closes a blocked stream in the wire format the client is
-// reading. An unterminated stream reads as a hung request to strict clients
-// (Oh My Pi, the OpenAI SDKs), so a policy that blocks has to end the turn as
-// deliberately as the gateway ends every other one.
 func (o *Outbound) writeTerminalFrames() error {
 	if o.terminated || !o.blocked {
 		return nil
@@ -375,10 +398,12 @@ func (o *Outbound) writeTerminalFrames() error {
 	}
 }
 
-// writeFrame writes one event to the client verbatim.
 func (o *Outbound) writeFrame(event []byte) error {
 	if len(event) == 0 {
 		return nil
+	}
+	if o.ResponseWriter.Header().Get("Content-Type") == "" {
+		o.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	if _, err := o.ResponseWriter.Write(event); err != nil {
 		return err
@@ -389,23 +414,33 @@ func (o *Outbound) writeFrame(event []byte) error {
 	return nil
 }
 
+func (o *Outbound) scanText(text string) *Decision {
+	return o.engine.scanWithRestore(text, o.maskAllow, o.restore)
+}
+
 // ScanResponseBody applies the engine to a non-streamed response body. It is
 // the JSON half of the outbound tap: a streamed response goes through Outbound,
 // a buffered one can be rewritten in full before a single byte is written.
-func ScanResponseBody(engine *Engine, body []byte) ([]byte, *Decision) {
+func ScanResponseBody(engine *Engine, body []byte, allow map[string]struct{}) ([]byte, *Decision) {
+	return ScanResponseBodyRestore(engine, body, allow, nil)
+}
+
+// ScanResponseBodyRestore is ScanResponseBody with the session's placeholder
+// restore table (#3038) applied before the scan.
+func ScanResponseBodyRestore(engine *Engine, body []byte, allow map[string]struct{}, restore map[string]string) ([]byte, *Decision) {
 	if !engine.Enabled() || len(body) == 0 {
 		return body, &Decision{Action: ActionAllow}
 	}
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		// Not JSON — scan it as plain text so a bare-text body is still covered.
-		decision := engine.Scan(string(body))
+		decision := engine.scanWithRestore(string(body), allow, restore)
 		if decision.Blocked() || !decision.WasMutated() {
 			return body, decision
 		}
 		return []byte(decision.Mutated), decision
 	}
-	scanned, decision := engine.ScanJSON(payload)
+	scanned, decision := engine.scanJSONAllow(payload, allow, restore)
 	if !decision.WasMutated() {
 		return body, decision
 	}

@@ -41,14 +41,12 @@ type Entry struct {
 	CreatedAt    time.Time
 }
 
-// newEntryID returns a random row id ("au_" + 32 hex chars).
 func newEntryID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return "au_" + hex.EncodeToString(b[:])
 }
 
-// truncate bounds one field at its storage cap.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s

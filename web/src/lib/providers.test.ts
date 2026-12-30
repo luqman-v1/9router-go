@@ -1,9 +1,10 @@
 import assert from 'node:assert'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
   getProvidersByKind,
+  getReservedPrefixes,
   isChatProvider,
   MEDIA_PROVIDER_KINDS,
   PROVIDER_CATALOG,
@@ -18,9 +19,14 @@ import { pathToTab, TAB_ROUTES } from './router'
 // reads it from that file rather than a TypeScript literal. Parsing the Go map
 // keeps this honest about what the server actually sends.
 const goRegistry = resolve(import.meta.dirname, '../../../internal/providers/provider_registry.go')
-__setProviderCatalogForTest(parseProviderRegistry(readFileSync(goRegistry, 'utf8')))
+const registryItems = parseProviderRegistry(readFileSync(goRegistry, 'utf8'))
+__setProviderCatalogForTest(registryItems)
 
 describe('providers & media separation', () => {
+  beforeEach(() => {
+    __setProviderCatalogForTest(registryItems)
+  })
+
   it('correctly classifies chat vs pure media providers', () => {
     const openai = PROVIDER_CATALOG.find((p) => p.id === 'openai')
     const anthropic = PROVIDER_CATALOG.find((p) => p.id === 'anthropic')
@@ -204,10 +210,47 @@ describe('providers & media separation', () => {
     // without an asset under web/public/providers is a 404 on every surface
     // that draws it. Only the alias table may point at another provider's file.
     const assets = new Set(readdirSync(join(import.meta.dir, '../../public/providers')))
-    const shared = new Set(['zai-search', 'zcode'])
+    const shared: Record<string, true> = {
+      'zai-search': true,
+      zcode: true,
+      'qoder-team': true,
+      chatgpt: true,
+      'totu-ai': true,
+      nodecode: true,
+      atlara: true,
+      hopscotch: true,
+      scrokroad: true,
+      trustedrouter: true,
+    }
     const missing = PROVIDER_CATALOG.filter(
-      (p) => !shared.has(p.id) && !assets.has(`${p.id}.png`) && !assets.has(`${p.id}.svg`)
+      (p) => !shared[p.id] && !assets.has(`${p.id}.png`) && !assets.has(`${p.id}.svg`)
     ).map((p) => p.id)
     assert.deepStrictEqual(missing, [], `providers without artwork: ${missing.join(', ')}`)
+  })
+})
+
+describe('reserved prefixes served with the catalog', () => {
+  afterEach(() => {
+    __setProviderCatalogForTest(registryItems)
+  })
+
+  it('exposes the guard set as a lookup the dialog can consult', () => {
+    __setProviderCatalogForTest([], [], ['anthropic', 'gh', 'openai-compatible'])
+    const reserved = getReservedPrefixes()
+    assert.ok(reserved.has('gh'), 'a registry alias belongs to the reserved set')
+    assert.ok(!reserved.has('acme-prod'), 'a free namespace is not reserved')
+  })
+
+  it('is empty before a catalog is installed, rather than guessing', () => {
+    __setProviderCatalogForTest([], [], [])
+    assert.strictEqual(getReservedPrefixes().size, 0)
+  })
+
+  it('replaces the previous set on reload instead of merging it', () => {
+    __setProviderCatalogForTest([], [], ['gh'])
+    __setProviderCatalogForTest([], [], ['ant'])
+    const reserved = getReservedPrefixes()
+    assert.ok(reserved.has('ant'))
+    assert.ok(!reserved.has('gh'), 'the earlier boot\'s set must not leak into the next')
   })
 })

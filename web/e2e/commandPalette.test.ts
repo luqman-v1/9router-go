@@ -37,6 +37,22 @@ function queryInput() {
 }
 
 describe('Search palette', () => {
+  test('Search keeps keyboard focus in the dialog and returns it on Escape', async () => {
+    const trigger = page.getByRole('button', { name: 'Open search' })
+    await trigger.focus()
+    await trigger.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Search' })
+    await dialog.waitFor()
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Shift+Tab')
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+  })
+
   test('typing stages the query without running it', async () => {
     await openPalette()
 
@@ -57,7 +73,7 @@ describe('Search palette', () => {
     await page.waitForTimeout(300)
     expect(await page.locator('ul[role="listbox"] li').count()).toBe(0)
 
-    await page.locator('.fixed.inset-0.z-50 button:has-text("Search")').click()
+    await page.getByRole('dialog', { name: 'Search' }).getByRole('button', { name: /Search$/ }).click()
     await page.waitForTimeout(400)
     expect(await page.locator('ul[role="listbox"] li').count()).toBeGreaterThan(0)
   }, SLOW)
@@ -125,7 +141,7 @@ describe('Pinned entries', () => {
 })
 
 describe('Collapsible groups', () => {
-  test('a labelled group folds, and the group holding the active tab stays open', async () => {
+  test('a labelled group folds, and the folded group keeps the active row visible', async () => {
     // Groups start open: a build that never wrote a collapsed list draws every
     // group the way it always did.
     const advanced = page.locator('nav button:has-text("ADVANCED FEATURES")')
@@ -144,11 +160,13 @@ describe('Collapsible groups', () => {
     await page.waitForTimeout(1_500)
     expect(await advanced.getAttribute('aria-expanded')).toBe('false')
 
-    // Navigating to a page inside the folded group reopens it: folding it would
-    // hide the page the operator is looking at.
+    // Navigating to a page inside the folded group keeps it folded — the fold
+    // is honoured whatever the operator is looking at. The row they are on
+    // stays drawn under the folded header, so the page they opened never
+    // disappears under a fold.
     await page.goto(`${app.baseURL}/dashboard/security`)
     await page.waitForTimeout(1_500)
-    expect(await advanced.getAttribute('aria-expanded')).toBe('true')
+    expect(await advanced.getAttribute('aria-expanded')).toBe('false')
     expect(await page.locator('nav a:has-text("Security")').count()).toBe(1)
   }, SLOW)
 })

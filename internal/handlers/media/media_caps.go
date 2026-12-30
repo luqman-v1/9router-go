@@ -16,12 +16,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// A note on the total-size cap this file used to carry: MediaMaxTotalBytes was
-// 64MB, refused the 100MB recording the transport ceiling was raised to accept,
-// and could never fire once raised to the ceiling. The item count and
-// MediaMaxBodySize already bound a request's total, so the sum cap is gone
-// rather than left as a second number that agrees with nothing.
-
 // Caps for a single media request's input. They are package vars, not consts,
 // so a test can lower them instead of allocating a real 25MB part.
 var (
@@ -42,36 +36,14 @@ var (
 	MediaMaxItemBytes int64 = 25 << 20
 )
 
-// mediaInputUse is how much media one request actually carried. It is the
-// request-level usage the media lanes report back to the caller, and the same
-// measurement the caps are checked against — one measurement, two consumers.
-//
-// Bytes is the decoded content size in both branches: a multipart part is
-// measured as the bytes it carries, and a data: URI by the size its payload
-// decodes to. Counting the encoded text instead made the two forms of the same
-// image disagree by 4/3, so a 19MB image was refused as JSON and accepted as
-// multipart.
 type mediaInputUse struct {
 	Items   int
 	Bytes   int64
 	MaxItem int64 // largest item that is neither audio nor video
 }
 
-// mediaProbeLen bounds how much of a string value is inspected to classify it.
-// A data: URI's media type and a base64 payload's alphabet are both settled
-// well inside it.
 const mediaProbeLen = 300
 
-// measureMediaInput counts the media items in a request body.
-//
-// A media item is a multipart part with a filename (or a form field the lanes
-// read binary input from), or a JSON string value that is an inline data: URI
-// or raw base64 in one of the image fields. Everything else — the model field,
-// a prompt, JSON scaffolding — is not media and is not counted, so a large
-// text body is never refused by a media cap.
-//
-// A body that cannot be measured is an error, never a zero measurement: see
-// guardMediaInput for why that is refused rather than forwarded.
 func measureMediaInput(contentType string, body []byte) (mediaInputUse, error) {
 	// mime.ParseMediaType lowercases the media type, as RFC 9110 requires.
 	// strings.Contains(contentType, "multipart/form-data") did not, so
@@ -85,10 +57,6 @@ func measureMediaInput(contentType string, body []byte) (mediaInputUse, error) {
 	return measureJSONInput(body)
 }
 
-// isMultipartRequest reports whether the request body is multipart, using the
-// same case-insensitive parse every lane uses. The lanes that re-derived this
-// with strings.Contains did not, so a "Multipart/form-data" request was
-// measured by one branch and dispatched by the other.
 func isMultipartRequest(r *http.Request) bool {
 	if r == nil {
 		return false
@@ -141,9 +109,6 @@ func measureMultipartInput(contentType string, body []byte) (mediaInputUse, erro
 	return use, nil
 }
 
-// mediaFormNames are the form field names the media lanes read binary input
-// from. A part carrying one of these is media whether or not the client set a
-// filename on it.
 var mediaFormNames = map[string]bool{
 	"file":   true, // stt, tts reference audio, image edit
 	"image":  true,
@@ -157,17 +122,12 @@ func formNameNamesMedia(name string) bool {
 	return mediaFormNames[strings.ToLower(name)]
 }
 
-// audioVideoExts are the extensions the media lanes treat as audio or video,
-// read whether or not the client labelled the part.
 var audioVideoExts = map[string]bool{
 	".mp3": true, ".wav": true, ".m4a": true, ".ogg": true, ".opus": true,
 	".flac": true, ".webm": true, ".aac": true, ".weba": true,
 	".mp4": true, ".mov": true, ".mkv": true, ".avi": true,
 }
 
-// partIsAudioVideo reports whether a multipart part is audio or video — the
-// two kinds MediaMaxItemBytes leaves out, because the documented workload for
-// each is a single large file.
 func partIsAudioVideo(part *multipart.Part) bool {
 	if mediaType, _, err := mime.ParseMediaType(part.Header.Get("Content-Type")); err == nil {
 		if isAudioVideoMIME(mediaType) {
@@ -190,13 +150,6 @@ func (use *mediaInputUse) recordItem(n int64, audioVideo bool) {
 	}
 }
 
-// capViolation returns the 413 message when the request exceeds a cap, or ""
-// when it is within them. The message names the cap and the actual figure: a
-// caller told only "too large" cannot tell which limit it hit or by how much.
-//
-// Size is checked before count. A request that carries both problems used to
-// be answered with the item count, the less actionable of the two: the count
-// says "send fewer", while the size says which file to shrink.
 func (use mediaInputUse) capViolation() string {
 	switch {
 	case use.MaxItem > MediaMaxItemBytes:

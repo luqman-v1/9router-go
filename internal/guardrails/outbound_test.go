@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// chunk builds one OpenAI streaming delta event.
 func chunk(content string) string {
 	return `data: {"choices":[{"index":0,"delta":{"content":"` + content + `"},"finish_reason":null}]}` + "\n\n"
 }
@@ -46,7 +45,7 @@ func TestScanResponseBodyMasksAndBlocks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			engine := NewEngine([]string{"pii"}, tt.action)
-			out, decision := ScanResponseBody(engine, []byte(tt.body))
+			out, decision := ScanResponseBody(engine, []byte(tt.body), nil)
 
 			if decision.Blocked() != tt.wantBlocked {
 				t.Fatalf("blocked = %v, want %v", decision.Blocked(), tt.wantBlocked)
@@ -71,7 +70,7 @@ func TestScanResponseBodyMasksAndBlocks(t *testing.T) {
 func TestNewOutboundReturnsNilWhenDisabled(t *testing.T) {
 	rec := httptest.NewRecorder()
 	for _, engine := range []*Engine{nil, NewEngine(nil, ActionMask), NewEngine([]string{"pii"}, ActionAllow)} {
-		if got := NewOutboundFor(rec, engine, nil, FormatOpenAI); got != nil {
+		if got := NewOutboundFor(rec, engine, nil, FormatOpenAI, nil); got != nil {
 			t.Errorf("NewOutboundFor returned a wrapper for a disabled engine %+v", engine)
 		}
 	}
@@ -83,7 +82,7 @@ func TestNewOutboundReturnsNilWhenDisabled(t *testing.T) {
 // separately would send both halves to the client.
 func TestOutboundMasksAcrossFrameBoundary(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI, nil)
 
 	out.Write([]byte(chunk("Send it to billing@acme-")))
 	out.Write([]byte(chunk("corp.com now.")))
@@ -108,7 +107,7 @@ func TestOutboundMasksAcrossFrameBoundary(t *testing.T) {
 // deltas with ordinary text between them.
 func TestOutboundMasksAcrossManyFrames(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI, nil)
 
 	for _, c := range []string{
 		"the invoice went to ",
@@ -135,7 +134,7 @@ func TestOutboundMasksAcrossManyFrames(t *testing.T) {
 // still passing the redaction tests above.
 func TestOutboundStreamsBeforeClose(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI, nil)
 
 	for i := range 200 {
 		out.Write([]byte(chunk("ordinary output line " + strings.Repeat("x", 20) + " ")))
@@ -152,7 +151,7 @@ func TestOutboundStreamsBeforeClose(t *testing.T) {
 // reaches the client.
 func TestOutboundBlocksAndStops(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, FormatOpenAI, nil)
 
 	out.Write([]byte(chunk("here it is: billing@acme-corp.com ")))
 	out.Write([]byte(chunk("SECRET-UPSTREAM-PAYLOAD")))
@@ -201,7 +200,7 @@ func TestOutboundBlockTerminatesCommittedStream(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, tt.format)
+			out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, tt.format, nil)
 			// The gateway writes SSE headers before the first token, so the
 			// status line is spent long before a block can fire.
 			out.WriteHeader(200)
@@ -234,7 +233,7 @@ func TestOutboundBlockTerminatesCommittedStream(t *testing.T) {
 // instead of an in-band frame.
 func TestOutboundBlockBeforeStatusUsesRealStatus(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, FormatOpenAI, nil)
 
 	out.Write([]byte(chunk("billing@acme-corp.com")))
 
@@ -250,7 +249,7 @@ func TestOutboundBlockBeforeStatusUsesRealStatus(t *testing.T) {
 // traffic, which is the failure mode that would make the feature unusable.
 func TestOutboundPassesCleanStreamThrough(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii", "injection"}, ActionMask), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii", "injection"}, ActionMask), nil, FormatOpenAI, nil)
 
 	for _, c := range []string{
 		"commit 9f2c4e7a1b8d3f6a",
@@ -279,7 +278,7 @@ func TestOutboundPassesCleanStreamThrough(t *testing.T) {
 // above while breaking every real client.
 func TestOutboundRelaysFramingIntact(t *testing.T) {
 	rec := httptest.NewRecorder()
-	out := NewOutboundFor(rec, NewEngine([]string{"pii", "injection"}, ActionMask), nil, FormatOpenAI)
+	out := NewOutboundFor(rec, NewEngine([]string{"pii", "injection"}, ActionMask), nil, FormatOpenAI, nil)
 
 	want := strings.Repeat(chunk("ordinary output line"), 100) +
 		"data: {\"id\":\"chatcmpl-stream\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":13,\"total_tokens\":18}}\n\n" +
@@ -290,5 +289,77 @@ func TestOutboundRelaysFramingIntact(t *testing.T) {
 	got := rec.Body.String()
 	if got != want {
 		t.Errorf("clean stream was altered:\n got %d bytes\nwant %d bytes", len(got), len(want))
+	}
+}
+
+func claudeTextDelta(text string) string {
+	return "event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + text + `"}}` + "\n\n"
+}
+
+func claudeThinkingDelta(thinking string) string {
+	return "event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"` + thinking + `"}}` + "\n\n"
+}
+
+func TestOutboundMasksAnthropicContentBlockDelta(t *testing.T) {
+	t.Run("text_delta across frames", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatClaude, nil)
+
+		out.Write([]byte(claudeTextDelta("Send it to billing@acme-")))
+		out.Write([]byte(claudeTextDelta("corp.com now.")))
+		out.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+		out.Close()
+
+		got := rec.Body.String()
+		for _, leak := range []string{"billing@acme-", "corp.com", "billing@acme-corp.com"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("split address survived Claude text_delta tap (%q): %q", leak, got)
+			}
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("Claude text_delta was not masked: %q", got)
+		}
+		if !strings.Contains(got, "Send it to") || !strings.Contains(got, "now.") {
+			t.Errorf("redaction destroyed surrounding text: %q", got)
+		}
+	})
+
+	t.Run("thinking_delta across frames", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatClaude, nil)
+
+		out.Write([]byte(claudeThinkingDelta("User email billing@acme-")))
+		out.Write([]byte(claudeThinkingDelta("corp.com stored.")))
+		out.Close()
+
+		got := rec.Body.String()
+		if strings.Contains(got, "billing@acme-") || strings.Contains(got, "corp.com") {
+			t.Errorf("split address survived Claude thinking_delta tap: %q", got)
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("Claude thinking_delta was not masked: %q", got)
+		}
+	})
+}
+
+func TestOutboundBlocksAnthropicContentBlockDelta(t *testing.T) {
+	rec := httptest.NewRecorder()
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, FormatClaude, nil)
+	out.WriteHeader(200)
+	out.Write([]byte(claudeTextDelta("here it is: billing@acme-corp.com ")))
+	out.Write([]byte(claudeTextDelta("SECRET-UPSTREAM-PAYLOAD")))
+	out.Close()
+
+	if !out.Blocked() {
+		t.Fatal("outbound tap did not latch block on Anthropic content_block_delta")
+	}
+	got := rec.Body.String()
+	if strings.Contains(got, "billing@acme-corp.com") || strings.Contains(got, "SECRET-UPSTREAM-PAYLOAD") {
+		t.Errorf("blocked Anthropic content reached client: %q", got)
+	}
+	if !strings.Contains(got, `"type":"message_stop"`) {
+		t.Errorf("blocked Claude stream was not terminated with message_stop: %q", got)
 	}
 }

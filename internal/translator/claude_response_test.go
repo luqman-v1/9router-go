@@ -150,7 +150,7 @@ func TestTranslateClaudeResponseToOpenAI_Refusal(t *testing.T) {
 func TestTranslateOpenAIToClaude_ContentFilterRoundTrip(t *testing.T) {
 	// Reverse mapping parity with #4210: content_filter -> refusal.
 	openaiJSON := []byte(`{"id":"chatcmpl-x","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"content_filter"}],"usage":{"prompt_tokens":1,"completion_tokens":0,"total_tokens":1}}`)
-	out, _, err := TranslateOpenAIToClaude(openaiJSON)
+	out, _, err := TranslateOpenAIToClaude(openaiJSON, PricingSeed{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

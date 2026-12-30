@@ -6,7 +6,7 @@
   "priority": 84,
   "match": {
     "outputTypes": ["docker-logs"],
-    "commands": ["^docker\\s+(?:compose\\s+)?logs\\b"],
+    "commands": ["^docker(?:\\s+compose|-compose)?(?:\\s+-f\\s+\\S+)?\\s+logs\\b"],
     "patterns": ["\\b(?:ERROR|WARN|INFO)\\b", "^Attaching to "]
   },
   "rules": {
@@ -33,10 +33,34 @@
   },
   "tests": [
     {
-      "name": "inline sample",
-      "command": "docker (?:compose )?logs",
+      "name": "compose logs keeps startup and error lines",
+      "command": "docker compose logs",
       "input": "Attaching to api\nINFO started\nINFO started\nERROR failed to connect\n",
       "expected": "INFO started\nERROR failed to connect"
+    },
+    {
+      "name": "follow spelling routes to docker-logs and keeps warnings",
+      "command": "docker compose logs -f",
+      "input": "Attaching to web, db\ndb   | INFO started\nweb  | INFO started\nweb  | ERROR connection refused\ndb   | WARN slow query 1.2s\n",
+      "expected": "db   | INFO started\nweb  | INFO started\nweb  | ERROR connection refused\ndb   | WARN slow query 1.2s"
+    },
+    {
+      "name": "long follow spelling with a named service",
+      "command": "docker compose logs --follow web",
+      "input": "web  | INFO listening on :3000\nweb  | INFO request handled\nweb  | ERROR upstream timeout\n",
+      "expected": "web  | INFO listening on :3000\nweb  | ERROR upstream timeout"
+    },
+    {
+      "name": "compose -f project file spelling before logs",
+      "command": "docker compose -f docker-compose.yml logs",
+      "input": "Attaching to api\napi  | INFO started\napi  | ERROR db unreachable\n",
+      "expected": "api  | INFO started\napi  | ERROR db unreachable"
+    },
+    {
+      "name": "hyphenated v1 compose binary is matched",
+      "command": "docker-compose logs",
+      "input": "Attaching to api\napi  | INFO started\napi  | ERROR crash loop detected\n",
+      "expected": "api  | INFO started\napi  | ERROR crash loop detected"
     }
   ]
 }

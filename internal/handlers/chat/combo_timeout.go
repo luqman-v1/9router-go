@@ -69,6 +69,9 @@ func (t *comboResponseTimeout) Write(b []byte) (int, error) {
 	if !t.commitLocked() {
 		return 0, context.DeadlineExceeded
 	}
+	if t.ResponseWriter.Header().Get("Content-Type") == "" {
+		t.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	return t.ResponseWriter.Write(b)
 }
 
@@ -91,11 +94,6 @@ func (t *comboResponseTimeout) finish() bool {
 	return t.expired
 }
 
-// disarm stops the timer for a candidate that must run to completion — a
-// custom JSON business endpoint, whose call is never replayed, so cutting it
-// short could only lose an answer to an operation that may already have run.
-// It reports false when the timeout had already expired, in which case the
-// candidate's context is canceled and nothing has been sent yet.
 func (t *comboResponseTimeout) disarm() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -112,11 +110,11 @@ func (t *comboResponseTimeout) timedOut() bool {
 	return t.expired
 }
 
-// comboTimeoutPolicy returns the per-candidate response timeout and the grace
-// period a timed-out model sits out. Both are zero when the timeout is off.
-func (h *ChatHandler) comboTimeoutPolicy(comboName string) (timeout, grace time.Duration) {
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+var comboFirstResponseWindow = 60 * time.Second
+
+func (h *ChatHandler) comboTimeoutPolicy(ctx context.Context, comboName string) (timeout, grace time.Duration) {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return 0, 0
 	}
 	cfg := settings.ComboStrategies[comboName]
@@ -131,10 +129,6 @@ func comboBenchKey(comboName, entry string) string {
 	return comboName + "\x00" + entry
 }
 
-// benchTimedOutModel keeps a model that missed its response timeout out of the
-// combo chain until the grace period has elapsed. The state is in memory on
-// purpose: a restart is a fresh start, and a stale bench must never outlive
-// the process that observed the slowness.
 func (h *ChatHandler) benchTimedOutModel(comboName, entry string, grace time.Duration) {
 	if grace <= 0 {
 		return
@@ -153,9 +147,6 @@ func (h *ChatHandler) benchTimedOutModel(comboName, entry string, grace time.Dur
 	h.timeoutBench[comboBenchKey(comboName, entry)] = now.Add(grace)
 }
 
-// withoutBenchedModels drops models still inside their grace period. If that
-// would leave nothing to try, the chain is returned unchanged: a combo whose
-// every member is benched must keep answering rather than fail for minutes.
 func (h *ChatHandler) withoutBenchedModels(comboName string, models []string, grace time.Duration) []string {
 	if grace <= 0 {
 		return models

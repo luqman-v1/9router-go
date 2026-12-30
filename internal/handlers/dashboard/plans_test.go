@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// planRequest is this file's own write shape: it must not depend on the
-// handler's struct, or a rename there would keep these tests green.
 func planBody(fields map[string]any) *bytes.Reader {
 	raw, _ := json.Marshal(fields)
 	return bytes.NewReader(raw)

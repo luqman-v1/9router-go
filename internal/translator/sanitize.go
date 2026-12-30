@@ -9,10 +9,34 @@ import (
 	"9router/proxy/internal/log"
 )
 
+func toolHasSanitizerBranch(name, nameLower string) bool {
+	switch {
+	case name == "Read" || nameLower == "view_file" || nameLower == "read_file",
+		name == "Write" || nameLower == "write_to_file" || nameLower == "write_file",
+		name == "Edit" || nameLower == "replace_file_content" || nameLower == "edit_file",
+		nameLower == "grep" || nameLower == "glob",
+		strings.Contains(nameLower, "search") || nameLower == "websearch",
+		strings.Contains(nameLower, "fetch") || nameLower == "web_fetch" || nameLower == "read_url",
+		nameLower == "bash" || nameLower == "run_command" || nameLower == "terminal",
+		nameLower == "monitor",
+		nameLower == "skill",
+		nameLower == "agent" || nameLower == "agent_ide" || nameLower == "subagent" || nameLower == "task":
+		return true
+	}
+	return false
+}
+
 func sanitizeToolArgs(toolName, argsJSON string) string {
 	// Handle "null", empty, or whitespace-only args — common when LLM sends null for web_search
 	if argsJSON == "" || argsJSON == "null" || strings.TrimSpace(argsJSON) == "" {
 		argsJSON = "{}"
+	}
+	name := strings.TrimPrefix(toolName, "proxy_")
+	nameLower := strings.ToLower(name)
+	if !toolHasSanitizerBranch(name, nameLower) {
+		// No sanitizer branch covers this tool: pass the bytes through untouched
+		// so large integers and unusual number spellings survive the round trip.
+		return argsJSON
 	}
 	var args map[string]any
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
@@ -24,9 +48,12 @@ func sanitizeToolArgs(toolName, argsJSON string) string {
 	}
 	if args == nil {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			// If args is a JSON string (e.g. "\"query\""), try to unwrap
+			// If args is a JSON string (e.g. "\"cats\""), try to unwrap — the
+			// fallback exists for the search/fetch families only; other tools
+			// keep their original bytes instead of gaining a "query" key.
 			var s string
-			if err2 := json.Unmarshal([]byte(argsJSON), &s); err2 == nil && s != "" {
+			isSearchFetch := strings.Contains(nameLower, "search") || strings.Contains(nameLower, "fetch") || strings.Contains(nameLower, "read_url")
+			if isSearchFetch && json.Unmarshal([]byte(argsJSON), &s) == nil && s != "" {
 				args = map[string]any{"query": s}
 			} else {
 				return argsJSON
@@ -38,12 +65,6 @@ func sanitizeToolArgs(toolName, argsJSON string) string {
 	}
 	origArgsJSON := argsJSON
 
-	name := toolName
-	if strings.HasPrefix(name, "proxy_") {
-		name = strings.TrimPrefix(name, "proxy_")
-	}
-
-	nameLower := strings.ToLower(name)
 	switch {
 	case name == "Read" || nameLower == "view_file" || nameLower == "read_file":
 		sanitizeReadArgs(args)
@@ -420,8 +441,6 @@ func sanitizeBashArgs(args map[string]any) {
 	delete(args, "explanation")
 }
 
-// maxReadLimit caps the read tool "limit" arg; larger values are clamped,
-// smaller/invalid values drop the arg.
 const maxReadLimit = 2000
 
 func sanitizeReadArgs(args map[string]any) {
@@ -489,6 +508,8 @@ func sanitizeReadArgs(args map[string]any) {
 	}
 }
 
+var pdfPagesPattern = regexp.MustCompile(`^\d+(-\d+)?$`)
+
 func isValidPdfPagesArg(filePath, pages string) bool {
 	if filePath == "" || pages == "" {
 		return false
@@ -497,6 +518,5 @@ func isValidPdfPagesArg(filePath, pages string) bool {
 	if !strings.HasSuffix(filePathLower, ".pdf") {
 		return false
 	}
-	matched, _ := regexp.MatchString(`^\d+(-\d+)?$`, pages)
-	return matched
+	return pdfPagesPattern.MatchString(pages)
 }

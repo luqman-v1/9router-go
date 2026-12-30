@@ -1,12 +1,3 @@
-// Package clientconfig writes client CLI configuration files without handing
-// a path-traversal or a half-written file to the user.
-//
-// The work splits in two layers on purpose. resolveGuard inspects the path and
-// produces a good typed error; it is a check, and like every check-by-path it
-// has a window between the check and the open. os.Root is the thing that
-// actually enforces containment, at the syscall, for every component. Neither
-// layer replaces the other: os.Root does not tell the user why, and the
-// pre-flight cannot stop a swap. See docs/specs/safe-file-operations.md §3.3.
 package clientconfig
 
 import (
@@ -48,23 +39,16 @@ var (
 	ErrWriteFailed = errors.New("clientconfig: write failed")
 )
 
-// guard is a verified path. Mutating operations use rel, never an absolute
-// path, so containment is enforced by os.Root rather than by string prefixes.
 type guard struct {
 	baseResolved string // EvalSymlinks(baseAbs) — the single comparison anchor
 	rel          string // relative path with native separators, containment checked
 	existed      bool   // the target existed before this operation
 }
 
-// reservedNames are the DOS device names Windows refuses or redirects,
-// matched case-insensitively and with or without an extension.
 var reservedNames = []string{"CON", "PRN", "AUX", "NUL",
 	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
 	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
 
-// validateRelComponents rejects the spellings that make a "relative" path
-// something else. It runs before any filesystem access, so a rejected path
-// never causes a syscall.
 func validateRelComponents(relPath string) error {
 	if relPath == "" || filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
 		return fmt.Errorf("%w: %q", ErrPathEscape, relPath)
@@ -88,15 +72,6 @@ func validateRelComponents(relPath string) error {
 	return nil
 }
 
-// splitPathComponents splits a relative path on both separator spellings.
-//
-// A path written on Windows uses "\", a path written on POSIX uses "/". A
-// client config path is portable — the same file is addressed the same way
-// whichever OS wrote it — so both spellings are read as separators on every
-// platform. Without the split, "..\..\etc\passwd" is a single harmless-looking
-// file name on POSIX, and "a\NUL" is a file name that hides a reserved device
-// name inside it. Refusing them is the same policy the colon check already
-// follows: one path, one meaning, whichever OS reads it.
 func splitPathComponents(relPath string) []string {
 	parts := make([]string, 0, 4)
 	start := 0
@@ -122,8 +97,6 @@ func isReservedName(comp string) bool {
 	return false
 }
 
-// resolveGuard verifies baseDir/relPath and returns a guard. It does not
-// create anything: a missing base is ErrBaseMissing, not a silent MkdirAll.
 func resolveGuard(baseDir, relPath string) (guard, error) {
 	if err := validateRelComponents(relPath); err != nil {
 		return guard{}, err
@@ -224,14 +197,6 @@ func resolveGuard(baseDir, relPath string) (guard, error) {
 	return g, nil
 }
 
-// escapesResolved reports whether the link at linkPath points outside
-// baseResolved.
-//
-// It must use os.Readlink, never filepath.EvalSymlinks: EvalSymlinks follows a
-// link only when ModeSymlink is set, and a Windows junction carries
-// ModeIrregular instead, so EvalSymlinks hands back the junction's own name and
-// the escape goes unnoticed. os.Readlink handles IO_REPARSE_TAG_MOUNT_POINT
-// explicitly. Acceptance case A4b pins this so nobody "optimises" it back.
 func escapesResolved(linkPath, baseResolved string) bool {
 	tgt, err := os.Readlink(linkPath)
 	if err != nil {
@@ -248,18 +213,6 @@ func escapesResolved(linkPath, baseResolved string) bool {
 		strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// isNameSurrogateReparse reports whether p is a symlink or a junction.
-//
-// A successful Readlink is exactly that test: the os package resolves
-// IO_REPARSE_TAG_SYMLINK and IO_REPARSE_TAG_MOUNT_POINT and fails for every
-// other reparse tag. That matters for Data Deduplication volumes, where
-// ordinary files carry tag 0x80000013 — refusing those would break a valid
-// server setup, so they must read as false. Plain files and directories fail
-// Readlink too, which is also the answer we want.
-//
-// ponytail: one syscall per component and no tag inspection; add
-// GetFileInformationByHandleEx when a caller needs to tell a symlink from a
-// junction in the error message.
 func isNameSurrogateReparse(p string) bool {
 	_, err := os.Readlink(p)
 	return err == nil

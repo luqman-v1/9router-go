@@ -18,9 +18,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Jailbreak management: agent prompt presets library, plus per-model preset binding.
-// Injection is opt-in, default off.
-
 func (h *DashboardHandler) HandleGetJailbreak(w http.ResponseWriter, r *http.Request) {
 	doc, err := h.Repo.GetJailbreakDoc()
 	if err != nil {
@@ -30,8 +27,6 @@ func (h *DashboardHandler) HandleGetJailbreak(w http.ResponseWriter, r *http.Req
 	handlerutil.WriteJSON(w, http.StatusOK, doc)
 }
 
-// A jailbreak prompt is often an uploaded .md document rather than a typed
-// line, so the ceiling is generous while still bounded.
 const maxJailbreakBodyBytes = 512 * 1024
 
 func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +40,19 @@ func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	if doc.ID == "" {
+		doc.ID = "default"
+	}
+	existing, found, err := h.Repo.LookupJailbreakPreset(doc.ID)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if found {
+		mergeJailbreakPresetUpdate(&doc, existing, fields)
+	}
 	// Reject a bad keyword or exclude here so the operator sees 400 with the
 	// reason, not a 500 from the storage layer.
 	if err := validateJailbreakRules(&doc); err != nil {
@@ -56,6 +64,40 @@ func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Req
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "doc": doc})
+}
+
+// mergeJailbreakPresetUpdate carries fields the request did not send across
+// from the stored preset. The dashboard editor submits only the fields its
+// form shows, so a synced preset's ownership markers (syncOrigin/syncPath),
+// delivery placement (position/mode), arrangement (order), explicit enable
+// switch when omitted, and store-owned createdAt must survive an edit. Wiping
+// syncOrigin made the next sync pass treat the preset as new, rewriting its
+// Enabled to nil and switching the operator's persona off.
+func mergeJailbreakPresetUpdate(dst, existing *db.JailbreakDoc, fields map[string]json.RawMessage) {
+	if existing == nil {
+		return
+	}
+	if _, ok := fields["syncOrigin"]; !ok {
+		dst.SyncOrigin = existing.SyncOrigin
+	}
+	if _, ok := fields["syncPath"]; !ok {
+		dst.SyncPath = existing.SyncPath
+	}
+	if _, ok := fields["position"]; !ok {
+		dst.Position = existing.Position
+	}
+	if _, ok := fields["mode"]; !ok {
+		dst.Mode = existing.Mode
+	}
+	if _, ok := fields["order"]; !ok {
+		dst.Order = existing.Order
+	}
+	if _, ok := fields["enabled"]; !ok {
+		dst.Enabled = existing.Enabled
+	}
+	if existing.CreatedAt != "" {
+		dst.CreatedAt = existing.CreatedAt
+	}
 }
 
 func (h *DashboardHandler) HandleListJailbreakPresets(w http.ResponseWriter, r *http.Request) {
@@ -78,12 +120,22 @@ func (h *DashboardHandler) HandlePutJailbreakPreset(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
 	if doc.ID == "" {
 		base := doc.Name
 		if base == "" {
 			base = doc.Source
 		}
 		doc.ID = slugify(base)
+	}
+	existing, found, err := h.Repo.LookupJailbreakPreset(doc.ID)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if found {
+		mergeJailbreakPresetUpdate(&doc, existing, fields)
 	}
 	if doc.Name == "" {
 		if doc.Source != "" {
@@ -116,8 +168,6 @@ func (h *DashboardHandler) HandleDeleteJailbreakPreset(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
-// validateJailbreakRules checks a preset's include and exclude rules before
-// they are stored. Both lists share one grammar and one set of limits.
 func validateJailbreakRules(doc *db.JailbreakDoc) error {
 	keywords, err := db.NormalizeJailbreakKeywords(doc.Keywords)
 	if err != nil {
@@ -128,11 +178,27 @@ func validateJailbreakRules(doc *db.JailbreakDoc) error {
 		return err
 	}
 	doc.Keywords, doc.Excludes = keywords, excludes
+	switch doc.Position {
+	case "", "system", "append":
+	default:
+		return fmt.Errorf("unknown position %q: want \"system\", \"append\" or empty for the legacy prepend", doc.Position)
+	}
+	switch doc.Mode {
+	case "", "chat":
+	default:
+		return fmt.Errorf("unknown mode %q: want \"chat\" or empty for a system prompt", doc.Mode)
+	}
+	// Mode "chat" with Position "append" IS rejected: chat mode has no system
+	// prompt to order, so "append" would silently do nothing and an operator
+	// reading the library would believe the prompt lands after their system
+	// text. Every other combination is coherent — "" and "system" are the same
+	// pair of placements.
+	if doc.Mode == "chat" && doc.Position == "append" {
+		return fmt.Errorf("mode \"chat\" has no system prompt to append to; leave position empty or use \"system\"")
+	}
 	return nil
 }
 
-// HandleGetJailbreakExcludes serves the global deny list, which overrides
-// every preset and every exact binding.
 func (h *DashboardHandler) HandleGetJailbreakExcludes(w http.ResponseWriter, r *http.Request) {
 	excludes, err := h.Repo.GetJailbreakExcludes()
 	if err != nil {
@@ -170,61 +236,6 @@ func (h *DashboardHandler) HandlePutJailbreakExcludes(w http.ResponseWriter, r *
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "excludes": excludes})
 }
 
-func (h *DashboardHandler) HandleListJailbreakModels(w http.ResponseWriter, r *http.Request) {
-	configs, err := h.Repo.ListJailbreakModelConfigs()
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, configs)
-}
-
-func (h *DashboardHandler) HandleSetJailbreakModel(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	// The id travels in the body rather than the path on purpose: model ids
-	// contain "/" and ":" ("tkh/mimo-v2.6-flash:free"), and chi hands back the
-	// still-encoded segment for those, so a path parameter silently stored a key
-	// that never matched the real id again — the toggle looked on, then came
-	// back off after a reload.
-	var req struct {
-		ID       string `json:"id"`
-		Enabled  *bool  `json:"enabled"`
-		PresetID string `json:"presetId"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if req.ID == "" || len(req.ID) > 300 {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid model id")
-		return
-	}
-	enabled := false
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	} else if req.PresetID != "" {
-		enabled = req.PresetID != "off" && req.PresetID != "none"
-	}
-	presetID := req.PresetID
-	if enabled && (presetID == "" || presetID == "on") {
-		presetID = "default"
-	}
-	if err := h.Repo.SetJailbreakModelPreset(req.ID, presetID, enabled); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"id":       req.ID,
-		"enabled":  enabled,
-		"presetId": presetID,
-	})
-}
-
 func slugify(s string) string {
 	s = strings.TrimSuffix(s, ".md")
 	s = strings.TrimSuffix(s, ".markdown")
@@ -244,11 +255,6 @@ func slugify(s string) string {
 	return res
 }
 
-// HandleExplainJailbreak answers "which preset wins for this model id, and
-// why?" — POST /api/jailbreak/resolve with {"id":"providerx/deepseek-4-pro"}.
-// It is the read-only twin of the injection path: the same resolver runs, and
-// the winning rule is reported so an operator can verify a keyword or an
-// exclude without sending a real request.
 func (h *DashboardHandler) HandleExplainJailbreak(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
 	if err != nil {
@@ -256,7 +262,8 @@ func (h *DashboardHandler) HandleExplainJailbreak(w http.ResponseWriter, r *http
 		return
 	}
 	var req struct {
-		ID string `json:"id"`
+		ID       string `json:"id"`
+		APIKeyID string `json:"apiKeyId"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -267,7 +274,11 @@ func (h *DashboardHandler) HandleExplainJailbreak(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid model id")
 		return
 	}
-	match, err := h.Repo.ExplainJailbreakDoc(id)
+	if len(req.APIKeyID) > 100 {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid api key id")
+		return
+	}
+	match, err := h.Repo.ExplainJailbreakDoc(strings.TrimSpace(req.APIKeyID), id)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -275,11 +286,6 @@ func (h *DashboardHandler) HandleExplainJailbreak(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, match)
 }
 
-// HandleDuplicateJailbreakPreset clones a preset under a new id, keeping its
-// prompt, kind, safety switch and both rule lists. POST
-// /api/jailbreak/presets/{id}/duplicate with an optional {"id":"new-id"}; when
-// no id is given the clone is named "<id>-copy", then "-copy-2" and so on until
-// the name is free.
 func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
@@ -344,9 +350,6 @@ func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter,
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "preset": clone})
 }
 
-// HandleJailbreakUsage serves the per-preset injection counters, so the preset
-// list can show which presets actually earn their keep. GET
-// /api/jailbreak/usage → {"usage":{"<preset id>":<count>}}.
 func (h *DashboardHandler) HandleJailbreakUsage(w http.ResponseWriter, r *http.Request) {
 	usage, err := h.Repo.JailbreakUsage()
 	if err != nil {
@@ -372,6 +375,7 @@ func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http
 	}
 	var req struct {
 		ID       string           `json:"id"`
+		APIKeyID string           `json:"apiKeyId"`
 		Messages []map[string]any `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -383,13 +387,14 @@ func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid model id")
 		return
 	}
-	match, err := h.Repo.ExplainJailbreakDoc(id)
+	// The preview is scoped to the request it is building: what this client
+	// key would carry. An "apiKeyId" in the body resolves under that key's
+	// scope, so the same body shown for two different keys is two bodies.
+	match, err := h.Repo.ExplainJailbreakDoc(strings.TrimSpace(req.APIKeyID), id)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// The preview carries the caller's own messages, so an empty list is a
-	// caller mistake rather than a reason to invent content.
 	msgs := make([]map[string]any, 0, len(req.Messages)+1)
 	msgs = append(msgs, req.Messages...)
 	out := map[string]any{
@@ -415,10 +420,6 @@ func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, out)
 }
 
-// HandleReorderJailbreakPresets stores the operator's arrangement. PUT
-// /api/jailbreak/presets/order with {"order":["deepseek","soul","agents"]} —
-// the array is the full list in the order the dashboard shows it, so a preset
-// missing from the array keeps its stored position rather than being reset.
 func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
 	if err != nil {
@@ -447,14 +448,6 @@ func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// HandleJailbreakModelCatalog serves every model id the gateway can route, for
-// the dashboard's bulk-arm picker. GET /api/jailbreak/models/catalog.
-//
-// It lives in the dashboard group rather than reusing GET /api/models, which
-// sits in the API-key group: a dashboard session is not an engine key, so the
-// engine route answers 401 to the SPA. The catalog is the same list the engine
-// route builds, minus the per-key access filter — an operator holding a
-// dashboard session already sees every connection.
 func (h *DashboardHandler) HandleJailbreakModelCatalog(w http.ResponseWriter, r *http.Request) {
 	chatH := chat.NewChatHandler(h.Repo, nil)
 	result := chatH.BuildModelsListResult(r.Context(), chat.ListModeCatalog)
@@ -469,12 +462,6 @@ func (h *DashboardHandler) HandleJailbreakModelCatalog(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"models": ids})
 }
 
-// HandleDeleteJailbreakModel removes one binding outright.
-// DELETE /api/jailbreak/models with {"id":"providerx/deepseek-4-pro"}.
-//
-// The id travels in the body rather than the path for the same reason
-// HandleSetJailbreakModel does it: model ids contain "/" and ":", and a chi
-// path parameter hands those back still-encoded.
 func (h *DashboardHandler) HandleDeleteJailbreakModel(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
 	if err != nil {

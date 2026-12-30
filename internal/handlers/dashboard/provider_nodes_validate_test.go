@@ -9,14 +9,10 @@ import (
 	"testing"
 )
 
-// errConnRefused returns a *url.Error wrapping ECONNREFUSED, the error an
-// http.Client produces when a probe target is unreachable.
 func errConnRefused() error {
 	return &urlErr{op: "dial", err: syscall.ECONNREFUSED}
 }
 
-// urlErr mimics net/url.Error enough for validateNodeNetworkMessage to classify
-// it via errors.As / errors.Is against the wrapped syscall errno.
 type urlErr struct {
 	op  string
 	err error
@@ -27,9 +23,6 @@ func (e *urlErr) Unwrap() error   { return e.err }
 func (e *urlErr) Timeout() bool   { return false }
 func (e *urlErr) Temporary() bool { return false }
 
-// postValidateNode posts a provider-node validation request and returns the
-// recorder plus decoded JSON body. local=true sets a loopback RemoteAddr so the
-// SSRF gate is skipped (mirrors a browser fetch from the local dashboard).
 func postValidateNode(t *testing.T, body string, local bool) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	repo, cleanup := setupTestDB(t)
@@ -57,8 +50,6 @@ func nodeOut(t *testing.T, out map[string]any, key string) string {
 	return s
 }
 
-// nodeValid reports whether the decoded validation outcome is valid. The API
-// serializes `valid` as a JSON boolean, so it decodes to a Go bool.
 func nodeValid(t *testing.T, out map[string]any) bool {
 	t.Helper()
 	v, _ := out["valid"].(bool)

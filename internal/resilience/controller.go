@@ -51,13 +51,6 @@ type Decision struct {
 	Reason string
 }
 
-// Admit reports whether a request to this provider/account may proceed, without
-// reserving anything. Use Reserve to actually take a slot.
-//
-// The breaker is keyed on provider plus egress, not provider alone: a dead
-// proxy pool must not open the breaker for the provider's direct path or for
-// its other pools, or one broken pool takes the whole provider out of
-// rotation.
 func (c *Controller) Admit(provider, accountKey, proxyHash string) Decision {
 	b := BreakerForKey(provider, proxyHash, c.Breaker)
 	if !b.Allow() {
@@ -66,16 +59,6 @@ func (c *Controller) Admit(provider, accountKey, proxyHash string) Decision {
 	return Decision{Allowed: true}
 }
 
-// Reserve takes the account's concurrency slot for the duration of the request.
-// The caller MUST call the returned release exactly once; it is idempotent.
-//
-// The breaker is consulted first and the semaphore only entered when the breaker
-// passes: queueing behind an account while the provider itself is failing would
-// hold requests for a reset timeout that no account slot can shorten.
-//
-// A breaker refusal returns (nil, false) with the retry hint in the Decision. A
-// semaphore refusal (queue full or wait timed out) also returns (nil, false) so
-// the caller can fall back to the next connection.
 func (c *Controller) Reserve(ctx context.Context, provider, accountKey, proxyHash string) (func(), bool) {
 	if d := c.Admit(provider, accountKey, proxyHash); !d.Allowed {
 		return nil, false
@@ -122,15 +105,10 @@ func (c *Controller) BlockAccount(provider, accountKey, proxyHash string, d time
 	Block(SemaphoreKey(provider, accountKey, proxyHash), d)
 }
 
-// BreakerStatus returns the provider's direct-path breaker snapshot. A
-// provider that also routes through pools has one breaker per egress; use
-// Statuses for the full set.
 func (c *Controller) BreakerStatus(provider string) BreakerStatus {
 	return BreakerForKey(provider, "", c.Breaker).Status()
 }
 
-// Reset closes every breaker and clears every gate. Used by the dashboard and
-// tests.
 func (c *Controller) Reset() {
 	ResetAllBreakers()
 	ResetSemaphores()
@@ -139,8 +117,6 @@ func (c *Controller) Reset() {
 	}
 }
 
-// Statuses returns every breaker snapshot plus every semaphore gate, for the
-// dashboard's resilience panel.
 func (c *Controller) Statuses() ([]BreakerStatus, []SemaphoreStat) {
 	return AllBreakerStatuses(), SemaphoreStats()
 }

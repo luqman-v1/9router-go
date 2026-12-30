@@ -6,14 +6,6 @@ import (
 	"strings"
 )
 
-// Claude Code: ~/.claude/settings.json, JSONC, all settings under "env".
-// docs/specs/client-schema-matrix.md §3.1 and connect-cli-spec.md §3.2.4.
-
-// claudeEnvKeys is every key Apply manages. Reset removes exactly these.
-//
-// hasCompletedOnboarding is written but deliberately absent here: it records
-// that the user finished the onboarding flow, and a reset that cleared it would
-// send them through it again for no reason connected to 9router.
 var claudeEnvKeys = []string{
 	"ANTHROPIC_BASE_URL",
 	"ANTHROPIC_AUTH_TOKEN",
@@ -24,7 +16,11 @@ var claudeEnvKeys = []string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 }
 
-// claudeTierEnv maps a --<tier> flag name to the env key it sets.
+// claudeDefaultSonnet is the Sonnet tier written when nothing pins one.
+// claude-sonnet-4-5-20250929 retires 2026-11-30 and then answers 404
+// not_found_error, so an unpinned connect must not leave Claude Code on it.
+const claudeDefaultSonnet = "cc/claude-sonnet-5-5"
+
 var claudeTierEnv = map[string]string{
 	"fable":  "ANTHROPIC_DEFAULT_FABLE_MODEL",
 	"opus":   "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -72,6 +68,10 @@ func (a claudeAdapter) Reset(opts Options) (Result, error) {
 	if owned, err := claudePointsAtUs(paths.Files[0], opts.BaseURL); err == nil && owned {
 		edits = append(edits, Edit{KeyPath: []string{"model"}, Delete: true})
 	}
+	// The compact-model preference is ours too, so a reset takes it back off
+	// and restores what it displaced (upstream DELETE calls setCompactModel
+	// with "" before its key list).
+	edits = append(edits, claudeCompactClearEdits(paths.Files[0])...)
 	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: edits}}, nil)
 }
 
@@ -127,6 +127,31 @@ func claudePointsAtUs(file TargetFile, baseURL string) (bool, error) {
 	return false, nil
 }
 
+func claudeEnvHas(file TargetFile, key string) bool {
+	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
+	if err != nil {
+		return false
+	}
+	b, err := readThroughGuard(g)
+	if err != nil || len(b) == 0 {
+		return false
+	}
+	_, root, err := parseJSONC(b)
+	if err != nil || root == nil {
+		return false
+	}
+	envMem := findJSONMember(root, "env")
+	if envMem == nil || envMem.val == nil || envMem.val.kind != jLBrace {
+		return false
+	}
+	for _, m := range envMem.val.members {
+		if m.key == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 	paths, err := a.Paths(opts)
 	if err != nil || len(paths.Files) == 0 {
@@ -172,6 +197,12 @@ func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 							tiers["haiku"] = str
 						case "ANTHROPIC_DEFAULT_FABLE_MODEL":
 							tiers["fable"] = str
+						case "ANTHROPIC_CUSTOM_HEADERS":
+							// The compact-model preference rides this value, so
+							// the form can show what is configured.
+							if model, _ := claudeSplitCustomHeaders(str); model != "" {
+								res["compactModel"] = model
+							}
 						}
 					}
 				}
@@ -203,31 +234,61 @@ func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 	return res, nil
 }
 
-// claudeApplyEdits builds the settings write.
-//
-// The tier rule is the whole subtlety (connect-cli-spec §3.2.4): a tier takes
-// its value from the flag, else from the server's config, else the key is left
-// exactly as the user had it. The third branch is why this is not a table of
-// unconditional edits — the Go gateway does not yet serve the nine -settings
-// routes, so "the server has no value" and "the server answered 404" are
-// indistinguishable, and deleting on either would wipe a working setup on every
-// run. Keeping a stale value fails softly and visibly; deleting a right one
-// fails hard and silently.
-//
-// Every edit here is CreateIfMissing, so a first-ever connect creates "env" and
-// fills it without a separate branch.
+// claudeExistingToken returns the file's current env.ANTHROPIC_AUTH_TOKEN, or
+// "" when the file is missing, unreadable, or the key is absent or empty —
+// the Go read of upstream c4690307's currentSettings.env?.ANTHROPIC_AUTH_TOKEN.
+func claudeExistingToken(file TargetFile) string {
+	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
+	if err != nil {
+		return ""
+	}
+	b, err := readThroughGuard(g)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	p, root, err := parseJSONC(b)
+	if err != nil || root == nil {
+		return ""
+	}
+	if envMem := findJSONMember(root, "env"); envMem != nil && envMem.val != nil && envMem.val.kind == jLBrace {
+		for _, m := range envMem.val.members {
+			if m.key == "ANTHROPIC_AUTH_TOKEN" && m.val != nil && m.val.kind == jString && m.val.tok < len(p.toks) {
+				tok := p.toks[m.val.tok]
+				if tok.off+tok.len <= len(b) {
+					if str, err := decodeJSONString(b[tok.off : tok.off+tok.len]); err == nil {
+						return str
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 	edits := []Edit{
 		{KeyPath: []string{"env", "ANTHROPIC_BASE_URL"}, Value: withV1(opts.BaseURL), CreateIfMissing: true},
 	}
-	if apiKey := strings.TrimSpace(opts.APIKey); apiKey != "" {
-		edits = append(edits, Edit{KeyPath: []string{"env", "ANTHROPIC_AUTH_TOKEN"}, Value: apiKey, CreateIfMissing: true})
+	// Port of upstream c4690307: an existing non-empty token — the operator's
+	// own key or an earlier config — is never clobbered by a managed write;
+	// only an absent (or empty) token gains the router's key. Reset still
+	// clears it via claudeEnvKeys.
+	if claudeExistingToken(file) == "" {
+		if apiKey := strings.TrimSpace(opts.APIKey); apiKey != "" {
+			edits = append(edits, Edit{KeyPath: []string{"env", "ANTHROPIC_AUTH_TOKEN"}, Value: apiKey, CreateIfMissing: true})
+		}
 	}
 	// Deterministic order so a dry-run prints the same plan twice.
 	for _, tier := range []string{"fable", "opus", "sonnet", "haiku"} {
 		value, ok := claudeTierValue(opts, tier)
 		if !ok {
-			continue // neither source has one: leave whatever the user had
+			// Neither source pinned it: Sonnet falls back to the current
+			// model, but only into a missing key. A hand-written value is the
+			// user's own pin, so it survives.
+			if tier != "sonnet" || claudeEnvHas(file, claudeTierEnv[tier]) {
+				continue
+			}
+			value = claudeDefaultSonnet
 		}
 		edits = append(edits, Edit{
 			KeyPath:         []string{"env", claudeTierEnv[tier]},
@@ -289,14 +350,19 @@ func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 			CreateIfMissing: true,
 		})
 	}
+	// The compact-model preference is Claude Code's own opt-in: the client
+	// only sends the header this route sets once one is configured, and an
+	// absent field leaves whatever the file already holds untouched.
+	if opts.HasCompactModel {
+		if model := strings.TrimSpace(opts.CompactModel); model != "" {
+			edits = append(edits, claudeCompactApplyEdits(file, model)...)
+		} else {
+			edits = append(edits, claudeCompactClearEdits(file)...)
+		}
+	}
 	return edits
 }
 
-// claudeAutoCompactWindow narrows the resolved windows to the one compaction
-// must respect. Claude Code applies the env var to every model, and a tier
-// setup serves four at once, so the narrowest window of everything this
-// connect names is the only value that never overshoots a real limit. The
-// CLI accepts 100k–1M; anything outside clamps.
 func claudeAutoCompactWindow(opts Options) int {
 	best := 0
 	consider := func(w int) {
@@ -330,7 +396,6 @@ func claudeAutoCompactWindow(opts Options) int {
 	return best
 }
 
-// claudeTierValue applies the two-source precedence for one tier.
 func claudeTierValue(opts Options, tier string) (string, bool) {
 	if v := strings.TrimSpace(opts.Tiers[tier]); v != "" {
 		return v, true

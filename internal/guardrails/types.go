@@ -26,9 +26,6 @@ const (
 	ActionBlock Action = "block"
 )
 
-// actionRank orders actions by severity. StrictestAction picks the maximum, so
-// two detectors that both fire cannot soften each other's verdict: a warn from
-// one detector and a block from another resolve to block.
 var actionRank = map[Action]int{
 	ActionAllow:   0,
 	ActionLogOnly: 1,
@@ -99,11 +96,18 @@ type Decision struct {
 	// Mutated is the rewritten content, set only when the winning action is
 	// mask and something was actually redacted.
 	Mutated string `json:"-"`
-	Reason  string `json:"reason,omitempty"`
+	// Masked lists the original values that were replaced, in order, when the
+	// winning action is mask. They are the restore set for the response tap:
+	// a reply that echoes one back is given to the agent unmasked (#2189).
+	Masked []string `json:"-"`
+	// Restore lists the placeholder -> original pairs recorded when a mask
+	// used a value-specific placeholder (#3038). The inbound tap files them
+	// under the request's session; the outbound tap restores only the
+	// current session's pairs.
+	Restore map[string]string `json:"-"`
+	Reason  string            `json:"reason,omitempty"`
 }
 
-// Blocked reports whether the decision must stop the request.
 func (d *Decision) Blocked() bool { return d.Action == ActionBlock }
 
-// Mutated reports whether the content was rewritten.
 func (d *Decision) WasMutated() bool { return d.Mutated != "" }

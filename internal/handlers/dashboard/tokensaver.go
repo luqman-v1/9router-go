@@ -17,7 +17,6 @@ type TestRTKRequest struct {
 	Config *tokensaver.RTKConfig `json:"config,omitempty"`
 }
 
-// HandleTestRTK handles POST /api/tokensaver/rtk/test.
 func (h *DashboardHandler) HandleTestRTK(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -61,7 +60,6 @@ func (h *DashboardHandler) HandleTestRTK(w http.ResponseWriter, r *http.Request)
 	handlerutil.WriteJSON(w, http.StatusOK, res)
 }
 
-// HandleGetRTKFilters handles GET /api/tokensaver/rtk/filters.
 func (h *DashboardHandler) HandleGetRTKFilters(w http.ResponseWriter, r *http.Request) {
 	cfg := tokensaver.DefaultRTKConfig()
 	if h.TokenSaver != nil {
@@ -100,7 +98,6 @@ type TestCavemanResponse struct {
 	SavedPct         float64 `json:"savedPct"`
 }
 
-// HandleTestCaveman handles POST /api/tokensaver/caveman/test.
 func (h *DashboardHandler) HandleTestCaveman(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

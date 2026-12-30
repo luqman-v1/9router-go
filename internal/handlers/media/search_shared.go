@@ -29,13 +29,10 @@ type searchUpstreamError struct {
 
 func (e *searchUpstreamError) Error() string { return e.Message }
 
-// searchError builds a non-retryable request-scoped search error.
 func searchError(status int, msg string) *searchUpstreamError {
 	return &searchUpstreamError{Status: status, Message: msg}
 }
 
-// searchErrorParts extracts the message and HTTP status from a search error,
-// defaulting to 502 for legacy plain errors.
 func searchErrorParts(err error) (string, int) {
 	var serr *searchUpstreamError
 	if errors.As(err, &serr) && serr != nil {
@@ -72,4 +69,27 @@ func sanitizeSearchQuery(query string) string {
 		clean = query
 	}
 	return strings.Join(strings.Fields(clean), " ")
+}
+
+// searchLockModel is the lock key a search failure writes. Upstream scopes the
+// failure lock to the search lane (`websearch:${providerId}` in
+// open-sse/handlers/search.js handleSingleProviderSearch, ec669280): a search
+// provider that reuses a chat provider's connection (zai-search on glm,
+// ollama-search on ollama) would otherwise write an account-wide lock that
+// takes the shared chat key offline for chat too. This fork's chat
+// availability check reads locks per chat model, so a websearch-scoped lock
+// can never reach it — and the search seat's own model name (a Chat model on
+// the antigravity lane) never parks chat either.
+func searchLockModel(provider string) string {
+	return "websearch:" + provider
+}
+
+// mediaFailureLockModel is the lock key a media-lane failure writes. Only the
+// search lane is scoped (upstream ec669280, see searchLockModel); the other
+// media lanes keep their own model name, which no chat request reads.
+func mediaFailureLockModel(endpoint, provider, model string) string {
+	if endpoint == "/v1/search" {
+		return searchLockModel(provider)
+	}
+	return model
 }

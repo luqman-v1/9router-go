@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// Anthropic rejects a prefill whose final text ends in whitespace ("final
-// assistant content cannot end with trailing whitespace"), and token
-// compression can leave one behind. The normalization trims the tail only:
-// whitespace inside the caller's text belongs to the caller.
-
 func textOfTail(t *testing.T, messages []any) []string {
 	t.Helper()
 	if len(messages) == 0 {

@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// deepSeekProbeBody builds the users/current envelope the probe reads. The web
-// API nests the access token under data.biz_data.
 func deepSeekProbeBody(token string) []byte {
 	return mustMarshalJSON(map[string]any{
 		"code": 0,
@@ -19,11 +17,6 @@ func deepSeekProbeBody(token string) []byte {
 	})
 }
 
-// deepSeekProbeErrorBody builds the HTTP-200-with-a-code rejection this API uses
-// for a dead credential.
-
-// deepSeekProbeMuteBody is the account-level enforcement, which this API answers
-// with HTTP 200: the credential is fine and the account is punished.
 func deepSeekProbeMuteBody() []byte {
 	return mustMarshalJSON(map[string]any{
 		"code": 0,
@@ -34,8 +27,6 @@ func deepSeekProbeMuteBody() []byte {
 	})
 }
 
-// deepSeekProbeErrorBody builds the HTTP-200-with-a-code rejection this API uses
-// for a dead credential.
 func deepSeekProbeErrorBody(code int) []byte {
 	return mustMarshalJSON(map[string]any{"code": code, "msg": "Authorization Failed"})
 }
@@ -369,8 +360,72 @@ func TestValidateGeminiWebReportsACookieWithoutTheSessionTimestamp(t *testing.T)
 	}
 }
 
-// quoteJSON renders a Go string as a JSON string literal, for the raw request
-// bodies these tests post.
+// TestValidateCookieProviderNormalizesJSONExport pins the wired call site: a
+// credential pasted as a Cookie-Editor JSON export reaches the probe as a
+// Cookie header. The probe then judges the credential the site sees rather
+// than the paste the modal handed over.
+func TestValidateCookieProviderNormalizesJSONExport(t *testing.T) {
+	var probe *capturedProbe
+	withProbeStub(t, func(_ int, p capturedProbe) (int, []byte, error) {
+		probe = &p
+		return http.StatusOK, []byte(`[null,false,false,0,"wrb.fr"]`), nil
+	})
+
+	rec, out := postValidate(t, `{"provider":"gemini-web","apiKey":`+
+		quoteJSON(`[{"name":"__Secure-1PSID","value":"psid"},{"name":"__Secure-1PSIDTS","value":"sidts"}]`)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if out["valid"] != true {
+		t.Errorf("valid = %v, want true: the JSON export is a whole credential (error: %v)", out["valid"], out["error"])
+	}
+	if probe == nil {
+		t.Fatal("no probe was sent")
+	}
+	if got := probe.headers.Get("Cookie"); got != "__Secure-1PSID=psid; __Secure-1PSIDTS=sidts" {
+		t.Errorf("probe Cookie = %q, want the JSON export rendered as a header", got)
+	}
+}
+
+// TestValidateCookieProviderReportsAMalformedJSONExport proves a bad paste is
+// reported instead of being sent to the site as a header it cannot read.
+func TestValidateCookieProviderReportsAMalformedJSONExport(t *testing.T) {
+	calls := staticProbeStub(t, http.StatusOK)
+
+	rec, out := postValidate(t, `{"provider":"gemini-web","apiKey":`+
+		quoteJSON(`[{"name":"__Secure-1PSID","value":`)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if out["valid"] != false {
+		t.Errorf("valid = %v, want false: a malformed export is not a credential", out["valid"])
+	}
+	if len(*calls) != 0 {
+		t.Errorf("expected no probe for a malformed export, got %d", len(*calls))
+	}
+}
+
+// TestValidateDeepSeekWebNormalizesJSONCookieExport pins the deepSeekCookie
+// call site: the site's own session cookie is normalized before it is sent,
+// so a Cookie-Editor export reaches the probe as a header.
+func TestValidateDeepSeekWebNormalizesJSONCookieExport(t *testing.T) {
+	calls := withProbeStub(t, func(_ int, _ capturedProbe) (int, []byte, error) {
+		return http.StatusOK, deepSeekProbeBody("access-token"), nil
+	})
+
+	postValidate(t, `{"provider":"deepseek-web","apiKey":"user-token-1",`+
+		`"providerSpecificData":{"deepSeekCookie":`+
+		quoteJSON(`[{"name":"ds_session_id","value":"abc"},{"name":"aws-waf-token","value":"def"}]`)+`}}`)
+
+	if len(*calls) != 1 {
+		t.Fatalf("expected one probe, got %d", len(*calls))
+	}
+	got := (*calls)[0].headers.Get("Cookie")
+	if got != "ds_session_id=abc; aws-waf-token=def" {
+		t.Errorf("probe Cookie = %q, want the JSON export rendered as a header", got)
+	}
+}
+
 func quoteJSON(s string) string {
 	encoded, err := json.Marshal(s)
 	if err != nil {

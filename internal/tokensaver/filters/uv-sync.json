@@ -11,7 +11,7 @@
   },
   "rules": {
     "stripAnsi": true,
-    "dropPatterns": ["^Resolved ", "^Prepared ", "^Installed ", "^ \\+", "^\\s*$"],
+    "dropPatterns": ["^Prepared ", "^ \\+", "^\\s*$"],
     "includePatterns": ["error", "failed", "Installed", "Uninstalled", "Resolved"],
     "collapsePatterns": [],
     "deduplicate": true,
@@ -29,7 +29,7 @@
       "name": "inline sample",
       "command": "uv sync",
       "input": "Resolved 10 packages in 1ms\nInstalled 10 packages in 2ms\n",
-      "expected": "uv: ok"
+      "expected": "Installed 10 packages in 2ms"
     }
   ]
 }

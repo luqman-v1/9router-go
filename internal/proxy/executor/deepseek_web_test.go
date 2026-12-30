@@ -216,7 +216,6 @@ func deepSeekTestConfig(baseURL string) *providers.ProviderConfig {
 	return &providers.ProviderConfig{BaseURL: baseURL + deepSeekCompletionPath}
 }
 
-// deepSeekTestBody builds an OpenAI chat-completions request.
 func deepSeekTestBody(t *testing.T, model string, messages ...map[string]any) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{

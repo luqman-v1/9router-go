@@ -21,12 +21,10 @@ func RegisterAll() {
 	}
 }
 
-// accessTokenOnlyProviders authenticate with the OAuth access token alone.
-// Their login handlers also copy that token into apiKey, so a stored apiKey is
-// never an independent credential there — only a copy that can go stale.
 var accessTokenOnlyProviders = map[string]bool{
 	"antigravity": true,
 	"gemini-cli":  true,
+	"agy-acp":     true,
 }
 
 // IsAccessTokenOnlyProvider reports whether a provider's apiKey field is only

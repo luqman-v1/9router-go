@@ -20,9 +20,6 @@ import (
 // Go tree has no live Cursor catalog resolver — that fallback is the same path
 // upstream takes when the live fetch fails, so the contract is unchanged.
 
-// HandleGetComboPresets handles GET /api/combos/presets?source=cursor|claude.
-// Returns the source's presets with the ones already stored flagged, so the
-// dashboard can render "Create 12, skip 1" before writing anything.
 func (h *DashboardHandler) HandleGetComboPresets(w http.ResponseWriter, r *http.Request) {
 	source := r.URL.Query().Get("source")
 	items, err := h.comboPresetItems(source)
@@ -47,9 +44,6 @@ func (h *DashboardHandler) HandleGetComboPresets(w http.ResponseWriter, r *http.
 	})
 }
 
-// HandleCreateComboPresets handles POST /api/combos/presets {source}.
-// Creates the missing combos and skips the ones already stored, so a second
-// call is a no-op rather than a name collision.
 func (h *DashboardHandler) HandleCreateComboPresets(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -108,8 +102,6 @@ func (h *DashboardHandler) HandleCreateComboPresets(w http.ResponseWriter, r *ht
 	})
 }
 
-// comboPresetItems loads the stored combo names and builds the source's preset
-// list against them.
 func (h *DashboardHandler) comboPresetItems(source string) ([]combopresets.Item, error) {
 	if !combopresets.IsValidSource(source) {
 		return nil, combopresets.ErrUnknownSource
@@ -127,8 +119,6 @@ func (h *DashboardHandler) comboPresetItems(source string) ([]combopresets.Item,
 	return combopresets.Build(source, nil, names)
 }
 
-// writePresetError maps the builder's client-side rejection to 400 and any
-// storage failure to 500.
 func writePresetError(w http.ResponseWriter, err error) {
 	if errors.Is(err, combopresets.ErrUnknownSource) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())

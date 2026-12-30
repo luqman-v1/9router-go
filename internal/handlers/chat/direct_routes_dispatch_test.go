@@ -10,32 +10,11 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// This file pins what can be pinned about the G06–G08 pre-pivot routes today.
-//
-// The first draft of this matrix described the three direct wire shapes but
-// asserted on values it had built itself: the Responses item list, the Gemini
-// functionResponse and the Kiro conversationState envelope were literals in
-// this file marshalled and read straight back, and the dispatch table was a
-// helper defined here with no production caller. Four of five subtests could
-// not fail — mutating the Claude fixture's is_error to false left the suite
-// green — which makes them a description of a wire shape rather than a test of
-// one. The same defect class as the parallel store that was deleted from
-// internal/translator.
-//
-// What remains asserts only through production symbols. Where the production
-// symbol does not exist yet, the contract is a skip that names it: a skipped
-// test has no pass value, while a vacuous one claims one.
-
-// skipUntilProductionSeam records a contract that no production code can
-// enforce yet, naming the seam it waits on.
 func skipUntilProductionSeam(t *testing.T, seam, why string) {
 	t.Helper()
 	t.Skipf("not enforceable until %s exists: %s", seam, why)
 }
 
-// claudeFixture is a Claude Messages request carrying every property the
-// direct routes exist to preserve: an is_error tool result, an inline image in
-// that result, a signed thinking block, and a tool schema with $ref.
 const claudeFixture = `{
 	"model": "claude-3-7-sonnet",
 	"system": "You are a helpful coding assistant.",
@@ -111,7 +90,7 @@ const claudeFixture = `{
 // It is red the day the pivot starts preserving is_error, which is the signal
 // that the direct routes have lost their reason to exist for that property.
 func TestDirectRoutes_PivotLosesToolErrorState(t *testing.T) {
-	openaiJSON, err := translator.TranslateClaudeToOpenAI([]byte(claudeFixture))
+	openaiJSON, err := translator.TranslateClaudeToOpenAI([]byte(claudeFixture), "", "")
 	if err != nil {
 		t.Fatalf("TranslateClaudeToOpenAI: %v", err)
 	}
@@ -257,7 +236,7 @@ func TestDirectRoutes_ComboLeavesShareAnImmutableBody(t *testing.T) {
 
 	// The leaves a combo would walk, in the order they would be tried.
 	for _, target := range []string{"chat-pivot", "chat-pivot"} {
-		if _, err := translator.TranslateClaudeToOpenAI(rawBody); err != nil {
+		if _, err := translator.TranslateClaudeToOpenAI(rawBody, "", ""); err != nil {
 			t.Fatalf("%s: TranslateClaudeToOpenAI: %v", target, err)
 		}
 		if !bytes.Equal(rawBody, pristine) {

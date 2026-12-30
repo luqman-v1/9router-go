@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// ensureMessagesMaxTokens is the OpenAI -> Claude Messages path, where the
-// caller's tool policy has to survive: "none" must not be upgraded to tool
-// permission (#4577) and parallel_tool_calls:false must become Claude's
-// disable_parallel_tool_use (#4581).
-
 func claudeToolChoiceOf(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var m map[string]any

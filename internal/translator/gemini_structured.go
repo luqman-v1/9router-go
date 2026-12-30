@@ -58,12 +58,6 @@ func geminiResponseFormat(raw jsontext.Value) (mime string, schema any, ok bool)
 	return "application/json", lowercaseJSONSchemaTypes(s), true
 }
 
-// lowercaseJSONSchemaTypes rewrites an OpenAPI-style schema (Gemini's
-// responseSchema convention: "type":"OBJECT") into standard JSON Schema type
-// names ("type":"object") so the schema passes Gemini's validator. It only
-// touches string values stored under a "type" key — in JSON Schema that key is
-// always the type keyword — and leaves every other value verbatim, including
-// unknown keywords the client sent. Walks in place and returns the same value.
 func lowercaseJSONSchemaTypes(v any) any {
 	switch t := v.(type) {
 	case map[string]any:

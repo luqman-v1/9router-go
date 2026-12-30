@@ -72,16 +72,6 @@ type deepSeekEnforcement struct {
 	retryAfter time.Duration
 }
 
-// deepSeekEnforcementStatus maps a refusal onto the HTTP status the router acts
-// on.
-//
-// A mute and a burst limit are both 429 — the account must be cooled down and
-// another connection tried. A ban is 403: the account is refused, and cooling
-// it down for a minute would only send the next turn to the same refusal. An
-// address-level refusal is 403 as well, and the difference is which one the
-// operator is told about: a ban is the account, an address refusal is the
-// egress. A client refusal is the gateway's own problem to report and not a
-// reason to punish an account.
 func (e *deepSeekEnforcement) status() int {
 	switch e.Kind {
 	case deepSeekMuted, deepSeekRateLimited:
@@ -93,9 +83,6 @@ func (e *deepSeekEnforcement) status() int {
 	}
 }
 
-// error builds the failure the router sees. The wait travels as a Retry-After
-// header, which is where the cooldown path reads it from, and the message names
-// it too so an operator reading a log does not have to consult the header table.
 func (e *deepSeekEnforcement) error() error {
 	message := "deepseek-web: " + e.Message
 	if e.retryAfter > 0 {
@@ -122,11 +109,6 @@ func (e *deepSeekEnforcement) error() error {
 	return upstreamErr
 }
 
-// deepSeekEnforcementFromBody reads a refusal out of a non-streamed 200 body.
-//
-// Two carriers are read here: the mute envelope above, and the site's general
-// application error (`{"code":<int>,"msg":"…"}`), which also arrives with HTTP
-// 200 and which the caller would otherwise have to parse a second time.
 func deepSeekEnforcementFromBody(body []byte) *deepSeekEnforcement {
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
@@ -164,13 +146,6 @@ func deepSeekEnforcementFromBody(body []byte) *deepSeekEnforcement {
 	return nil
 }
 
-// deepSeekEnforcementForCode maps one application error code onto the
-// refusal the router acts on.
-//
-// The codes come from the site's own bundle (the enum it ships to the
-// browser), not from inference: 40002 MISSING_TOKEN, 40003 INVALID_TOKEN,
-// 40006 REQUEST_DECRYPT_FAILED, 40012 USER_IS_BANNED, 40029
-// IP_ACCESS_RESTRICTED and 50006 MUTED.
 func deepSeekEnforcementForCode(code int, message string) *deepSeekEnforcement {
 	switch code {
 	case deepSeekCodeAuthFailed, deepSeekCodeMissingToken:
@@ -217,13 +192,6 @@ func DeepSeekEnforcementFromBody(body []byte) *deepSeekEnforcement {
 	return deepSeekEnforcementFromBody(body)
 }
 
-// deepSeekMuteFromEnvelope reports whether an envelope is the account-mute
-// enforcement, and how long it lasts.
-//
-// Either carrier is enough: `biz_code: 5` is the observed code, and a
-// `biz_msg` that says "muted" is the same refusal spelled differently. The
-// duration comes from `mute_until`, an epoch timestamp, when the payload
-// carries one.
 func deepSeekMuteFromEnvelope(bizCode int, bizMsg string, isMuted int, muteUntil float64) (*deepSeekEnforcement, bool) {
 	muted := bizCode == deepSeekMuteBizCode || isMuted == 1 || strings.Contains(strings.ToLower(bizMsg), "mute")
 	if !muted {
@@ -248,15 +216,8 @@ func deepSeekMuteFromEnvelope(bizCode int, bizMsg string, isMuted int, muteUntil
 	return enforcement, true
 }
 
-// deepSeekMuteBizCode is the observed `biz_code` of the mute enforcement.
 const deepSeekMuteBizCode = 5
 
-// deepSeekEnforcementFromEvent reads a refusal out of one stream event payload.
-//
-// The payload of an `event: hint` / `event: toast` frame is a top-level object
-// carrying `type: "error"`, sometimes wrapped as `{"v":{…}}`. The scanner
-// emits only `data:` payloads, so the event name is not available here and the
-// payload's own shape has to carry the meaning.
 func deepSeekEnforcementFromEvent(payload []byte) *deepSeekEnforcement {
 	var envelope struct {
 		Type         string `json:"type"`

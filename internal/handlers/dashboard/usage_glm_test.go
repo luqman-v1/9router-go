@@ -197,5 +197,4 @@ func TestGLMUsage_ParseAndFetch(t *testing.T) {
 	})
 }
 
-// Suppress unused reflect import if needed
 var _ = reflect.TypeOf

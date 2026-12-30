@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"fmt"
 	"net/http"
 	"reflect"
@@ -12,8 +14,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// The done events are full snapshots, not additional argument fragments. The
-// two calls overlap so a bridge must track arguments per call, not per stream.
 var codexInterleavedEvents = []string{
 	`{"type":"response.created","response":{"id":"resp_interleaved","object":"response","status":"in_progress","output":[]}}`,
 	`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_read","type":"function_call","call_id":"call_read","name":"lookup_document","arguments":"","status":"in_progress"}}`,
@@ -48,7 +48,7 @@ func TestCodexInterleavedArgumentsClientFormats(t *testing.T) {
 	})
 	priority := 1
 	data := fmt.Sprintf(`{"apiKey":"sk-codex","baseUrl":%q}`, up.URL+"/responses")
-	if err := env.Repo.CreateProviderConnectionFull("conn-codex-interleaved", "codex", "apikey", "Codex", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-codex-interleaved", "codex", "apikey", "Codex", &priority, data); err != nil {
 		t.Fatalf("create Codex connection: %v", err)
 	}
 	stored, err := env.Repo.GetProviderConnectionByID("conn-codex-interleaved")

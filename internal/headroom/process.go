@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/proc"
 )
 
@@ -57,36 +59,91 @@ func pidFile(dataDir string) string {
 	return filepath.Join(headroomDir(dataDir), "proxy.pid")
 }
 
-func readPid(dataDir string) int {
+const pidFieldSep = " "
+
+type pidClaim struct {
+	pid     int
+	exePath string
+}
+
+func parseProxyClaim(raw string) pidClaim {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return pidClaim{}
+	}
+	if nl := strings.IndexAny(trimmed, "\r\n"); nl >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:nl])
+	}
+	pidStr := trimmed
+	var exePath string
+	if idx := strings.IndexAny(trimmed, " 	"); idx >= 0 {
+		pidStr = trimmed[:idx]
+		exePath = strings.TrimSpace(trimmed[idx+1:])
+	}
+	pid, err := strconv.Atoi(pidStr)
+	if err != nil || pid <= 0 {
+		return pidClaim{}
+	}
+	return pidClaim{pid: pid, exePath: exePath}
+}
+
+func (c pidClaim) owner() bool {
+	if c.pid <= 0 || c.exePath == "" {
+		return false
+	}
+	if !proc.Alive(c.pid) {
+		return false
+	}
+	exe, err := proc.Executable(c.pid)
+	if err != nil {
+		return false
+	}
+	return exe == c.exePath || resolvedProxyPath(exe) == resolvedProxyPath(c.exePath)
+}
+
+func resolvedProxyPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+// GetManagedPid returns the PID of the proxy this server started, or 0.
+//
+// The pid file is a claim, not a fact: the PID must still be alive *and* still
+// be running the executable the claim recorded. A file naming an unrelated
+// process (a recycled PID) and a bare-number file from an older build both
+// read as 0 — an unverified claim is not a running proxy — and the file is
+// removed so the next command starts from a clean slate.
+func GetManagedPid(dataDir string) int {
 	data, err := os.ReadFile(pidFile(dataDir))
 	if err != nil {
 		return 0
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil {
+	c := parseProxyClaim(string(data))
+	if c.pid == 0 {
 		return 0
 	}
-	return pid
+	if !c.owner() {
+		clearPid(dataDir)
+		return 0
+	}
+	return c.pid
 }
 
-func writePid(dataDir string, pid int) error {
+func writePid(dataDir string, pid int, exePath string) error {
 	if err := os.MkdirAll(headroomDir(dataDir), constants.FilePermDir); err != nil {
 		return err
 	}
-	return os.WriteFile(pidFile(dataDir), []byte(strconv.Itoa(pid)), constants.FilePermFile)
+	line := strconv.Itoa(pid)
+	if exePath != "" {
+		line += pidFieldSep + exePath
+	}
+	return atomicfile.WriteFile(pidFile(dataDir), []byte(line), constants.FilePermFile)
 }
 
 func clearPid(dataDir string) {
 	os.Remove(pidFile(dataDir))
-}
-
-// GetManagedPid returns the PID from the pid file if it is still alive.
-func GetManagedPid(dataDir string) int {
-	pid := readPid(dataDir)
-	if pid > 0 && proc.Alive(pid) {
-		return pid
-	}
-	return 0
 }
 
 // StartResult reports the outcome of starting the proxy.
@@ -144,7 +201,18 @@ func StartHeadroomProxy(dataDir string, port int, codeAware, kompress bool) (Sta
 	f.Close() // parent's copy; child holds its own fd after spawn
 	pid := cmd.Process.Pid
 
-	if err := writePid(dataDir, pid); err != nil {
+	// The recorded image is the live process's own, not the path we invoked:
+	// a pip/uv console script execs its interpreter, and only the image on disk
+	// at stop time ties this PID to this proxy. An unreadable image leaves the
+	// claim bare and unverifiable — stop fails closed on it instead of
+	// signalling a stranger.
+	exePath, exeErr := proc.Executable(pid)
+	if exeErr != nil {
+		log.Warn("headroom", "cannot read the proxy image at spawn; stop will refuse the pid claim",
+			"pid", pid, "error", exeErr)
+	}
+
+	if err := writePid(dataDir, pid, exePath); err != nil {
 		cmd.Process.Kill()
 		cmd.Wait()
 		return StartResult{}, fmt.Errorf("write pid file: %w", err)
@@ -237,8 +305,6 @@ func filterValidExtras(extras []string) []string {
 	return out
 }
 
-// runPip runs a python -m pip command with stdio → install.log (truncated) and
-// returns its exit code.
 func runPip(dataDir, python string, args []string) (int, error) {
 	if err := os.MkdirAll(headroomDir(dataDir), constants.FilePermDir); err != nil {
 		return -1, err

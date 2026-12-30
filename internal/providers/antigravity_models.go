@@ -2,19 +2,6 @@ package providers
 
 import "strings"
 
-// Antigravity catalogue filter.
-//
-// Lives here rather than in the dashboard because the model picker needs it and
-// the dashboard package must not own provider-catalogue rules.
-//
-// The quota panel deliberately keeps its own list: it must show
-// gemini-3.1-flash-image, which this filter rejects as a non-chat surface, so
-// sharing one list would silently drop a quota row an operator reads.
-//
-// The filter is a BLOCKLIST, not an allow-list, deliberately: the backend adds
-// models faster than a curated list can track, so a new id is callable by
-// default and only the known non-chat / retired surfaces are removed.
-
 // AntigravityNonChatModelIDs are catalogue entries that are not user-callable
 // chat models (image/TTS/tab-preview surfaces).
 var AntigravityNonChatModelIDs = map[string]bool{

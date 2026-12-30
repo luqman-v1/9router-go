@@ -8,23 +8,6 @@ import (
 	"time"
 )
 
-// The dashboard's provider-node list reads every node's lifetime token spend.
-// That read is the one that grew with the ledger rather than with the number
-// of nodes, because it aggregated every usageHistory row by provider — rows
-// belonging to providers that are not custom nodes included.
-//
-// Two properties are pinned here, and both are properties of the plan rather
-// than of a timing:
-//
-//   - the spend of a node is read by an index seek that covers the token
-//     columns, so the statement does not visit the table once per matching
-//     row; and
-//   - the statement walks providerNodes, so the cost scales with the number of
-//     nodes and not with the size of the ledger.
-//
-// A timing assertion would not survive a different machine, and it would not
-// say what regressed. The plan does.
-
 // TestProviderTokenUsageByNode_SeeksTheProviderIndex proves the per-node
 // spend is read through the composite provider index rather than by scanning
 // usageHistory.
@@ -327,9 +310,6 @@ func TestProviderTokenUsageByNode_ScalesWithNodesNotLedger(t *testing.T) {
 	}
 }
 
-// seedProviderLedgerRows inserts n ledger rows for one provider in one
-// statement. The rows are inserted in a loop elsewhere, which is fine for a
-// handful and far too slow for the tens of thousands this test needs.
 func seedProviderLedgerRows(t *testing.T, repo *Repo, provider string, n int) {
 	t.Helper()
 	ts := time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
@@ -345,7 +325,6 @@ func seedProviderLedgerRows(t *testing.T, repo *Repo, provider string, n int) {
 	}
 }
 
-// timeProviderTokenUsageByNode runs the read and returns how long it took.
 func timeProviderTokenUsageByNode(t *testing.T, repo *Repo, ctx context.Context) time.Duration {
 	t.Helper()
 	start := time.Now()

@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-// The live init endpoint parses the bearer poll token as a hex flow
-// identifier and answers anything else with 400 code 3004 "invalid_flow".
 var glmHexPollToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func TestGLMDeviceFlow_StartAndPoll(t *testing.T) {

@@ -17,8 +17,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// ucTestEnv points every persona endpoint at fakes and shortens the poll
-// cadence so generation flows finish fast.
 func ucTestEnv(t *testing.T) (clerk *httptest.Server, api *httptest.Server) {
 	t.Helper()
 	clerkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +47,6 @@ func ucTestEnv(t *testing.T) (clerk *httptest.Server, api *httptest.Server) {
 
 var ucClerkRotations int64
 
-// ucFakeJWT builds an unverified JWT whose payload carries the claims.
 func ucFakeJWT(claims map[string]any) string {
 	payload, _ := json.Marshal(claims)
 	return "head." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
@@ -140,8 +137,6 @@ func asUcError(err error, target **ucMediaError) bool {
 	return errors.As(err, target)
 }
 
-// ucGenerationEnv fakes the persona API: a generation post answers the result
-// URL, which serves HEAD 404 until ready and then the artifact bytes.
 type ucGenerationEnv struct {
 	api          *httptest.Server
 	clerk        *httptest.Server
@@ -198,7 +193,6 @@ func ucWithGenerationEnv(t *testing.T) *ucGenerationEnv {
 	return env
 }
 
-// ucSeedHandler returns a MediaHandler with one uc-web cookie connection.
 func ucSeedHandler(t *testing.T, cookie string) *MediaHandler {
 	t.Helper()
 	database, cleanup := setupMultimodalTestDB(t)
@@ -381,4 +375,53 @@ func TestValidateUcWebCookie(t *testing.T) {
 	if valid || message == "" {
 		t.Fatalf("a cookie without __client must fail with guidance, got %v %q", valid, message)
 	}
+}
+
+func TestUcResolveImageBytes_RefusesPrivateLoopbackAndRedirects(t *testing.T) {
+	t.Run("refuses_reachable_loopback", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n" + "\x00\x00\x00\rIHDR"))
+		}))
+		defer srv.Close()
+
+		if _, err := ucResolveImageBytes(context.Background(), srv.URL+"/img.png"); err == nil {
+			t.Fatal("expected loopback input image URL to be refused, got nil error")
+		} else if !strings.Contains(err.Error(), "SSRF") {
+			t.Fatalf("refusal must name SSRF guard, got: %v", err)
+		}
+		if got := hits.Load(); got != 0 {
+			t.Fatalf("loopback server received %d request(s), want 0", got)
+		}
+	})
+
+	t.Run("refuses_redirect_to_loopback", func(t *testing.T) {
+		var privateHits atomic.Int32
+		private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			privateHits.Add(1)
+			_, _ = w.Write([]byte("secret"))
+		}))
+		defer private.Close()
+
+		fakeClient := &http.Client{
+			Transport:     &redirectRoundTripper{location: private.URL + "/admin"},
+			CheckRedirect: checkRedirectPublic,
+		}
+		orig := visionImageDownloadClient
+		visionImageDownloadClient = func() *http.Client { return fakeClient }
+		t.Cleanup(func() { visionImageDownloadClient = orig })
+
+		_, err := ucResolveImageBytes(context.Background(), "https://public.example/input.png")
+		if err == nil {
+			t.Fatal("expected redirect to private address to be refused, got nil error")
+		}
+		if !strings.Contains(err.Error(), "redirect refused") {
+			t.Fatalf("expected refusal from checkRedirectPublic, got: %v", err)
+		}
+		if got := privateHits.Load(); got != 0 {
+			t.Fatalf("redirect target received %d request(s), want 0", got)
+		}
+	})
 }

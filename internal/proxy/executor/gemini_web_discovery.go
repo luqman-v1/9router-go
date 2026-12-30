@@ -13,16 +13,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Model discovery. The site's registry is the only authority on which models a
-// session may use, because the served set changes with the credential: an
-// anonymous session gets one model, a signed-in one several.
-//
-// batchPayload runs one batchexecute RPC and returns its payload.
-//
-// The response is the same line protocol StreamGenerate uses, so only the one
-// decoding path exists: read every line, and return the payload of the first
-// wrb.fr envelope — the RPC id is asserted by the caller through the payload
-// shape it then has to parse.
 func (s *geminiWebSession) batchPayload(ctx context.Context, rpcID, payload string) (any, error) {
 	tokens, err := s.tokens(ctx)
 	if err != nil {
@@ -86,7 +76,6 @@ func (s *geminiWebSession) batchPayload(ctx context.Context, rpcID, payload stri
 	return payloadValue, nil
 }
 
-// geminiWebDecodeBatchPayload pulls the JSON value out of the first wrb.fr line.
 func geminiWebDecodeBatchPayload(body string) (any, bool) {
 	for line := range strings.Lines(body) {
 		trimmed := strings.TrimSpace(line)
@@ -120,17 +109,6 @@ func geminiWebDecodeBatchPayload(body string) (any, bool) {
 	return nil, false
 }
 
-// availableModels asks the site which models this session can answer with.
-//
-// The registry is fetched from the live session rather than read from the
-// catalog, because the catalog is static and the served set is not: the same
-// request is answered by a different set once a cookie is configured.
-//
-// A model list is the only proof of a usable session, so its absence is what a
-// refusal looks like. Nothing in the payload is read as an error code: the
-// registry carries the constant 1016 that the site's own failure envelope also
-// uses, and treating that value as a signal reported every working anonymous
-// session as a refused one — found by running a real turn, not by a unit test.
 func (s *geminiWebSession) availableModels(ctx context.Context) ([]geminiWebModel, error) {
 	payload, err := s.batchPayload(ctx, "otAQ7b", "[]")
 	if err != nil {

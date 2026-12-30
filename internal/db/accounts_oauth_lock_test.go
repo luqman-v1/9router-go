@@ -27,7 +27,7 @@ func TestRecordConnectionAccountBanFailure_EscalatesAndClears(t *testing.T) {
 
 	var prev time.Time
 	for i, wantWindow := range want {
-		until, failures, err := repo.RecordConnectionAccountBanFailure("conn-1")
+		until, failures, err := repo.RecordConnectionAccountBanFailure(t.Context(), "conn-1")
 		if err != nil {
 			t.Fatalf("RecordConnectionAccountBanFailure streak %d: %v", i+1, err)
 		}
@@ -38,7 +38,10 @@ func TestRecordConnectionAccountBanFailure_EscalatesAndClears(t *testing.T) {
 		if got < wantWindow-30*time.Second || got > wantWindow+30*time.Second {
 			t.Errorf("streak %d park window = %s, want about %s", i+1, got, wantWindow)
 		}
-		if !prev.IsZero() && !until.After(prev) {
+		// Windows clocks have ~15ms resolution, so two consecutive calls can
+		// return the same instant. Strict outlasting is only required when
+		// the escalation window itself grew; at the cap equal stamps are valid.
+		if !prev.IsZero() && wantWindow > want[i-1] && !until.After(prev) {
 			t.Errorf("streak %d park until %s does not outlast streak %d (%s)", i+1, until, i, prev)
 		}
 		prev = until
@@ -46,7 +49,7 @@ func TestRecordConnectionAccountBanFailure_EscalatesAndClears(t *testing.T) {
 
 	// Every recorded ban is a distinct failure: another ban inside the window
 	// still escalates the streak (capped at 14 days).
-	if until, failures, err := repo.RecordConnectionAccountBanFailure("conn-1"); err != nil {
+	if until, failures, err := repo.RecordConnectionAccountBanFailure(t.Context(), "conn-1"); err != nil {
 		t.Fatalf("repeat ban: %v", err)
 	} else if failures != len(want)+1 {
 		t.Errorf("failures after repeat ban = %d, want %d", failures, len(want)+1)
@@ -66,7 +69,7 @@ func TestRecordConnectionAccountBanFailure_EscalatesAndClears(t *testing.T) {
 	}
 
 	// After a clear, the next ban starts from the base cooldown again.
-	until, failures, err := repo.RecordConnectionAccountBanFailure("conn-1")
+	until, failures, err := repo.RecordConnectionAccountBanFailure(t.Context(), "conn-1")
 	if err != nil {
 		t.Fatalf("RecordConnectionAccountBanFailure after clear: %v", err)
 	}
@@ -123,7 +126,7 @@ func TestClearConnectionAccountBanLock_PutsAccountBackInRotation(t *testing.T) {
 	defer cleanup()
 	insertTestConn(t, repo)
 
-	if _, _, err := repo.RecordConnectionAccountBanFailure("conn-1"); err != nil {
+	if _, _, err := repo.RecordConnectionAccountBanFailure(t.Context(), "conn-1"); err != nil {
 		t.Fatalf("RecordConnectionAccountBanFailure: %v", err)
 	}
 	if err := repo.ClearConnectionAccountBanLock("conn-1"); err != nil {

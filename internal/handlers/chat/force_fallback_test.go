@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	"database/sql"
 	"testing"
 	"time"
@@ -8,8 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// seedForceFallback writes the dashboard toggle the operator flipped in
-// Settings -> Default Routing Strategy.
 func seedForceFallback(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(
@@ -171,7 +171,7 @@ func TestGetBestConnection_ForceFallbackIgnoresModelLocks(t *testing.T) {
 	seedForceFallback(t, database)
 
 	repo := db.NewRepo(database)
-	if err := repo.LockConnectionModel("conn-locked", "deepseek-chat", 300, 1); err != nil {
+	if err := repo.LockConnectionModel(context.Background(), "conn-locked", "deepseek-chat", 300, 1); err != nil {
 		t.Fatalf("lock connection model: %v", err)
 	}
 

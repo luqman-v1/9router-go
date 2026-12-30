@@ -9,7 +9,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// seedLedgerRow inserts one usageHistory row with exact tokens and timestamps.
 func seedLedgerRow(t *testing.T, repo *Repo, id int64, clientKey, apiKey string, prompt, compl int, at time.Time) {
 	t.Helper()
 	ts := at.UTC().Truncate(time.Second).Format(time.RFC3339)

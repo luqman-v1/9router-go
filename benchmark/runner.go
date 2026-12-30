@@ -1,9 +1,5 @@
 //go:build ignore
 
-// Benchmark runner. It measures a gateway the operator already started
-// (G05/G00 sandbox, synthetic state). It does not boot a gateway, start or
-// kill processes, or touch SQLite — a fake in-process proxy made earlier
-// results meaningless, so the target is now explicit.
 package main
 
 import (
@@ -78,7 +74,6 @@ type sample struct {
 	Body   []byte
 }
 
-// eventKind classifies one SSE payload by what a client can act on.
 type eventKind int
 
 const (
@@ -89,8 +84,6 @@ const (
 	evError // typed error event: the stream is over without an answer
 )
 
-// eventProbe reads the fields that carry content across the three wire shapes
-// the gateway serves: Chat Completions, Claude Messages and Responses.
 type eventProbe struct {
 	Type  string          `json:"type"`
 	Error json.RawMessage `json:"error"`
@@ -113,7 +106,6 @@ type eventProbe struct {
 	} `json:"content_block"`
 }
 
-// claudeDelta is the object form of `delta`, used by content_block_delta.
 type claudeDelta struct {
 	Type        string `json:"type"`
 	Text        string `json:"text"`
@@ -121,9 +113,6 @@ type claudeDelta struct {
 	PartialJSON string `json:"partial_json"`
 }
 
-// classifyEvent reports what kind of event a payload is. Non-JSON payloads and
-// shapes this prober does not model read as evNone: unknown metadata is not an
-// answer, and guessing would timestamp a TTFT the client never received.
 func classifyEvent(payload []byte) eventKind {
 	trimmed := bytes.TrimSpace(payload)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
@@ -196,8 +185,6 @@ func classifyEvent(payload []byte) eventKind {
 	return evNone
 }
 
-// rawJSONHasValue reports whether a raw JSON value carries content rather than
-// null, an empty string, or an empty array/object.
 func rawJSONHasValue(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte(`""`)) ||
@@ -207,8 +194,6 @@ func rawJSONHasValue(raw json.RawMessage) bool {
 	return true
 }
 
-// textOfContent returns text carried by an OpenAI chat delta content, which is
-// a string in the classic shape and an array of parts in the multimodal one.
 func textOfContent(raw json.RawMessage) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -232,9 +217,6 @@ func textOfContent(raw json.RawMessage) string {
 	return ""
 }
 
-// firstByteClock records when the first body byte arrived. It sits in the read
-// path so the timestamp is taken while the body is still streaming, not after
-// the whole body was read.
 type firstByteClock struct {
 	started time.Time
 	at      time.Duration
@@ -304,10 +286,6 @@ func measureOnce(ctx context.Context, client *http.Client, target string, body [
 	return got, readErr
 }
 
-// loadPayloadFile reads a JSON request body from disk and checks it is an
-// object. A file holding an array or a scalar is rejected: the benchmark sends
-// it as an HTTP request body, and a body the gateway cannot parse is a
-// measurement of nothing.
 func loadPayloadFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -320,10 +298,6 @@ func loadPayloadFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// completeBody reports whether a response carries a terminal event or a
-// well-formed JSON document. A body cut short by maxBody, a dead socket, or a
-// proxy that stopped mid-stream is not a success — counting it as one is how a
-// truncated run reports a fake speedup.
 func completeBody(stream bool, body []byte) bool {
 	if len(body) == 0 {
 		return false

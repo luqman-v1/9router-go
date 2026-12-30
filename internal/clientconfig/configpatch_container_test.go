@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// The tests here cover the two primitives added in
-// docs/specs/client-adapter-miniplan.md §1.3: ValueJSON and Delete. Both are
-// splice-only, and both must leave every other byte alone — the same invariant
-// the scalar path has carried since Task 2.
-
 func TestPatchJSONCReplaceContainer(t *testing.T) {
 	tests := []struct {
 		name    string

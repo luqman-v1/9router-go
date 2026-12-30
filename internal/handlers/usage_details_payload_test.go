@@ -13,13 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The Details list endpoint used to return the whole stored payload per row —
-// request messages and response body included — while the table renders only
-// timestamp, provider, model, latency and token counts. That made a 20-row page
-// ~409 KB for 3.8 KB of visible data, and the header's "Total recorded" waited
-// behind all of it. These tests pin the collapse, because the failure mode is
-// silent: the page still renders, just slower.
-
 func seedDetailRow(t *testing.T, repo *db.Repo, id string, body string) {
 	t.Helper()
 	err := repo.InsertRequestDetail(id, "openai", "gpt-5.5", "conn-1", "success", body)

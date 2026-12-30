@@ -12,29 +12,14 @@ import (
 	"time"
 )
 
-// errNoTailscale is returned when no tailscale binary is reachable. It is a
-// sentinel so a caller can tell "not installed" apart from "installed but not
-// logged in", which need different messages in the dashboard.
 var errNoTailscale = errors.New("tailscale binary not found")
 
-// errFunnelNotEnabled means the operator's tailnet has the Funnel feature
-// switched off. No amount of retrying fixes that; the console has to say so
-// and point at the admin console.
 var errFunnelNotEnabled = errors.New("tailscale funnel is not enabled on this tailnet")
 
-// fileExists reports whether a path exists and is a regular file. The IsDir
-// check matters because a directory named `tailscale` on the PATH would
-// otherwise be reported as an installed binary.
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
 }
-
-// Tailscale probes are kept here rather than in the dashboard handler so the
-// watchdog can reach them without importing the handlers package. The handler
-// owns the HTTP surface; this owns the questions the binary answers about the
-// daemon, and both must agree or the dashboard shows one state while the
-// watchdog acts on another.
 
 var (
 	// tailscaleBinFn and tailscaleExec are seams. A watchdog tick that shells
@@ -46,9 +31,6 @@ var (
 	}
 )
 
-// tailscaleCandidatePaths covers the install locations the dashboard handler
-// already knows about. Duplicated rather than shared because the handler's list
-// is part of its own contract and this package must not depend on it.
 var tailscaleCandidatePaths = []string{
 	"/usr/local/bin/tailscale",
 	"/opt/homebrew/bin/tailscale",
@@ -80,9 +62,6 @@ func findTailscaleBin() string {
 	return ""
 }
 
-// tailscaleStatusJSON is the subset of `tailscale status --json` these probes
-// need. BackendState is the one that says whether the daemon is usable; the
-// rest would be decoded and ignored.
 type tailscaleStatusJSON struct {
 	BackendState string `json:"BackendState"`
 }

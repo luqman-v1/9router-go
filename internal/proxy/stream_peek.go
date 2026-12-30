@@ -57,6 +57,9 @@ func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byt
 
 	buf := &peekBuffer{limit: maxBytes}
 	lr := &peekReader{r: r, ctx: ctx, buf: buf}
+	// Banner text accumulated across frames. A fault banner can be split over
+	// several frames, so the decision cannot be made on one event alone.
+	bannerText := ""
 	err := ScanStreamEvents(lr, func(ev SSEEvent) bool {
 		// A failure can arrive as a labelled frame (`event: error`) or as a
 		// plain data frame whose payload carries an `error` object — OpenRouter
@@ -65,6 +68,19 @@ func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byt
 		if ev.Event == "error" || inbandErrorCarried(ev.Data) {
 			buf.refuse(inbandEventError(ev))
 			return false
+		}
+		// A frame that "carries an answer" may be carrying an upstream fault
+		// banner instead: Antigravity reports a failure as ordinary assistant
+		// text on HTTP 200, which would otherwise commit the turn and stop the
+		// combo from falling through. Hold the peek open while the text is
+		// banner-shaped or still a banner prefix; a stream that ends with only
+		// a banner never sets `carried`, so the caller sees the same retryable
+		// failure as an empty turn.
+		if text := ExtractSSEText(ev.Data); text != "" {
+			bannerText += text
+			if IsBannerSuspect(bannerText) {
+				return true
+			}
 		}
 		return !buf.accept(ev)
 	})
@@ -87,8 +103,6 @@ func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byt
 	return peeked, replay, nil
 }
 
-// peekBuffer accumulates the raw bytes the scanner consumed and records
-// whether anything a client can read has arrived yet.
 type peekBuffer struct {
 	limit    int
 	raw      bytes.Buffer
@@ -97,9 +111,6 @@ type peekBuffer struct {
 	refusal  error
 }
 
-// accept records one event. It reports whether the peek is finished: true as
-// soon as the turn is known to be healthy, which is what makes the peek cost
-// one event instead of one response.
 func (b *peekBuffer) accept(ev SSEEvent) bool {
 	if b.carried {
 		return true
@@ -111,7 +122,6 @@ func (b *peekBuffer) accept(ev SSEEvent) bool {
 	return b.overflow
 }
 
-// refuse records the failure that ends the peek early.
 func (b *peekBuffer) refuse(err error) {
 	if b.refusal == nil {
 		b.refusal = err
@@ -125,13 +135,6 @@ func (b *peekBuffer) finish(r io.Reader) ([]byte, io.Reader) {
 	return peeked, io.MultiReader(bytes.NewReader(peeked), r)
 }
 
-// peekReader tees every byte the scanner reads into the peek buffer, stopping
-// the scan once the budget is spent.
-//
-// bufio.Scanner cannot be told "stop before the next line", and the scanner is
-// the only thing that understands event framing, so the bound is enforced
-// where the bytes pass through. A short read at the limit is deliberate: the
-// remaining bytes are still in r, which is what the replay reader picks up.
 type peekReader struct {
 	r    io.Reader
 	ctx  context.Context
@@ -170,15 +173,6 @@ func (p *peekReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// streamEventCarriesAnswer reports whether one event's payload holds something
-// a client can act on. It reuses the non-stream probe so the two paths cannot
-// disagree about what "an answer" means.
-//
-// It only refuses a payload it recognises as an empty chat or Responses
-// envelope. Anything else commits: the peek sits in front of every streamed
-// turn, so a shape the probe does not model — Anthropic-native SSE, a vendor's
-// own event vocabulary — must not be mistaken for silence. Refusing those
-// would trade a missing fallback for a broken provider.
 func streamEventCarriesAnswer(data []byte) bool {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
@@ -197,15 +191,11 @@ func streamEventCarriesAnswer(data []byte) bool {
 	return missingCompletion(probe) == ""
 }
 
-// inbandErrorCarried reports whether an event's data holds a provider error
-// envelope.
 func inbandErrorCarried(data []byte) bool {
 	_, _, found := DetectInbandSSEError(append([]byte("data: "), data...))
 	return found
 }
 
-// inbandEventError turns a provider error frame into the failure the fallback
-// layer retries on, preserving the provider's own status when it gave one.
 func inbandEventError(ev SSEEvent) error {
 	if code, msg, found := DetectInbandSSEError(append([]byte("data: "), ev.Data...)); found {
 		return UpstreamFailure(code, msg)

@@ -11,8 +11,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// fakeCDP is a stand-in for Chrome's DevTools endpoint. It records the
-// expression it is handed and answers with the value the test decides.
 type fakeCDP struct {
 	srv      *httptest.Server
 	expr     string

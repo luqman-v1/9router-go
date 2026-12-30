@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"9router/proxy/internal/budget"
 	"9router/proxy/internal/handlerutil"
@@ -26,21 +27,49 @@ import (
 // is a float in USD; the engine that refuses a request compares integers, so
 // no float reaches the decision.
 
-// budgetSpendQuery sums cost and tokens for one key inside a window. The
-// predicate is the same OR across clientKey and apiKey the token-quota reader
-// uses, which idx_uh_clientkey_tok and idx_uh_apikey_tok answer; the timestamp
-// floor is served by idx_uh_ts, so the statement is answered from indexes
-// rather than a ledger scan.
 const budgetSpendQuery = `SELECT
   COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
   COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
 FROM usageHistory
 WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)`
 
-// SpendForKeySince returns the key's cost and token spend since the given
-// timestamp floor. An empty since reads the whole ledger.
-//
-// A key with no history is zero spend, not an error — that is a fresh key.
+const budgetSpendCarryoverQuery = `SELECT
+  (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0)
+     FROM usageHistory WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?))
+  + COALESCE((SELECT costMicros FROM usageLedgerCarryover
+               WHERE keyId = (SELECT id FROM apiKeys WHERE key = ? LIMIT 1)), 0),
+  (SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+     FROM usageHistory WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?))
+  + COALESCE((SELECT tokens FROM usageLedgerCarryover
+               WHERE keyId = (SELECT id FROM apiKeys WHERE key = ? LIMIT 1)), 0)`
+
+const budgetTagSpendQuery = `SELECT
+  COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
+  COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+FROM usageHistory
+WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)
+  AND instr(',' || COALESCE(tags, '') || ',', ',' || ? || ',') > 0`
+
+const providerBudgetSpendQuery = `SELECT
+  COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
+  COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+FROM usageHistory
+WHERE provider = ?`
+
+const providerBudgetSpendCarryoverQuery = `SELECT
+  (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0)
+     FROM usageHistory WHERE provider = ?)
+  + COALESCE((SELECT costMicros FROM providerLedgerCarryover WHERE providerId = ?), 0),
+  (SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+     FROM usageHistory WHERE provider = ?)
+  + COALESCE((SELECT tokens FROM providerLedgerCarryover WHERE providerId = ?), 0)`
+
+const budgetModelSpendQuery = `SELECT
+  COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
+  COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+FROM usageHistory
+WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)`
+
 func (r *Repo) SpendForKeySince(ctx context.Context, rawKey, since string) (budget.Spend, error) {
 	if r == nil || r.db == nil || rawKey == "" {
 		return budget.Spend{}, nil
@@ -51,10 +80,77 @@ func (r *Repo) SpendForKeySince(ctx context.Context, rawKey, since string) (budg
 	if since != "" {
 		query += ` AND timestamp >= ?`
 		args = append(args, since)
+	} else {
+		query = budgetSpendCarryoverQuery
+		args = []any{masked, rawKey, masked, rawKey, masked, rawKey, masked, rawKey}
 	}
 	var s budget.Spend
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
 		return budget.Spend{}, fmt.Errorf("budget spend for key: %w", err)
+	}
+	return s, nil
+}
+
+func (r *Repo) SpendForProviderSince(ctx context.Context, provider, since string) (budget.Spend, error) {
+	if r == nil || r.db == nil || provider == "" {
+		return budget.Spend{}, nil
+	}
+	query := providerBudgetSpendQuery
+	args := []any{provider}
+	if since != "" {
+		query += ` AND timestamp >= ?`
+		args = append(args, since)
+	} else {
+		query = providerBudgetSpendCarryoverQuery
+		args = []any{provider, provider, provider, provider}
+	}
+	var s budget.Spend
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
+		return budget.Spend{}, fmt.Errorf("budget spend for provider %s: %w", provider, err)
+	}
+	return s, nil
+}
+
+func (r *Repo) SpendForKeyTagSince(ctx context.Context, rawKey, tag, since string) (budget.Spend, error) {
+	if r == nil || r.db == nil || rawKey == "" || tag == "" {
+		return budget.Spend{}, nil
+	}
+	masked := handlerutil.MaskAPIKey(rawKey)
+	query := budgetTagSpendQuery
+	args := []any{masked, rawKey, masked, strings.ToLower(strings.TrimSpace(tag))}
+	if since != "" {
+		query += ` AND timestamp >= ?`
+		args = append(args, since)
+	}
+	var s budget.Spend
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
+		return budget.Spend{}, fmt.Errorf("budget spend for key tag: %w", err)
+	}
+	return s, nil
+}
+
+func (r *Repo) SpendForModelSince(ctx context.Context, rawKey string, models []string, since string) (budget.Spend, error) {
+	if r == nil || r.db == nil || rawKey == "" || len(models) == 0 {
+		return budget.Spend{}, nil
+	}
+	masked := handlerutil.MaskAPIKey(rawKey)
+	query := budgetModelSpendQuery + ` AND model IN (`
+	args := []any{masked, rawKey, masked}
+	for i, m := range models {
+		if i > 0 {
+			query += `, `
+		}
+		query += `?`
+		args = append(args, m)
+	}
+	query += `)`
+	if since != "" {
+		query += ` AND timestamp >= ?`
+		args = append(args, since)
+	}
+	var s budget.Spend
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
+		return budget.Spend{}, fmt.Errorf("budget spend for key model: %w", err)
 	}
 	return s, nil
 }

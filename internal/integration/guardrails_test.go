@@ -10,13 +10,8 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// piiEmail is the value a pii policy must catch. It is a plain address in a
-// plain sentence, so a detector that stops matching it is a regression rather
-// than a fixture problem.
 const piiEmail = "billing@acme-corp.com"
 
-// addPIIPolicy stores a global pii policy at the given action, which is how an
-// operator configures guardrails: one scope, one detector set, one action.
 func (e *Env) addPIIPolicy(t *testing.T, action string) {
 	t.Helper()
 	p := &db.GuardrailPolicy{
@@ -30,8 +25,6 @@ func (e *Env) addPIIPolicy(t *testing.T, action string) {
 	}
 }
 
-// completionWithEmail is a well-formed chat completion whose answer carries an
-// address, so the outbound tap has something real to judge.
 func completionWithEmail() string {
 	return `{"id":"chatcmpl-integration","object":"chat.completion","created":1700000000,` +
 		`"model":"upstream-model","choices":[{"index":0,"message":{"role":"assistant",` +

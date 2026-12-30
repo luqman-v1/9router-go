@@ -10,7 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// limitKey mints a client key and returns its id and plaintext.
 func limitKey(t *testing.T, env *Env, name string) (id, plaintext string) {
 	t.Helper()
 	res := env.Post(t, "/api/keys", map[string]any{"key": "sk-" + name, "name": name})

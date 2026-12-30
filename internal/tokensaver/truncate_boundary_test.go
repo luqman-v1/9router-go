@@ -17,8 +17,6 @@ import (
 // ReadNumberedMinLines) and one comparison per path, so the boundary is
 // pinned from both sides: 250 truncates, 249 does not.
 
-// lineCounted builds a payload of exactly n lines, with no trailing newline,
-// so that strings.Split yields exactly n elements.
 func lineCounted(n int) string {
 	parts := make([]string, 0, n)
 	for i := 1; i <= n; i++ {

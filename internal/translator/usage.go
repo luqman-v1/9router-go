@@ -47,11 +47,12 @@ func SeedStreamPromptEstimate(sessionKey string, tokens int) {
 	promptEstimates[sessionKey] = promptEstimate{tokens: tokens, createdAt: time.Now()}
 }
 
-// promptEstimateFor returns and forgets the seeded estimate for a session.
 func promptEstimateFor(sessionKey string) int {
 	if sessionKey == "" {
 		return 0
 	}
+	statesMu.Lock()
+	defer statesMu.Unlock()
 	est, ok := promptEstimates[sessionKey]
 	if !ok {
 		return 0
@@ -60,23 +61,10 @@ func promptEstimateFor(sessionKey string) int {
 	return est.tokens
 }
 
-// maxPendingJSON bounds a single buffered fragment so a hostile/endless
-// stream cannot grow the map without limit.
 const maxPendingJSON = 1 << 20 // 1 MiB
 
-// sessionCounter makes every stream session key unique.
-//
-// time.Now().UnixNano() alone is not a unique id on Windows: the wall clock
-// there ticks at ~15.6 ms, so 200 concurrent requests observed only two
-// distinct nanosecond values — 104 of them shared one. Requests that shared a
-// key also shared one *StreamState, and the translator mutates that state's
-// maps outside the lock, which crashed the gateway with "concurrent map
-// writes" under load.
 var sessionCounter atomic.Uint64
 
-// sessionNow is the clock NewSessionKey stamps keys with. It is a variable so
-// a test can pin it: with a coarse clock the counter is the only thing that
-// keeps two keys apart, and no CI platform can supply that clock on demand.
 var sessionNow = time.Now
 
 // NewSessionKey returns a key that no other live call can produce. The
@@ -86,9 +74,6 @@ func NewSessionKey(prefix string) string {
 	return fmt.Sprintf("%s-%d-%d", prefix, sessionNow().UnixNano(), sessionCounter.Add(1))
 }
 
-// isTruncatedJSON reports whether err is json.Unmarshal failing because the
-// input ended mid-value ("unexpected end of JSON input") — i.e. a valid JSON
-// prefix awaiting a continuation, as opposed to actual malformed data.
 func isTruncatedJSON(err error) bool {
 	if err == nil {
 		return false
@@ -97,11 +82,16 @@ func isTruncatedJSON(err error) bool {
 	return strings.Contains(s, "unexpected end of JSON input") || strings.Contains(s, "unexpected EOF")
 }
 
+var pruneInterval = 30 * time.Second
+
+var lastPruneAt time.Time
+
 func pruneStaleStatesLocked() {
 	if len(states) < 50 && len(pendingJSON) < 50 && len(promptEstimates) < 50 {
 		return
 	}
 	now := time.Now()
+	lastPruneAt = now
 	for k, v := range states {
 		if v == nil || v.CreatedAt.IsZero() || now.Sub(v.CreatedAt) > 10*time.Minute {
 			delete(states, k)
@@ -118,6 +108,17 @@ func pruneStaleStatesLocked() {
 			delete(promptEstimates, k)
 		}
 	}
+}
+
+func pruneStaleStatesLockedThrottled() {
+	if len(states) < 50 && len(pendingJSON) < 50 && len(promptEstimates) < 50 {
+		return
+	}
+	now := time.Now()
+	if now.Sub(lastPruneAt) < pruneInterval {
+		return
+	}
+	pruneStaleStatesLocked()
 }
 
 // GetStreamUsage returns the accumulated usage for a stream session and removes it.
@@ -170,7 +171,6 @@ func GetAndClearLastUsage() *OpenAIUsage {
 	return u
 }
 
-// requestedModelCtxKey stores the original client-requested model for echoing in streaming responses (PR #3693).
 type requestedModelCtxKey struct{}
 
 func WithRequestedModel(ctx context.Context, model string) context.Context {
@@ -207,14 +207,12 @@ func SeedStreamState(sessionKey, model string) {
 		MessageId:      "",
 		Model:          model,
 		ToolCalls:      make(map[int]ToolCallState),
-		ToolArgBuffers: make(map[int]string),
+		ToolArgBuffers: make(map[int]*strings.Builder),
 	}
 }
 
-// usageCtxKey is the context key for per-request usage storage.
 type usageCtxKey struct{}
 
-// usageHolder stores usage per-request in context.
 type usageHolder struct {
 	mu    sync.Mutex
 	usage *OpenAIUsage
@@ -253,9 +251,6 @@ func GetAndClearUsage(ctx context.Context) *OpenAIUsage {
 	return GetAndClearLastUsage()
 }
 
-// promptEstimateCtxKey carries the request-body token estimate from the
-// handler that owns the request bytes to whichever relay seeds the stream
-// session (handlers/chat/forward.go and the executor relays).
 type promptEstimateCtxKey struct{}
 
 // WithPromptEstimate stores a pre-computed input-token estimate on the request
@@ -273,4 +268,54 @@ func PromptEstimateFromContext(ctx context.Context) int {
 		return v
 	}
 	return 0
+}
+
+// PricingSeed is the (provider, model) pair the gateway prices a request
+// with — the pair the ledger's usageHistory row names.
+type PricingSeed struct {
+	Provider string
+	Model    string
+}
+
+type pricingSeedCtxKey struct{}
+
+// WithPricingSeed stores the pricing pair on the request context. Empty
+// fields mean "no seed" and stamp nothing.
+func WithPricingSeed(ctx context.Context, provider, model string) context.Context {
+	return context.WithValue(ctx, pricingSeedCtxKey{}, PricingSeed{Provider: provider, Model: model})
+}
+
+// PricingSeedFromContext returns the seeded pair, or the zero value when none.
+func PricingSeedFromContext(ctx context.Context) PricingSeed {
+	if ctx == nil {
+		return PricingSeed{}
+	}
+	if v, ok := ctx.Value(pricingSeedCtxKey{}).(PricingSeed); ok {
+		return v
+	}
+	return PricingSeed{}
+}
+
+// SeedStreamPricing records the pair the ledger prices this stream with, so
+// the terminal usage block stamps the same cost the usageHistory row records.
+// Safe before the first chunk: it creates the session the same way
+// SeedStreamState does.
+func SeedStreamPricing(sessionKey, provider, model string) {
+	if sessionKey == "" || provider == "" || model == "" {
+		return
+	}
+	statesMu.Lock()
+	defer statesMu.Unlock()
+	pruneStaleStatesLocked()
+	state, ok := states[sessionKey]
+	if !ok {
+		state = &StreamState{
+			CreatedAt:      time.Now(),
+			ToolCalls:      make(map[int]ToolCallState),
+			ToolArgBuffers: make(map[int]*strings.Builder),
+		}
+		states[sessionKey] = state
+	}
+	state.PricingProvider = provider
+	state.PricingModel = model
 }

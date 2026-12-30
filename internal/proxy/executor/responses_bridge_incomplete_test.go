@@ -100,9 +100,6 @@ func TestStreamChatToResponses_TruncatedToolArgumentsReportIncomplete(t *testing
 	}
 }
 
-// countDeltas counts argument-delta events by their `event:` label. Counting
-// the bare substring would double every event, because the type also appears in
-// the payload it labels.
 func countDeltas(body string) int {
 	return strings.Count(body, "event: response.function_call_arguments.delta")
 }
@@ -132,8 +129,6 @@ func TestStreamChatToResponses_CompleteToolArgumentsStayCompleted(t *testing.T) 
 	}
 }
 
-// tail returns the last few events of a stream, so a failure message shows the
-// terminal rather than 40 KB of deltas.
 func tail(body string) string {
 	const keep = 3
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n\n")

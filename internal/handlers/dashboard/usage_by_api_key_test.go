@@ -11,7 +11,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// writeUsageRow records one usage row for a client key.
 func writeUsageRow(t *testing.T, repo *db.Repo, timestamp, clientKey, label string, prompt, completion int, cost float64) {
 	t.Helper()
 	err := repo.InsertUsageHistory("prov", "model", "conn", "upstream-key", "/v1/chat/completions",
@@ -21,7 +20,6 @@ func writeUsageRow(t *testing.T, repo *db.Repo, timestamp, clientKey, label stri
 	}
 }
 
-// decodeUsageByAPIKey reads the panel's body.
 func decodeUsageByAPIKey(t *testing.T, rec *httptest.ResponseRecorder) UsageByAPIKeyResponse {
 	t.Helper()
 	var body UsageByAPIKeyResponse

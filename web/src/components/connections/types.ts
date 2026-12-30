@@ -1,6 +1,6 @@
 import { api, getAuthHeaders, type ProviderConnection } from '../../api/client'
 import { parseCustomModelsResponse, parseDisabledModelsMap } from '../../lib/customModels'
-import { getModelCaps, getModelKind } from '../../lib/models'
+import { getModelCaps, getModelKind, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
 import { PROVIDER_CATALOG, PROVIDER_CATALOG_MAP, type ProviderCatalogItem } from '../../lib/providers'
 import { isBannedConnection } from '../../lib/ban'
 
@@ -10,6 +10,29 @@ export const MEDIA_KINDS: Record<string, true> = {
   stt: true,
   embedding: true,
   video: true,
+}
+
+/**
+ * The prefix a provider's model ids are published under.
+ *
+ * A registered provider publishes the prefix the gateway serves it under
+ * ("oc" for opencode, "cmc" for commandcode); a compatible node publishes the
+ * prefix the operator chose for it. Upstream resolves this the same way
+ * (providers/[id]/page.js:217): `isCompatible ? (providerNode?.prefix ||
+ * providerId) : providerAlias`.
+ *
+ * Returning the provider's internal id instead published "opencode/<model>"
+ * where the gateway serves "oc/<model>", so a copied model id did not resolve
+ * at the router. The published prefix is what /v1/models serves, so it is
+ * what a copied id has to be.
+ */
+export function providerDisplayPrefix(
+  providerId: string,
+  node?: { prefix?: string } | undefined,
+  publishedPrefix?: string | undefined,
+): string {
+  if (node) return node.prefix || providerId
+  return publishedPrefix || PROVIDER_ID_TO_ALIAS[providerId] || providerId
 }
 
 export function isChatModel(m: unknown): boolean {
@@ -44,7 +67,10 @@ export interface CustomModelData {
   providerAlias?: string
   type?: string
   /** Capability flags saved from the Add Custom Model modal (upstream parity). */
-  caps?: { vision?: boolean; reasoning?: boolean }
+  caps?: { vision?: boolean; reasoning?: boolean; jailbreak?: boolean; free?: boolean }
+  contextWindow?: number
+  maxOutput?: number
+  extraBody?: unknown
 }
 
 // Artwork is filed under another provider's id when the two genuinely share a
@@ -56,12 +82,19 @@ export interface CustomModelData {
 // `minimax-code`, `opencode-zen`, `ollama-search`) but this repo ships distinct
 // artwork for all of those, so aliasing them here would throw away a real logo.
 const ICON_ALIASES: Record<string, string> = {
+  // ChatGPT is OpenAI's product and wears the OpenAI mark: upstream ships
+  // openai.png and no chatgpt.png of its own.
+  'chatgpt': 'openai',
   'zai-search': 'glm',
   // ZCode rides the GLM/Z.ai brand and wears the same mark. This is an alias
   // rather than a committed copy of `glm.png`: a duplicate file is never
   // served (getIconPath resolves the alias first) and only drifts from the
   // original, so the artwork stays in one place.
   'zcode': 'glm',
+  // Qoder Teams is a distinct provider with its own credentials, but it ships
+  // no separate artwork: it wears the Qoder mark so the tile does not 404.
+  'qoder-team': 'qoder-cn',
+  'qdteam': 'qoder-cn',
 }
 
 export function getIconPath(id?: string | null, apiType?: string): string {
@@ -161,6 +194,23 @@ export function providerAuthTypes(
     if (declared && !widened.includes(declared)) widened.push(declared)
   }
   return widened
+}
+
+// compareProviderCards orders a providers-page section: connected (or usable
+// without credentials) cards first, then catalog priority, then name. Upstream
+// decolua/9router@bf14ea92d applies this order to every section; custom nodes
+// carry no priority and sort after prioritized catalog entries at equal
+// readiness. Pure comparator — never mutates the array it is handed.
+export function compareProviderCards(
+  a: { name: string; noAuth?: boolean; priority?: number; stats: ProviderStats },
+  b: { name: string; noAuth?: boolean; priority?: number; stats: ProviderStats }
+): number {
+  const ready = (p: { noAuth?: boolean; stats: ProviderStats }) => (p.stats.connected > 0 || p.noAuth ? 1 : 0)
+  if (ready(a) !== ready(b)) return ready(b) - ready(a)
+  const pa = a.priority ?? 999
+  const pb = b.priority ?? 999
+  if (pa !== pb) return pa - pb
+  return a.name.localeCompare(b.name)
 }
 
 

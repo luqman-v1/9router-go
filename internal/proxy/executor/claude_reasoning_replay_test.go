@@ -5,18 +5,6 @@ import (
 	"testing"
 )
 
-// An OpenAI-shaped client echoes back the `reasoning_content` this proxy
-// streamed to it. Replayed assistant turns used to keep that field through the
-// OpenAI→Claude conversion, and Anthropic rejects any key a message object does
-// not define:
-//
-//	400 messages.7.reasoning_content: Extra inputs are not permitted
-//
-// Because the offending turn stays in the client's history, every later request
-// of that conversation fails, not just the one that introduced it. The field
-// cannot be turned into a `thinking` block either: the signature Anthropic
-// needs to accept one back is not in the OpenAI shape.
-
 // TestEnsureClaudeMessages_DropsReplayedReasoningContent drives both conversion
 // paths — an assistant turn carrying tool_calls and a plain replayed one — and
 // asserts on the body the upstream receives.

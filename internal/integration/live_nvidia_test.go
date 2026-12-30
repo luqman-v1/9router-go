@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"os"
 	"strings"
 	"testing"
@@ -28,13 +30,6 @@ func nvidiaLiveKey(t *testing.T) string {
 // as a gateway regression.
 const nvidiaLiveModel = "nvidia/nemotron-3-ultra-550b-a55b"
 
-// nvidiaGateway boots an Env whose only provider is a custom OpenAI-compatible
-// node pointed at integrate.api.nvidia.com through a recording proxy.
-//
-// NVIDIA accepts both max_tokens and max_completion_tokens with a 200 — probed
-// on 2026-10-29, streaming and non-streaming alike — so the HTTP status cannot
-// distinguish a gateway that strips the duplicate from one that forwards both.
-// The recorded bytes can, and that is what these tests assert.
 func nvidiaGateway(t *testing.T) (*Env, *recordingProxy) {
 	t.Helper()
 	key := nvidiaLiveKey(t)
@@ -49,7 +44,7 @@ func nvidiaGateway(t *testing.T) (*Env, *recordingProxy) {
 	}
 	priority := 1
 	connData := `{"apiKey":"sk-through-proxy","baseUrl":"` + proxy.URL + `","providerSpecificData":{"apiType":"chat"}}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-nvidia-live", nodeID, "apikey", "NVIDIA Live", &priority, connData); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-nvidia-live", nodeID, "apikey", "NVIDIA Live", &priority, connData); err != nil {
 		t.Fatalf("create NVIDIA connection: %v", err)
 	}
 	// The gateway's parity default User-Agent is undici's "node"; the live

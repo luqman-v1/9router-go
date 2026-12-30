@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// --- TranslateClaudeToOpenAI: strict survives Claude -> OpenAI ---
-
 // An explicit tool strict is a client instruction, so it must reach the OpenAI
 // function verbatim; an unset one must stay unset, because emitting `false`
 // there would silently opt a lenient call into strict validation.
@@ -23,7 +21,7 @@ func TestTranslateClaudeToOpenAIToolStrict(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := TranslateClaudeToOpenAI([]byte(`{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hi"}],"tools":[` + tt.tool + `]}`))
+			out, err := TranslateClaudeToOpenAI([]byte(`{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hi"}],"tools":[`+tt.tool+`]}`), "", "")
 			if err != nil {
 				t.Fatalf("TranslateClaudeToOpenAI: %v", err)
 			}

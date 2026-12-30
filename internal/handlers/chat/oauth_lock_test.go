@@ -16,8 +16,6 @@ import (
 	"9router/proxy/internal/proxy/oauth"
 )
 
-// oauthLockTestProvider is a provider id no built-in refresher claims, so the
-// tests decide what the token endpoint answers.
 const oauthLockTestProvider = "oauth-lock-test"
 
 type oauthRefresherStub struct {
@@ -122,8 +120,6 @@ func TestRejectedOAuthRefreshSurfacesReauthRequired(t *testing.T) {
 	}
 }
 
-// parkAccount drives a connection through a rejected refresh and reports
-// whether the account was left parked.
 func parkAccount(t *testing.T, database *sql.DB, status int) *oauthRefresherStub {
 	t.Helper()
 	stub := &oauthRefresherStub{status: status}

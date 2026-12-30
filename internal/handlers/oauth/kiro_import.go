@@ -274,30 +274,15 @@ func (h *OAuthHandler) HandleKiroAPIKey(w http.ResponseWriter, r *http.Request) 
 	h.saveKiroAPIKeyConnection(w, connID, name, email, dataMap)
 }
 
-// saveKiroAPIKeyConnection stores an api_key connection (authType differs
-// from the oauth default in saveSpecialConnection).
 func (h *OAuthHandler) saveKiroAPIKeyConnection(w http.ResponseWriter, connID, name, email string, dataMap map[string]any) {
-	now := currentTimestamp()
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
-	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(dataBytes), now, connID)
-		} else {
-			_, err = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'api_key', ?, 1, ?, ?, ?)",
-				connID, "kiro", name, string(dataBytes), now, now)
-		}
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
-			return
-		}
+	if err := h.upsertSealedConnection(context.Background(), connID, "kiro", "api_key", name, dataBytes); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true, "status": "authorized", "id": connID, "connectionId": connID,
@@ -318,7 +303,6 @@ func kiroSSOCacheDir() string {
 	return filepath.Join(home, ".aws", "sso", "cache")
 }
 
-// findKiroCachedRefreshToken scans the AWS SSO cache for a Kiro refresh token.
 func findKiroCachedRefreshToken() (string, map[string]any, string) {
 	entries, err := os.ReadDir(kiroSSOCacheDir())
 	if err != nil {
@@ -426,7 +410,6 @@ func normalizeKiroProfileArn(arn string) string {
 	return arn
 }
 
-// validateKiroAPIKey probes the Amazon Q model catalog with the key.
 func validateKiroAPIKey(ctx context.Context, apiKey, region string) error {
 	body, _ := json.Marshal(map[string]any{"origin": "AI_EDITOR"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://codewhisperer.us-east-1.amazonaws.com/", strings.NewReader(string(body)))

@@ -85,14 +85,6 @@ func clampOutputBudget(m map[string]any, reasoning bool, ceiling int) []string {
 	return raised
 }
 
-// clampOpenCodeOutputBudget applies the floor to a body on one of the OpenCode
-// lanes. It reports the fields raised, so a caller can log which budget it had
-// to widen.
-//
-// The reasoning flag and the ceiling both come from the capability table rather
-// than a hardcoded model list: every free OpenCode id reasons today, but keying
-// on the table means a future non-reasoning model is not silently given the
-// larger floor.
 func clampOpenCodeOutputBudget(m map[string]any, provider, cleanModel string) []string {
 	caps := providers.GetCapabilitiesForModel(provider, cleanModel)
 	return clampOutputBudget(m, caps.Reasoning, caps.MaxOutput)

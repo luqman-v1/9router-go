@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { createConnectionUpdates } from './components/connections/connectionUpdates'
   import { Loader2 } from 'lucide-svelte'
   import {
     api,
-    getStoredAPIKey,
     onUnauthorized,
     type APIKey,
     type Combo,
@@ -15,12 +15,16 @@
   import CliToolsView from './components/CliToolsView.svelte'
   import CombosView from './components/combos/CombosView.svelte'
   import ConnectionsView from './components/connections/ConnectionsView.svelte'
+  import ModelsView from './components/ModelsView.svelte'
   import AddProviderFromLinkModal from './components/connections/AddProviderFromLinkModal.svelte'
   import ImportProviderModal from './components/connections/ImportProviderModal.svelte'
   import { parseProviderShareHash, type ProviderShareLink } from './lib/providerShare'
   import OAuthCallbackView from './components/connections/OAuthCallbackView.svelte'
   import EndpointView from './components/EndpointView.svelte'
+  import PlaygroundView from './components/PlaygroundView.svelte'
+  import ChaosView from './components/ChaosView.svelte'
   import LoginView from './components/LoginView.svelte'
+  import ModelBreakerView from './components/ModelBreakerView.svelte'
   import MediaKindView from './components/media/MediaKindView.svelte'
   import MediaProviderDetail from './components/media/MediaProviderDetail.svelte'
   import ProxyPoolsView from './components/ProxyPoolsView.svelte'
@@ -28,7 +32,6 @@
   import MediaWebView from './components/media/MediaWebView.svelte'
   import QuotaTrackerView from './components/QuotaTrackerView.svelte'
   import SkillsView from './components/SkillsView.svelte'
-  import SettingsView from './components/SettingsView.svelte'
   import SecurityPanel from './components/security/SecurityPanel.svelte'
   import PlansView from './components/plans/PlansView.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -54,6 +57,10 @@
     typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'
   )
   let connections = $state<ProviderConnection[]>([])
+  const connectionUpdates = createConnectionUpdates(
+    () => connections,
+    (id, isActive) => api.updateConnection(id, { isActive }),
+  )
   let providerNodes = $state<ProviderNode[]>([])
   let combos = $state<Combo[]>([])
   let apiKeys = $state<APIKey[]>([])
@@ -91,6 +98,9 @@
   })
 
   let isLoading = $state(true)
+  // True once loadProviderCatalog() populates PROVIDER_CATALOG, because that
+  // array is non-reactive and derived lookups would otherwise stick on empty.
+  let catalogLoaded = $state(false)
   let isAuthChecking = $state(true)
   let isAuthenticatedState = $state(false)
   // A share link waiting to be reviewed, and the import surface that fills it.
@@ -168,18 +178,20 @@
     // install would render an error where the login form belongs.
     try {
       await loadProviderCatalog()
+      catalogLoaded = true
     } catch (err) {
       console.error('provider catalog failed to load', err)
     }
     try {
+      const mergeConnections = connectionUpdates.beginRead()
       const [connsRes, nodesRes, combosRes, keysRes, settingsRes] = await Promise.all([
-        api.getConnections().catch(() => []),
+        api.getConnections().catch(() => null),
         api.getProviderNodes().catch(() => []),
         api.getCombos().catch(() => []),
         api.getApiKeys().catch(() => []),
-        api.getSettings().catch(() => ({})),
+        api.getSettings().catch((): Settings => ({})),
       ])
-      connections = connsRes
+      if (connsRes) connections = mergeConnections(connsRes)
       providerNodes = nodesRes
       combos = combosRes
       apiKeys = keysRes
@@ -304,11 +316,12 @@
       // to keep an already-visible list fresh.
       if (!READS_CONNECTIONS.includes(activeTab)) return
       try {
+        const mergeConnections = connectionUpdates.beginRead()
         const [connsRes, nodesRes] = await Promise.all([
           api.getConnections().catch(() => null),
           api.getProviderNodes().catch(() => null)
         ])
-        if (connsRes) connections = connsRes
+        if (connsRes) connections = mergeConnections(connsRes)
         if (nodesRes) providerNodes = nodesRes
       } catch {
         // silent refresh error
@@ -331,8 +344,16 @@
     connections.filter((c) => c.isActive === 1 && !!c.lastError).length
   )
   let selectedMediaCatalogItem = $derived.by(() => {
-    if (!selectedMedia) return null
-    return PROVIDER_CATALOG.find((p) => p.id === selectedMedia!.providerId) || null
+    if (!catalogLoaded || !selectedMedia) return null
+    const cat = PROVIDER_CATALOG.find((p) => p.id === selectedMedia!.providerId)
+    if (cat) return cat
+    // A custom provider node (a custom embedding, STT, …) is not in the
+    // catalog, so the catalog lookup returned null and the detail panel never
+    // opened for it (#3017). Build the catalog item from the node instead —
+    // the media tabs keep providerNodes loaded (READS_CONNECTIONS above).
+    const node = providerNodes.find((n) => n.id === selectedMedia!.providerId)
+    if (!node) return null
+    return { id: node.id, name: node.name, category: 'custom' as const }
   })
   let selectedProviderMeta = $derived.by(() => {
     if (selectedMedia && selectedMediaCatalogItem) {
@@ -344,7 +365,9 @@
     }
     if (activeTab !== 'connections' || !selectedProviderId) return null
     const node = providerNodes.find((n) => n.id === selectedProviderId)
-    const cat = PROVIDER_CATALOG.find((p) => p.id === selectedProviderId)
+    const cat = catalogLoaded
+      ? PROVIDER_CATALOG.find((p) => p.id === selectedProviderId)
+      : undefined
     return {
       id: selectedProviderId,
       name: node?.name || cat?.name || selectedProviderId,
@@ -354,7 +377,10 @@
   const pageMeta: Record<ActiveTab, { title: string; description: string }> = {
     login: { title: 'Login', description: 'Authenticate to access 9router-go' },
     endpoint: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
+    playground: { title: 'Playground', description: 'One chat turn through the gateway, no key needed' },
+    chaos: { title: 'Chaos Mode', description: 'Send one task to many providers and compare the answers' },
     connections: { title: 'Providers & Endpoints', description: 'Manage your AI provider connections' },
+    models: { title: 'Models', description: 'Choose which models /v1/models publishes' },
     combos: { title: 'Combo & Routing', description: 'Model combos and failover strategies' },
     // The two moved tabs are sections of the Usage page, so the TopBar keeps
     // the Usage title and the section's own header below it names the section.
@@ -368,9 +394,11 @@
     'media-image': { title: 'Text to Image', description: 'Image generation and transformation models' },
     'media-tts': { title: 'Text to Speech', description: 'Voice synthesis and audio generation models' },
     'media-stt': { title: 'Speech to Text', description: 'Audio transcription and speech recognition models' },
+    'media-video': { title: 'Video', description: 'Manage your Video providers' },
     'media-systemone': { title: 'System One', description: 'Structured state evaluation models' },
     'media-web': { title: 'Web Fetch & Search', description: 'Configure web search and scrape tools' },
     'proxy-pools': { title: 'Proxy Pools', description: 'Manage your proxy pool configurations' },
+    'model-breakers': { title: 'Model Breakers', description: 'Per-model circuit breakers — see which model is being held back and lift it' },
     skills: { title: 'Agent Skills', description: 'Copy a link and paste to your AI to use 9router-go — no install needed' },
     'console-log': { title: 'Console Log', description: 'Live server console output' },
     terminal: { title: 'Console Log', description: 'Live server console output' },
@@ -381,12 +409,9 @@
     },
     plans: { title: 'Plans', description: 'Per-key quota plans and policy resolution' },
     jailbreak: { title: 'Persona', description: 'Per-model system-prompt injection and Gemini safety bypass' },
+    keys: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
   }
 
-  function handleOpenNewCombo() {
-    navigate('combos')
-    isCreateComboOpen = true
-  }
   let isUpdateModalOpen = $state(false)
   let systemUpdateInfo = $state<SystemVersionInfo | null>(null)
   let systemVersion = $state(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '')
@@ -503,6 +528,7 @@
     <CommandPalette
       bind:isOpen={isPaletteOpen}
       onClose={() => (isPaletteOpen = false)}
+      hiddenNav={hiddenNav}
       onNavigate={(route) => {
         // The palette hands back a route, not a tab: a model row points at the
         // endpoint page and a provider row at the providers page, so the route
@@ -538,9 +564,11 @@
            register, a 390px viewport gets half of it, and the bottom inset
            keeps the iOS home indicator off the last control. -->
       <main
-        class="flex-1 overflow-y-auto custom-scrollbar px-4 py-4 sm:p-6 lg:p-10 pb-safe"
+        class="flex-1 overflow-y-auto custom-scrollbar px-4 py-4 sm:p-6 lg:p-10 pb-safe {activeTab === 'models'
+          ? 'flex flex-col overflow-hidden'
+          : ''}"
       >
-        <div class="max-w-7xl mx-auto">
+        <div class="mx-auto w-full {activeTab === 'console-log' || activeTab === 'terminal' ? '' : 'max-w-7xl'} {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
           {#if isLoading}
             <div class="flex flex-col items-center justify-center h-[70vh] gap-3 text-text-muted">
               <Loader2 class="w-7 h-7 animate-spin text-brand-500" />
@@ -549,9 +577,15 @@
           {:else}
             {#if activeTab === 'endpoint'}
               <EndpointView {apiKeys} {settings} onRefresh={loadData} navigate={(tab) => navigate(tab)} />
+            {:else if activeTab === 'playground'}
+              <PlaygroundView />
+            {:else if activeTab === 'chaos'}
+              <ChaosView />
             {:else if activeTab === 'connections'}
               <ConnectionsView
                 {connections}
+                onToggleConnection={connectionUpdates.toggle}
+                onSetConnectionsActive={connectionUpdates.setMany}
                 {providerNodes}
                 onRefresh={loadData}
                 bind:selectedProviderId
@@ -559,6 +593,8 @@
                 onBackToOverview={() => navigate('connections', false, null)}
                 onImport={() => (isImportOpen = true)}
               />
+            {:else if activeTab === 'models'}
+              <ModelsView onOpenProviders={() => navigate('connections')} />
             {:else if activeTab === 'combos'}
               <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
@@ -745,6 +781,8 @@
               {/if}
             {:else if activeTab === 'proxy-pools'}
               <ProxyPoolsView />
+            {:else if activeTab === 'model-breakers'}
+              <ModelBreakerView />
             {:else if activeTab === 'skills'}
               <SkillsView />
             {:else if activeTab === 'console-log' || activeTab === 'terminal'}

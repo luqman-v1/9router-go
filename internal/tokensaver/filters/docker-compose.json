@@ -1,0 +1,32 @@
+{
+  "id": "docker-compose",
+  "label": "Docker Compose",
+  "description": "Compress docker compose output while preserving container state, errors, and the running summary.",
+  "category": "containers",
+  "priority": 74,
+  "match": {
+    "outputTypes": ["docker-compose"],
+    "commands": ["^docker(?:-compose)?\\s+compose\\b"]
+  },
+  "rules": {
+    "stripAnsi": true,
+    "dropPatterns": ["^\\s*$", "^ Creating network", "^ Creating volume", "^ Network .*\\s+(Created|Recreated)\\s*$", "^ Volume .*\\s+(Created|Recreated)\\s*$"],
+    "collapsePatterns": [],
+    "deduplicate": true,
+    "maxLines": 80,
+    "headLines": 20,
+    "tailLines": 30
+  },
+  "preserve": {
+    "errorPatterns": ["ERROR", "error", "failed", "unhealthy", "Cannot start", "pull access denied", "exit code"],
+    "summaryPatterns": ["^ Container ", "[+] Running", "^\\s*Name: "]
+  },
+  "tests": [
+    {
+      "name": "up progress noise collapses, error and container states survive",
+      "command": "docker compose up -d",
+      "input": "Creating network app_default\nCreating volume app_data\n[+] Running 2/2\n Container app-web  Started\n Container app-db   Started\nERROR for app-db: driver failed programming external connectivity on the endpoint\n",
+      "expected": "[+] Running 2/2\n Container app-web  Started\n Container app-db   Started\nERROR for app-db: driver failed programming external connectivity on the endpoint\n"
+    }
+  ]
+}

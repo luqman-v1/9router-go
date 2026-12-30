@@ -2,16 +2,15 @@ package media
 
 import (
 	"bytes"
-	"encoding/base64"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
+	"9router/proxy/internal/codexplan"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
@@ -48,8 +47,6 @@ var codexToolImageModels = map[string]bool{
 	"gpt-image-2.6-sunburst": true,
 }
 
-// codexImageRequest is the OpenAI image shape a caller posts, plus the
-// reference images the Responses content array carries.
 type codexImageRequest struct {
 	Prompt       string   `json:"prompt"`
 	Model        string   `json:"model"`
@@ -64,6 +61,11 @@ type codexImageRequest struct {
 	// dropped: upstream answers with exactly one image regardless, and
 	// returning two would mean a second Responses round trip.
 	N int `json:"n"`
+	// OutputCompression is the native PNG/WebP compression level the caller
+	// asked for. Any explicit value is outside the native edit scope, which
+	// only accepts the upstream default, so such a request keeps the
+	// Responses path where its output controls are honoured.
+	OutputCompression int `json:"output_compression"`
 }
 
 // codexImageUsage is the recorded shape. Cached and reasoning tokens are
@@ -75,11 +77,13 @@ type codexImageUsage struct {
 	TotalTokens      int  `json:"total_tokens"`
 	CachedTokens     *int `json:"cached_tokens,omitempty"`
 	ReasoningTokens  *int `json:"reasoning_tokens,omitempty"`
+	// Reported is the upstream usage object exactly as it arrived. Clients get
+	// it back in the image response, so a member upstream added that this
+	// struct does not model still reaches them (upstream readImageUsage keeps
+	// `reported` for exactly this).
+	Reported map[string]any `json:"-"`
 }
 
-// handleCodexImage serves a Codex image generation request through the
-// Responses API, rotating accounts in the same shape as the Antigravity image
-// lane.
 func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	if handlerutil.GetServiceKind(r.Context()) == "" {
 		r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "image"))
@@ -101,7 +105,8 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 		model = strings.TrimPrefix(model, modelInfo.Provider+"/")
 		model = strings.TrimPrefix(model, "cx/")
 	}
-	cleanModel, responsesModel, toolModel := codexImageModels(model)
+	cleanModel, _, _ := codexImageModels(model)
+	scope := codexEditScopeFor(model, &req)
 
 	pinned := modelInfo.ConnectionID
 	if pinned == "" {
@@ -129,12 +134,12 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 		// account even with a paid one available. Skip them without locking:
 		// they stay usable for chat. Unknown plan is allowed so accounts
 		// without plan claims keep working (upstream b08f12d5).
-		if !usePinned && codexPlanType(connData) == "free" {
+		if !usePinned && codexplan.Type(chat.ExtractAPIKey(connData), connData.ProviderSpecificData) == "free" {
 			planSkipped = true
 			excludeIDs = append(excludeIDs, conn.ID)
 			continue
 		}
-		attemptErr := h.tryCodexImageConn(w, r, &req, cleanModel, responsesModel, toolModel, conn, connData)
+		attemptErr := h.tryCodexImageConn(w, r, &req, scope, cleanModel, conn, connData)
 		if attemptErr == nil {
 			return nil
 		}
@@ -146,173 +151,10 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// codexPlanType resolves the ChatGPT plan for a connection at request time:
-// token claims first (the stored chatgptPlanType is only written at OAuth or
-// import time and goes stale on plan changes), then the stored value. Mirrors
-// upstream resolveChatgptPlanType minus the id_token leg, which no Go
-// connection record carries.
-func codexPlanType(connData *chat.ConnectionData) string {
-	auth := decodeOpenAIAuthClaims(chat.ExtractAPIKey(connData))
-	if plan, ok := auth["chatgpt_plan_type"].(string); ok && plan != "" {
-		return plan
-	}
-	if connData != nil {
-		if plan, ok := connData.ProviderSpecificData["chatgptPlanType"].(string); ok && plan != "" {
-			return plan
-		}
-	}
-	return ""
-}
-
-// decodeOpenAIAuthClaims base64url-decodes a Codex token's JWT payload and
-// returns the namespaced ChatGPT auth claim block (empty map when the token
-// carries none). Signature verification is the token endpoint's job; these
-// claims are routing metadata read off TLS-delivered tokens, never an
-// authorization check.
-func decodeOpenAIAuthClaims(token string) map[string]any {
-	parts := strings.Split(strings.TrimSpace(token), ".")
-	if len(parts) < 2 || parts[1] == "" {
-		return nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return nil
-	}
-	claims := map[string]any{}
-	if err := json.Unmarshal(raw, &claims); err != nil {
-		return nil
-	}
-	auth, _ := claims["https://api.openai.com/auth"].(map[string]any)
-	if auth == nil {
-		return map[string]any{}
-	}
-	return auth
-}
-
 // codexImageModels splits the catalog id into the model that answers the
 // Responses call and the image-generation tool model it carries, mirroring
 // resolveCodexImageModels upstream.
-func codexImageModels(model string) (cleanModel, responsesModel, toolModel string) {
-	model = strings.TrimSpace(model)
-	if codexToolImageModels[model] {
-		return model, codexImagesMainModel, model
-	}
-	stripped := strings.TrimSuffix(model, codexImageModelSuffix)
-	return stripped, stripped, ""
-}
-
-// codexImageRefs normalizes the caller's reference images into data URLs or
-// remote URLs the Responses content array accepts.
-func codexImageRefs(req *codexImageRequest) []string {
-	refs := make([]string, 0, len(req.Images)+1)
-	for _, img := range req.Images {
-		if url := codexImageDataURL(img); url != "" {
-			refs = append(refs, url)
-		}
-	}
-	if single := codexImageDataURL(req.Image); single != "" {
-		refs = append(refs, single)
-	}
-	return refs
-}
-
-// codexImageDataURL passes an already-addressable input through untouched and
-// wraps a bare base64 payload, which is what the dashboard and most clients
-// post.
-func codexImageDataURL(input string) string {
-	input = strings.TrimSpace(input)
-	if input == "" {
-		return ""
-	}
-	if strings.HasPrefix(input, "data:image/") {
-		return input
-	}
-	if strings.HasPrefix(input, "http://") || strings.HasPrefix(input, "https://") {
-		return input
-	}
-	return "data:image/png;base64," + input
-}
-
-// codexImageContent builds the Responses message content: each reference is
-// bracketed by a text marker so the model can tell the images apart, then the
-// prompt.
-func codexImageContent(prompt string, refs []string, detail string) []any {
-	content := make([]any, 0, len(refs)*3+1)
-	for i, ref := range refs {
-		content = append(content,
-			map[string]any{"type": "input_text", "text": fmt.Sprintf("<image name=image%d>", i+1)},
-			map[string]any{"type": "input_image", "image_url": ref, "detail": detail},
-			map[string]any{"type": "input_text", "text": "</image>"},
-		)
-	}
-	return append(content, map[string]any{"type": "input_text", "text": prompt})
-}
-
-// codexImageBody assembles the Responses request upstream sends.
-func codexImageBody(req *codexImageRequest, responsesModel, toolModel string) ([]byte, error) {
-	detail := req.ImageDetail
-	if detail == "" {
-		detail = codexImageRefDetail
-	}
-	outputFormat := strings.ToLower(req.OutputFormat)
-	if outputFormat == "" {
-		outputFormat = "png"
-	}
-
-	imageTool := map[string]any{
-		"type":          "image_generation",
-		"output_format": outputFormat,
-	}
-	refs := codexImageRefs(req)
-	toolChoice := any("auto")
-	if toolModel != "" {
-		action := "generate"
-		if len(refs) > 0 {
-			action = "edit"
-		}
-		imageTool["action"] = action
-		imageTool["model"] = toolModel
-		toolChoice = map[string]any{"type": "image_generation"}
-	}
-	for key, value := range map[string]string{"size": req.Size, "quality": req.Quality, "background": req.Background} {
-		if value != "" {
-			imageTool[key] = value
-		}
-	}
-
-	payload := map[string]any{
-		"model":               responsesModel,
-		"instructions":        "",
-		"input":               []any{map[string]any{"type": "message", "role": "user", "content": codexImageContent(req.Prompt, refs, detail)}},
-		"tools":               []any{imageTool},
-		"tool_choice":         toolChoice,
-		"parallel_tool_calls": false,
-		"prompt_cache_key":    uuid.New().String(),
-		"stream":              true,
-		"store":               false,
-	}
-	if toolModel != "" {
-		// The tool path is the only one that has to be told to think, and the
-		// Responses lane rejects a null reasoning object.
-		payload["reasoning"] = map[string]any{"effort": "medium", "summary": "auto"}
-	}
-
-	out, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("marshal codex image body: %w", err)
-	}
-	return out, nil
-}
-
-// isCodexGpt6SolUnsupported reports whether an upstream 400 response indicates
-// that the ChatGPT account rejects gpt-6-sol. Upstream PR #5546.
-func isCodexGpt6SolUnsupported(body []byte) bool {
-	text := strings.ToLower(string(body))
-	return strings.Contains(text, "gpt-6-sol") && (strings.Contains(text, "not supported") || strings.Contains(text, "unsupported"))
-}
-
-// tryCodexImageConn performs one Codex image attempt and writes the response.
-func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request, req *codexImageRequest, cleanModel, responsesModel, toolModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
+func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request, req *codexImageRequest, scope codexEditScope, cleanModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
 		return fmt.Errorf("no API key found for codex connection %s", conn.ID)
@@ -333,20 +175,32 @@ func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request,
 	if targetURL == "" {
 		return fmt.Errorf("no Codex responses endpoint configured")
 	}
+	if scope.native {
+		// The native edit endpoint is the base's images/edits sibling, whether
+		// that base is a Responses endpoint, a bare host, or a gateway path.
+		targetURL = codexNativeEditURL(targetURL)
+	}
 
 	client, clientErr := h.ChatH.GetClientForConnection(connData)
 	if clientErr != nil {
 		return clientErr
 	}
+	// The client is the chat handler's shared one; guard its redirects so a
+	// 302 on this image call cannot walk into a private address.
+	client = guardMediaRedirects(client)
 
-	currentResponsesModel := responsesModel
+	if scope.native {
+		return h.tryCodexNativeEditConn(w, r, req, scope.model, targetURL, providerCfg, apiKey, client, cleanModel, conn, connData)
+	}
+
+	currentResponsesModel := scope.model
 	for {
-		payload, err := codexImageBody(req, currentResponsesModel, toolModel)
+		payload, err := codexImageBody(req, currentResponsesModel, codexImageToolModel(scope.model))
 		if err != nil {
 			return err
 		}
 
-		httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+		httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
 		if err != nil {
 			return fmt.Errorf("create codex image request: %w", err)
 		}
@@ -373,16 +227,61 @@ func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request,
 			return h.codexImageUpstreamError(r, resp.StatusCode, respBody, conn, cleanModel)
 		}
 
-		image, usage := parseCodexImageStream(resp.Body)
+		image, usage, streamErr := parseCodexImageStream(resp.Body)
 		_ = resp.Body.Close()
 		if image == "" {
+			if streamErr != "" {
+				return fmt.Errorf("codex image generation failed: %s", streamErr)
+			}
 			return fmt.Errorf("codex did not return an image: the account may not be entitled (paid ChatGPT plan required)")
 		}
 
 		h.recordCodexImageUsage(usage, cleanModel, conn, connData)
 		h.finishCodexImageConn(conn, cleanModel)
-		return writeCodexImageJSON(w, image)
+		return writeCodexImageJSON(w, image, usage)
 	}
+}
+
+func codexImageToolModel(model string) string {
+	_, _, toolModel := codexImageModels(model)
+	return toolModel
+}
+
+func (h *MediaHandler) tryCodexNativeEditConn(w http.ResponseWriter, r *http.Request, req *codexImageRequest, model, targetURL string, providerCfg *providers.ProviderConfig, apiKey string, client *http.Client, cleanModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
+	payload, err := codexNativeEditBody(model, req)
+	if err != nil {
+		return err
+	}
+
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("create codex image request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	for k, v := range providerCfg.StaticHeaders {
+		httpReq.Header.Set(k, v)
+	}
+	handlerutil.SetAuthHeader(httpReq, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
+
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("codex image request failed: %w", err)
+	}
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return h.codexImageUpstreamError(r, resp.StatusCode, respBody, conn, cleanModel)
+	}
+
+	image, err := codexNativeEditJSON(respBody)
+	if err != nil {
+		return err
+	}
+	nativeUsage := codexNativeUsage(respBody)
+	h.recordCodexImageUsage(nativeUsage, cleanModel, conn, connData)
+	h.finishCodexImageConn(conn, cleanModel)
+	return writeCodexImageJSON(w, image, nativeUsage)
 }
 
 // codexImageUpstreamError classifies a failed upstream response and locks the
@@ -395,16 +294,14 @@ func (h *MediaHandler) codexImageUpstreamError(r *http.Request, status int, body
 	}
 	log.Warn("media", "codex image error", "status", status, "body", text)
 	if h.Repo != nil && conn != nil && !handlerutil.IsProbeContext(r.Context()) {
-		if classification := providers.ClassifyError(status, text, 0); classification.ShouldFallback {
+		if classification := providers.ClassifyError(status, text, 0, body); classification.ShouldFallback {
 			cooldownSec := max(classification.CooldownMs/1000, 1)
-			_ = h.Repo.LockConnectionModel(conn.ID, cleanModel, cooldownSec, classification.NewBackoffLevel)
+			_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, cleanModel, cooldownSec, classification.NewBackoffLevel)
 		}
 	}
 	return fmt.Errorf("codex image failed with status %d: %s", status, text)
 }
 
-// finishCodexImageConn marks the account used and records the recent request
-// the dashboard shows.
 func (h *MediaHandler) finishCodexImageConn(conn *models.ProviderConnection, cleanModel string) {
 	if h.Repo != nil && conn != nil {
 		h.Repo.UpdateConnectionLastUsed(conn.ID)
@@ -413,15 +310,18 @@ func (h *MediaHandler) finishCodexImageConn(conn *models.ProviderConnection, cle
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Model:     cleanModel,
 		Provider:  "codex",
+		Endpoint:  "/v1/images/generations",
 		Status:    "ok",
 	}, h.Repo)
 }
 
-// recordCodexImageUsage writes the token row the upstream reported. An image
-// turn with no usage is recorded as nothing at all rather than as zeros: a zero
-// row is indistinguishable from a turn that was never billed.
+// recordCodexImageUsage writes the token row the upstream reported. A
+// completed image request is billable and countable even when the upstream
+// reported no token counts (upstream decolua/9router@d7e1bdabb): with no
+// usage object the zero row is written with status success instead of
+// dropping the request from usage entirely.
 func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) {
-	if usage == nil || h.Repo == nil {
+	if h.Repo == nil {
 		return
 	}
 	connID := ""
@@ -432,6 +332,15 @@ func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel 
 	if connData != nil {
 		connKey = chat.ExtractAPIKey(connData)
 	}
+	meta := fmt.Sprintf(`{"provider":"codex","model":"%s","connectionId":"%s"}`, cleanModel, connID)
+	if usage == nil {
+		tokens := `{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0,"cached_tokens":0,"reasoning_tokens":0}`
+		if err := h.Repo.InsertUsageHistory("codex", cleanModel, connID, maskMediaAPIKey(connKey), "/v1/images/generations",
+			0, 0, 0, "success", 0, meta, tokens); err != nil {
+			log.Error("media", "codex image usage insert failed", "error", err)
+		}
+		return
+	}
 	cached := 0
 	if usage.CachedTokens != nil {
 		cached = *usage.CachedTokens
@@ -440,7 +349,6 @@ func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel 
 	if usage.ReasoningTokens != nil {
 		reasoning = *usage.ReasoningTokens
 	}
-	meta := fmt.Sprintf(`{"provider":"codex","model":"%s","connectionId":"%s"}`, cleanModel, connID)
 	tokens := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"reasoning_tokens":%d}`,
 		usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens, cached, reasoning)
 	if err := h.Repo.InsertUsageHistory("codex", cleanModel, connID, maskMediaAPIKey(connKey), "/v1/images/generations",
@@ -449,8 +357,6 @@ func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel 
 	}
 }
 
-// maskMediaAPIKey hides everything but the tail of a key before it reaches the
-// usage table.
 func maskMediaAPIKey(key string) string {
 	if len(key) <= 8 {
 		return key
@@ -458,11 +364,34 @@ func maskMediaAPIKey(key string) string {
 	return strings.Repeat("*", len(key)-4) + key[len(key)-4:]
 }
 
-// writeCodexImageJSON answers a collecting caller in the OpenAI image shape.
-func writeCodexImageJSON(w http.ResponseWriter, imageB64 string) error {
+// writeCodexImageJSON answers a collecting caller in the OpenAI image shape,
+// carrying the usage the upstream reported: an `usage` member mirroring the
+// upstream object, and the X-Usage-* headers plus Access-Control-Expose-Headers
+// so a browser client can read them (upstream decolua/9router#c430752d). No
+// usage means neither appears, so the response stays byte-identical to the old
+// shape for a turn the upstream never billed.
+func writeCodexImageJSON(w http.ResponseWriter, imageB64 string, usage *codexImageUsage) error {
 	payload := map[string]any{
 		"created": time.Now().Unix(),
 		"data":    []any{map[string]any{"b64_json": imageB64}},
+	}
+	if usage != nil {
+		if len(usage.Reported) > 0 {
+			payload["usage"] = usage.Reported
+		} else {
+			payload["usage"] = usage
+		}
+		headers := map[string]string{
+			"X-Usage-Prompt-Tokens":     strconv.Itoa(usage.PromptTokens),
+			"X-Usage-Completion-Tokens": strconv.Itoa(usage.CompletionTokens),
+			"X-Usage-Total-Tokens":      strconv.Itoa(usage.TotalTokens),
+		}
+		exposed := make([]string, 0, len(headers))
+		for _, name := range []string{"X-Usage-Prompt-Tokens", "X-Usage-Completion-Tokens", "X-Usage-Total-Tokens"} {
+			w.Header().Set(name, headers[name])
+			exposed = append(exposed, name)
+		}
+		w.Header().Set("Access-Control-Expose-Headers", strings.Join(exposed, ", "))
 	}
 	out, err := json.Marshal(payload)
 	if err != nil {

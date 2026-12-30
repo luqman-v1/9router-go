@@ -99,9 +99,6 @@ func TestSetupRoutes_ReturnsTheEngineHandler(t *testing.T) {
 	}
 }
 
-// seedSemanticCacheRow exists so a future fixture can reproduce the on-disk
-// state a running engine leaves behind. Kept out of the assertions above: two
-// instances hydrate identically, so a seeded row cannot distinguish them.
 func seedSemanticCacheRow(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS semanticCacheEntries (

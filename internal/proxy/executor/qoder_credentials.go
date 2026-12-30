@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/providers"
 )
 
 // Qoder credential helpers — port of open-sse/shared/qoder/cosy.js
@@ -26,16 +28,10 @@ import (
 // the exchange, two transports.
 type QoderDoer func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error)
 
-// qoderCredentialTimeout bounds one credential exchange when no doer supplies
-// its own deadline.
 const qoderCredentialTimeout = 20 * time.Second
 
-// qoderProbeUserAgent is what the official CLI announces. Qoder's WAF answers a
-// default Go User-Agent with a bare 403.
-const qoderProbeUserAgent = "qodercli/1.0.0"
+func qoderProbeUserAgent() string { return providers.QoderUserAgent() }
 
-// qoderUserInfoResponse is the subset of /api/v1/userinfo that matters here.
-// Qoder has shipped more than one spelling of the id field.
 type qoderUserInfoResponse struct {
 	ID        string `json:"id"`
 	UserID    string `json:"userId"`
@@ -52,8 +48,8 @@ func ExchangeQoderJobToken(ctx context.Context, do QoderDoer, exchangeURL, pat s
 	status, body, err := do(ctx, "POST", exchangeURL, map[string]string{
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
-		"User-Agent":      qoderProbeUserAgent,
-		"Cosy-Version":    "1.0.0",
+		"User-Agent":      qoderProbeUserAgent(),
+		"Cosy-Version":    providers.QoderCLIVersion(),
 		"Cosy-ClientType": "5",
 	}, payload)
 	if err != nil {
@@ -81,7 +77,7 @@ func FetchQoderUserID(ctx context.Context, do QoderDoer, userinfoURL, jobToken s
 	status, body, err := do(ctx, "GET", userinfoURL, map[string]string{
 		"Authorization": "Bearer " + jobToken,
 		"Accept":        "application/json",
-		"User-Agent":    qoderProbeUserAgent,
+		"User-Agent":    qoderProbeUserAgent(),
 	}, nil)
 	if err != nil || status < 200 || status >= 300 {
 		return ""

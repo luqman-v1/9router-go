@@ -1,0 +1,31 @@
+{
+  "id": "test-coverage",
+  "label": "Test coverage",
+  "description": "Collapse file rows at or above the coverage threshold in pytest-cov and jest/vitest/go coverage reports (Go stage); the header, under-threshold rows and the TOTAL row stay verbatim. Tables with fewer than 30 file rows pass through untouched.",
+  "category": "test",
+  "priority": 89,
+  "match": {
+    "outputTypes": [
+      "test-coverage"
+    ],
+    "commands": [
+      "pytest.*--cov",
+      "go test.*-cover",
+      "(?:jest|vitest|npm\\s+(?:run\\s+)?test).*--coverage"
+    ],
+    "patterns": []
+  },
+  "rules": {
+    "deduplicate": false,
+    "maxLines": 500
+  },
+  "preserve": {},
+  "tests": [
+    {
+      "name": "covered rows collapse, under-threshold rows and TOTAL stay",
+      "command": "pytest --cov=src",
+      "input": "---------- coverage: platform linux, python 3.12 ----------\nName                          Stmts   Miss  Cover   Missing\n-----------------------------------------------------------\nsrc/pkg/mod_000.py               42      0   100%\nsrc/pkg/mod_001.py               42      0   100%\nsrc/pkg/mod_002.py               42      0   100%\nsrc/pkg/mod_003.py               42      0   100%\nsrc/pkg/mod_004.py               42      0   100%\nsrc/pkg/mod_005.py               42      0   100%\nsrc/pkg/mod_006.py               42      0   100%\nsrc/pkg/mod_007.py               42      0   100%\nsrc/pkg/mod_008.py               42      0   100%\nsrc/pkg/mod_009.py               42      0   100%\nsrc/pkg/mod_010.py               42      0   100%\nsrc/pkg/mod_011.py               42      0   100%\nsrc/pkg/mod_012.py               42      0   100%\nsrc/pkg/mod_013.py               42      0   100%\nsrc/pkg/mod_014.py               42      0   100%\nsrc/pkg/mod_015.py               42      0   100%\nsrc/pkg/mod_016.py               42      0   100%\nsrc/pkg/mod_017.py               42      0   100%\nsrc/pkg/mod_018.py               42      0   100%\nsrc/pkg/mod_019.py               42      0   100%\nsrc/pkg/mod_020.py               42      0   100%\nsrc/pkg/mod_021.py               42      0   100%\nsrc/pkg/mod_022.py               42      0   100%\nsrc/pkg/mod_023.py               42      0   100%\nsrc/pkg/mod_024.py               42      0   100%\nsrc/pkg/mod_025.py               42      0   100%\nsrc/pkg/mod_026.py               42      0   100%\nsrc/pkg/mod_027.py               42      0   100%\nsrc/pkg/mod_028.py               42      0   100%\nsrc/pkg/mod_029.py               42      0   100%\nsrc/pkg/mod_030.py               42      0   100%\nsrc/pkg/mod_031.py               42      0   100%\nsrc/pkg/weak_000.py              40     12    70%   8-14, 33-40\nsrc/pkg/weak_001.py              40     12    70%   8-14, 33-40\nTOTAL                          1412     24    98%",
+      "expected": "---------- coverage: platform linux, python 3.12 ----------\nName                          Stmts   Miss  Cover   Missing\n-----------------------------------------------------------\nsrc/pkg/mod_000.py               42      0   100%\n... (32 files ≥ 90% elided)\nsrc/pkg/weak_000.py              40     12    70%   8-14, 33-40\nsrc/pkg/weak_001.py              40     12    70%   8-14, 33-40\nTOTAL                          1412     24    98%"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ package providers
 // HTTP 426 once cli-chat-proxy required 1.0.13.
 const (
 	// CodexCLIVersion is the codex CLI identity OpenAI's backend sees.
-	CodexCLIVersion = "0.167.1"
+	CodexCLIVersion = "0.180.0"
 	// CodexCLIUserAgent is the User-Agent header the codex backend expects.
 	CodexCLIUserAgent = "codex_cli_rs/" + CodexCLIVersion
 	// CodexCLIVersionHeader carries the same value in the `version` header,
@@ -45,7 +45,7 @@ const (
 	// fresh live capture. os_type/arch stay pinned to windows/amd64 on purpose so
 	// every pooled account presents one identical fingerprint.
 	AntigravityCLIVersion   = "1.5.9"
-	AntigravityIDEVersion   = "2.24.0"
+	AntigravityIDEVersion   = "2.33.0"
 	AntigravityCLIUserAgent = "antigravity/cli/" + AntigravityCLIVersion + " (aidev_client; os_type=windows; arch=amd64; cl=1021519450; auth_method=consumer)"
 	AntigravityIDEUserAgent = AntigravityCLIUserAgent
 )

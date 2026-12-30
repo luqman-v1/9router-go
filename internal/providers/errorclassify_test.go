@@ -35,19 +35,26 @@ func TestClassifyError_CreditExhaustionParksForAnHour(t *testing.T) {
 	// instead of the 2-second backoff floor. Retrying a zero balance every
 	// two seconds burns a guaranteed-failed upstream call and makes the
 	// dashboard show a false recovery.
-	for _, text := range []string{
-		"Insufficient credits to complete this request",
-		"Your credit balance is too low to access the API",
+	//
+	// The upstream carries the verdict in its structured code as well as in
+	// the prose, and that is what a 400 is judged on: see
+	// TestClassifyError_400CreditsNeedStructuredCode.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"insufficient credits", `{"error":{"code":"insufficient_quota","message":"Insufficient credits to complete this request"}}`},
+		{"credit balance too low", `{"error":{"code":"credit_balance_too_low","message":"Your credit balance is too low to access the API"}}`},
 	} {
-		cls := ClassifyError(http.StatusBadRequest, text, 0)
+		cls := ClassifyError(http.StatusBadRequest, tc.body, 0, []byte(tc.body))
 		if !cls.ShouldFallback {
-			t.Errorf("expected fallback for %q, got %+v", text, cls)
+			t.Errorf("expected fallback for %s, got %+v", tc.name, cls)
 		}
 		if cls.NewBackoffLevel != 0 {
-			t.Errorf("expected backoff level unchanged for %q, got %d", text, cls.NewBackoffLevel)
+			t.Errorf("expected backoff level unchanged for %s, got %d", tc.name, cls.NewBackoffLevel)
 		}
 		if cls.CooldownMs != QuotaExhaustedCooldownMs {
-			t.Errorf("expected %dms cooldown for %q, got %d", QuotaExhaustedCooldownMs, text, cls.CooldownMs)
+			t.Errorf("expected %dms cooldown for %s, got %d", QuotaExhaustedCooldownMs, tc.name, cls.CooldownMs)
 		}
 	}
 	// A 400 that carries no account fault still says nothing about the credential.
@@ -158,5 +165,46 @@ func TestClassifyError_AntigravityTOSBan(t *testing.T) {
 	}
 	if LooksLikePermanentFailure("rate limit") {
 		t.Error("expected throttle to not classify as permanent failure")
+	}
+}
+
+// The `rate_limit_exceeded` code is free-pi's hourly cap wording, not a
+// verdict every provider shares. With the rule unscoped, Kiro's CreateResponse
+// 429 ("Too many requests... rate_limit_exceeded") matched it first and got a
+// flat 5s with no backoff level, so the account was re-dialled forever.
+// Upstream decolua has no such text rule: every other provider must keep
+// its growing exponential backoff.
+func TestClassifyError_RateLimitExceededOnlyScopesFreePi(t *testing.T) {
+	const text = "Too many requests, please wait before trying again. rate_limit_exceeded"
+
+	tests := []struct {
+		name        string
+		provider    string
+		wantCool    int
+		wantBackoff bool
+	}{
+		{name: "free-pi keeps the hourly short lock", provider: "free-pi", wantCool: cooldownShort},
+		{name: "kiro keeps exponential backoff", provider: "kiro", wantCool: GetQuotaCooldown(1), wantBackoff: true},
+		{name: "unspecified provider keeps exponential backoff", provider: "", wantCool: GetQuotaCooldown(1), wantBackoff: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ClassifyErrorForProvider(http.StatusTooManyRequests, text, 0, tt.provider)
+			if got.CooldownMs != tt.wantCool {
+				t.Errorf("CooldownMs = %d, want %d", got.CooldownMs, tt.wantCool)
+			}
+			if gotBackoff := got.NewBackoffLevel > 0; gotBackoff != tt.wantBackoff {
+				t.Errorf("backoff = %v, want %v", gotBackoff, tt.wantBackoff)
+			}
+		})
+	}
+
+	// A backoff rule advances the level before computing the cooldown: the
+	// 3rd consecutive 429 is level 3's 16s, and the cap is reached at level 15.
+	for level, want := range map[int]int{1: 4000, 2: 8000, 3: 16000, 14: 5 * 60 * 1000} {
+		got := ClassifyErrorForProvider(http.StatusTooManyRequests, text, level, "kiro")
+		if got.CooldownMs != want {
+			t.Errorf("level %d cooldown = %d, want %d", level, got.CooldownMs, want)
+		}
 	}
 }

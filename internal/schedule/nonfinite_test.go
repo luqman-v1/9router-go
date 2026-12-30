@@ -62,8 +62,6 @@ func TestNormalizeRejectsNonFiniteNumbers(t *testing.T) {
 	}
 }
 
-// math_NaN is the float64 NaN literal, spelled through a helper so the case
-// table above reads as data rather than as an expression.
 func math_NaN() float64 {
 	zero := 0.0
 	return zero / zero

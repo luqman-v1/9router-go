@@ -30,12 +30,22 @@ POST /messages/count_tokens     Claude token counting
 POST /responses                 Responses API
 POST /responses/compact         Compact a Responses conversation
 POST /api/chat                  Ollama-compatible chat
+GET  /v1beta/models             Gemini-native model list
+POST /v1beta/models/{model}     Gemini-native GenerateContent
 GET  /v1/models                 Model catalog
 GET  /v1/models/{id}            One model's detail
 GET  /v1/models/{kind}          Models by kind (llm, embedding, image, tts, stt, video)
 GET  /api/models/catalog-sync   Catalog sync status
 POST /api/models/catalog-sync   Trigger a catalog sync
 ```
+
+`/v1/models/image` lists each provider's actual image models as
+`{provider}/{model}` — that is the string `POST /v1/images/generations` resolves.
+A bare provider id is not addressable (`400 could not resolve model: xai`), so a
+listing of bare ids could not be fed back into the endpoint it advertised. A
+provider that declares an image endpoint but ships no recognisable image entry
+still gets one addressable model id rather than nothing. The other kinds
+(`tts`, `stt`, `embedding`, `systemone`, `web`) keep their provider-level shape.
 
 ## Media
 
@@ -47,6 +57,7 @@ POST /audio/speech               Text to speech
 POST /audio/music                Music generation
 POST /audio/sound-generation     Sound effect generation
 POST /audio/transcriptions       Speech to text
+POST /audio/translations        Speech translation (also `/v1/audio/translations`)
 GET  /audio/voices               Available voices
 GET  /api/media-providers/tts/voices            TTS voices
 GET  /api/media-providers/tts/{provider}/voices  Voices for one TTS provider
@@ -59,6 +70,18 @@ POST /scrape                     Page scraping
 POST /web/fetch                  Fetch a URL
 POST /systemone                  System One
 ```
+Audio translation resolves `whisper-1` when the client sends no model, and
+shares combo fallback and the generic URL builder with the other media
+endpoints. It is deliberately **not** wired into the Antigravity and ElevenLabs
+STT lanes: those post to vendor transcription endpoints (`/v1/speech-to-text`,
+Gemini `generateContent`) that transcribe rather than translate, and extending
+them needs a per-vendor translate parameter (Deepgram's `translate=true`).
+
+`POST /embeddings` forwards the client's `encoding_format` and `dimensions`
+untouched. That matters for clients that ask for `base64`: dropping the field
+would return float arrays to a caller parsing base64. NVIDIA's asymmetric
+embedding models additionally get the `input_type` hint they require —
+symmetric models (`nvclip`) and non-NVIDIA providers are left alone.
 
 ## Batching
 
@@ -130,6 +153,7 @@ DELETE /api/keys/{id}
 PUT    /api/keys/{id}/toggle
 POST   /api/keys/{id}/rotate
 POST   /api/keys/{id}/reset-quota
+GET    /api/keys/{id}/budget          Per-period spend for one key
 GET    /api/keys/{id}/models          Per-key model allowlist
 PUT    /api/keys/{id}/models
 
@@ -193,6 +217,16 @@ POST /api/usage/{connectionId}/glm-reset-cards
 GET /api/analytics/compression                      Token-saver analytics
 ```
 
+`GET /api/usage/{connectionId}` answers from the header-quota cache first when
+the upstream reported its quota on a forwarded response (issue #2137): the
+response carries `"source": "response-headers"` and a `daily` quota row built
+from `x-quota-*`-style headers. Providers opt in through their registry preset
+(`megaseek` ships one) or a per-connection
+`providerSpecificData.quotaHeaders` override, e.g.
+`{"quotaHeaders": {"limit": "x-quota-limit", "used": "x-quota-used", "reset": "x-quota-reset"}}`.
+When no fresh reading exists, the route falls back to the live per-provider
+usage fetchers exactly as before.
+
 ### Cache
 
 ```text
@@ -200,6 +234,7 @@ GET    /api/cache
 DELETE /api/cache
 GET    /api/cache/entries
 DELETE /api/cache/entries
+POST   /api/cache/semantic/invalidate   Drop the semantic cache by filter
 ```
 
 ### Settings and maintenance
@@ -289,6 +324,73 @@ GET    /headroom/proxy
 ```
 
 The same set is also mounted under `/api/headroom/…`.
+
+### MCP
+
+```text
+POST /mcp
+```
+
+`/mcp` is a Model Context Protocol server — JSON-RPC 2.0 over HTTP — that any
+MCP-capable host can drive: Cursor, Claude Desktop, or an agent's own MCP client.
+It needs no external process and no headroom proxy running, because the
+compression engine it exposes is in-process; the endpoint answers while the
+Headroom proxy above is stopped. A GET is `405` — the endpoint is POST-only.
+
+Two things are exposed. First the compression engine's own tools:
+
+| Tool | Does |
+|---|---|
+| `headroom_compress` | Folds repetitive tool output in a message list and returns the compressed messages plus token accounting. Fail-open: a list with nothing to compress answers `compressed: false` and comes back untouched |
+| `headroom_stats` | The process-lifetime counters — compressions and tokens saved |
+
+Then read-only introspection of the gateway, so an MCP client can answer "what is
+this install doing" without a dashboard session:
+
+| Tool | Does |
+|---|---|
+| `gateway_list_combos` | Every combo's name, strategy and member models. An empty list means no combo is configured |
+| `gateway_list_providers` | Connected providers as `{provider, active: true}` |
+| `gateway_usage_summary` | Requests, errors, prompt/completion tokens, cost and last-used per provider. Optional `since` takes an ISO-8601 date or datetime and defaults to 24 hours ago; it is normalized to UTC first, because usage timestamps are stored as UTC text and a local-offset cutoff would compare lexicographically and drop every row |
+| `gateway_health` | Status, uptime, connected-provider and combo counts, compression counters |
+
+The four `gateway_*` tools are read-only by design — an MCP client cannot mutate
+gateway state. `headroom://stats` is published as a resource mirroring
+`headroom_stats`. The server answers `initialize`, `tools/list`, `tools/call` and
+`resources/read`, reports protocol version `2024-11-05`, and returns a JSON-RPC
+error for anything else: an unknown method is `-32601 method not found` rather
+than a failed request. stdio and SSE transports are out of scope, so a host needs
+its HTTP (or "streamable HTTP") transport.
+
+Authentication is the gateway's own client API key, in the two header forms the
+proxy routes use — `Authorization: Bearer sk-…` or `X-API-Key: sk-…`. The `?key=`
+query form is accepted for `/stream` paths only, so a key in the URL here answers
+`401`. Inspecting the surface is one request:
+
+```bash
+curl http://localhost:20130/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer sk-your-api-key' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+Point a host at that URL. Most clients configure servers in an `mcpServers` block:
+
+```json
+{
+  "mcpServers": {
+    "9router-go": {
+      "url": "http://localhost:20130/mcp",
+      "headers": { "Authorization": "Bearer sk-your-api-key" }
+    }
+  }
+}
+```
+
+This is the inbound direction. Outbound, a turn on a CLI-backed ACP lane —
+Antigravity (`agy-acp`) or OpenCode (`opencode-acp`) — opens its own MCP
+server on an ephemeral loopback port so the CLI can discover the client's tools
+for that turn; it is internal to the session and closed when the turn ends.
 
 ## Finding an endpoint
 

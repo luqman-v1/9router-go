@@ -12,20 +12,13 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// checksumsAssetName is the manifest release.yml publishes next to every
-// binary asset; nothing else in the Go code used to read it.
 const checksumsAssetName = "SHA256SUMS.txt"
 
-// releaseAsset mirrors the subset of the GitHub release asset payload the
-// updater needs. A named type keeps the JSON and the selection helpers on one
-// shape instead of an anonymous struct repeated at every call site.
 type releaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
-// findReleaseAssetURL returns the download URL of the named asset, or "" when
-// the release does not carry it.
 func findReleaseAssetURL(assets []releaseAsset, name string) string {
 	for _, asset := range assets {
 		if strings.EqualFold(asset.Name, name) {
@@ -35,7 +28,6 @@ func findReleaseAssetURL(assets []releaseAsset, name string) string {
 	return ""
 }
 
-// assetFileName derives the checksum-file entry name from a download URL.
 func assetFileName(downloadURL string) string {
 	path := downloadURL
 	if idx := strings.IndexAny(path, "?#"); idx != -1 {
@@ -51,9 +43,6 @@ func assetFileName(downloadURL string) string {
 	return path
 }
 
-// parseChecksumLine reads one `sha256sum` output line. The digest is followed
-// by whitespace and a filename; a "*" marks binary mode, which is why the
-// separator cannot simply be trimmed off.
 func parseChecksumLine(line string) (digest, name string) {
 	fields := strings.Fields(line)
 	if len(fields) != 2 {
@@ -79,8 +68,6 @@ func isSHA256Hex(s string) bool {
 	return true
 }
 
-// lookupAssetSHA256 fetches the release checksum manifest and returns the
-// digest recorded for downloadURL.
 func lookupAssetSHA256(ctx context.Context, assets []releaseAsset, downloadURL string) (string, error) {
 	manifestURL := findReleaseAssetURL(assets, checksumsAssetName)
 	if manifestURL == "" {
@@ -138,9 +125,6 @@ func fetchChecksumManifest(ctx context.Context, manifestURL string) ([]byte, err
 	return body, nil
 }
 
-// logChecksumLookupFailure records why the checksum is missing. The check itself
-// still succeeds: the user must see that an update exists and be able to read
-// the notes even when the release ships no digest for their platform.
 func logChecksumLookupFailure(release string, err error) {
 	log.Warn("updater", "release checksum unavailable — update cannot be installed automatically",
 		"latest", release, "error", err)

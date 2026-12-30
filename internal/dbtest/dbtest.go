@@ -112,5 +112,11 @@ func CreateTables(database *sql.DB) error {
 	if err := db.EnsureLedgerTables(database); err != nil {
 		return fmt.Errorf("create ledger tables: %w", err)
 	}
+	// The agent-session aggregate (#2710) is part of the usage write path now:
+	// every logUsage-driven fixture needs the table or the bundle's
+	// transaction refuses the usage row with it.
+	if err := db.EnsureAgentSessionTables(database); err != nil {
+		return fmt.Errorf("create agent session tables: %w", err)
+	}
 	return db.EnsureAdditiveColumns(database)
 }

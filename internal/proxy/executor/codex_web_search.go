@@ -11,19 +11,12 @@ import (
 // Responses with its tools lifted back to the top level, exactly as upstream
 // does when it drops the `x-openai-internal-codex-responses-lite` header.
 
-// codexWebSearchToolType is OpenAI's hosted search tool. Lite cannot execute
-// it — a search call never comes back from the Lite transport — so a request
-// carrying it has to travel on regular Responses instead.
 const codexWebSearchToolType = "web_search"
 
-// codexAutoWebSearchFlag is the marker a caller sets to have hosted search
-// registered for it. It is consumed here and never forwarded.
 const codexAutoWebSearchFlag = "_autoCodexWebSearch"
 
-// codexAdditionalToolsType is the Lite input prefix item that carries tools.
 const codexAdditionalToolsType = "additional_tools"
 
-// hasHostedWebSearch reports whether a tool list asks for hosted search.
 func hasHostedWebSearch(items []any) bool {
 	for _, item := range items {
 		m, isMap := item.(map[string]any)
@@ -37,8 +30,6 @@ func hasHostedWebSearch(items []any) bool {
 	return false
 }
 
-// toolListWebSearch reports whether whatever sits under key is a tool list that
-// asks for hosted search. A value of another shape answers false.
 func toolListWebSearch(key any) bool {
 	items, ok := responseInputItems(key)
 	return ok && hasHostedWebSearch(items)
@@ -62,12 +53,6 @@ func codexToolKey(tool any) string {
 	return kind + ":" + name
 }
 
-// registerCodexHostedWebSearch consumes the auto-injection marker and appends
-// hosted search when the caller did not already list it. It reports whether a
-// tool was appended — either answer leaves the marker deleted, because it is
-// ours and the Codex backend would reject the unknown field.
-//
-// This runs only on the Codex execution path.
 func registerCodexHostedWebSearch(req map[string]any) bool {
 	flag, _ := req[codexAutoWebSearchFlag].(bool)
 	delete(req, codexAutoWebSearchFlag)
@@ -125,10 +110,6 @@ func liftCodexHostedWebSearch(req map[string]any) bool {
 	return true
 }
 
-// splitCodexLitePrefix separates the input into the tool lists its
-// additional_tools items carry and the items that survive once those prefixes
-// are gone. Both slices alias the caller's items: a prefix the caller supplied
-// is forwarded exactly as it arrived.
 func splitCodexLitePrefix(input []any) (prefix [][]any, rest []any) {
 	rest = make([]any, 0, len(input))
 	for _, item := range input {
@@ -148,8 +129,6 @@ func splitCodexLitePrefix(input []any) (prefix [][]any, rest []any) {
 	return prefix, rest
 }
 
-// prefixedWebSearch reports whether any Lite prefix item asks for hosted
-// search — the one place a tool can be registered and never run.
 func prefixedWebSearch(prefix [][]any) bool {
 	for _, tools := range prefix {
 		if hasHostedWebSearch(tools) {
@@ -159,8 +138,6 @@ func prefixedWebSearch(prefix [][]any) bool {
 	return false
 }
 
-// dropCodexLitePrefix returns the input without its additional_tools items. It
-// answers the original slice when there was no prefix to drop.
 func dropCodexLitePrefix(input []any) []any {
 	_, rest := splitCodexLitePrefix(input)
 	if len(rest) == len(input) {
@@ -169,14 +146,8 @@ func dropCodexLitePrefix(input []any) []any {
 	return rest
 }
 
-// codexClaudeWebSearchTool is Claude Code's hosted web search tool name. The
-// Codex backend speaks native web_search, so this declaration has to be
-// translated before the body reaches it.
 const codexClaudeWebSearchTool = "web_search_20250305"
 
-// translateCodexClaudeWebSearch converts Claude Code's web_search_20250305
-// function tool declarations into Codex-native web_search tool declarations.
-// It reports whether any tool was translated.
 func translateCodexClaudeWebSearch(req map[string]any) bool {
 	tools, ok := responseInputItems(req["tools"])
 	if !ok || len(tools) == 0 {
@@ -204,9 +175,6 @@ func translateCodexClaudeWebSearch(req map[string]any) bool {
 	return changed
 }
 
-// translateCodexClaudeWebSearchChoice converts a forced tool choice that names
-// web_search_20250305 into Codex-native web_search choice. A plain string
-// choice ("required", "auto", "none") is left alone.
 func translateCodexClaudeWebSearchChoice(req map[string]any) bool {
 	tc, ok := req["tool_choice"]
 	if !ok {
@@ -230,9 +198,6 @@ func translateCodexClaudeWebSearchChoice(req map[string]any) bool {
 	return true
 }
 
-// formatWebSearchResults renders one Codex web search call's results as text
-// with source citations, so a Claude Code client can read them as search
-// blocks.
 func formatWebSearchResults(results any) string {
 	items, ok := results.([]any)
 	if !ok || len(items) == 0 {

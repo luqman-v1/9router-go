@@ -9,9 +9,6 @@ const (
 	KiroDefaultProfileARNSocial    = "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK"
 )
 
-// kiroAccountBoundAuth lists auth methods whose profile is tied to one account
-// or token. The shared default ARN belongs to another account for these and
-// makes CodeWhisperer answer 403, so they never fall back to it.
 var kiroAccountBoundAuth = map[string]bool{
 	"api_key":      true,
 	"idc":          true,
@@ -40,6 +37,32 @@ func KiroDefaultProfileARN(authMethod string) string {
 		return KiroDefaultProfileARNSocial
 	}
 	return KiroDefaultProfileARNBuilderID
+}
+
+// KiroTokenType mirrors upstream buildHeaders: API-key connections announce
+// TokenType=API_KEY, enterprise IdP tokens EXTERNAL_IDP, everything else sends
+// no TokenType at all. The chat and usage paths already send it; the live
+// catalog refresh did not, so an API-key credential got 400 Invalid
+// profileArn and silently fell back to the static catalog.
+func KiroTokenType(authMethod string) string {
+	switch authMethod {
+	case "api_key":
+		return "API_KEY"
+	case "external_idp":
+		return "EXTERNAL_IDP"
+	default:
+		return ""
+	}
+}
+
+// KiroSendsProfileArn reports whether a request may send the stored
+// profileArn for this auth method. An account-bound credential (API key, IdP,
+// external IdP) carries an ARN that belongs to another account:
+// CodeWhisperer answers 400 Invalid profileArn, which is what made the live
+// catalog refresh silently fall back to the static registry
+// (upstream decolua/9router#ba2bbd68).
+func KiroSendsProfileArn(authMethod string) bool {
+	return !kiroAccountBoundAuth[authMethod]
 }
 
 // KiroQServiceRegions are the regions the CodeWhisperer q.* host serves. A

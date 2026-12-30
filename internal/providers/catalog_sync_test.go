@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// rewriteTransport sends every request to the mock server, so the real
-// SyncModelCatalog (which targets the models.dev constant) can be driven
-// end-to-end without touching production code.
 type rewriteTransport struct{ base *url.URL }
 
 func (rt rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {

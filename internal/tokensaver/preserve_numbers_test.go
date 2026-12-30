@@ -2,6 +2,7 @@ package tokensaver
 
 import (
 	json "encoding/json/v2"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,7 @@ import (
 // coerces numbers to float64 and changes their representation. UseNumber()
 // preserves the original literal.
 func TestCompressMessages_PreservesNumericFields(t *testing.T) {
-	bigContent := strings.Repeat("x", MinCompressSize+10)
+	bigContent := "  main\n* feature/rtk\n  release\n" + strings.Repeat("noise line\n", 200)
 	body := []byte(`{
 		"model": "gpt-4o",
 		"temperature": 0.7,
@@ -19,7 +20,8 @@ func TestCompressMessages_PreservesNumericFields(t *testing.T) {
 		"large_id": 9007199254740993,
 		"messages": [
 			{"role": "user", "content": "hi"},
-			{"role": "tool", "tool_call_id": "t1", "content": "` + bigContent + `"}
+			{"role": "assistant", "tool_calls": [{"id":"t1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"git branch\"}"}}]},
+			{"role": "tool", "tool_call_id": "t1", "content": ` + strconv.Quote(bigContent) + `}
 		]
 	}`)
 

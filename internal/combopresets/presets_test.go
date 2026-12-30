@@ -6,9 +6,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// claudeExpectedCount derives the preset total from the same three sources the
-// builder reads, exactly as the acceptance row requires. Pinning 13 here would
-// make adding a model to the `cc` registry row turn a correct build red.
 func claudeExpectedCount() int {
 	return len(providers.GetProviderModels(ClaudeAlias)) +
 		len(claudeDefaultModels) +

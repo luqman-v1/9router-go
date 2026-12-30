@@ -28,12 +28,6 @@ const (
 	StateHalfOpen State = "HALF_OPEN"
 )
 
-// providerFailureCodes are the statuses that count toward the breaker.
-//
-// Only provider-level failures count. 429 is deliberately absent: it is
-// per-account rate limiting, and counting it would trip the breaker once a few
-// accounts are individually throttled, blocking every healthy account with
-// them.
 var providerFailureCodes = map[int]bool{
 	408: true, 500: true, 502: true, 503: true, 504: true, 520: true, 524: true,
 }
@@ -112,15 +106,12 @@ func (b *Breaker) degradationThreshold() int {
 	return t
 }
 
-// State reports the current state.
 func (b *Breaker) State() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.state
 }
 
-// Allow reports whether a request may proceed, transitioning OPEN to HALF_OPEN
-// once the (backed-off) reset timeout has elapsed.
 func (b *Breaker) Allow() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -156,8 +147,6 @@ func (b *Breaker) Allow() bool {
 	return true
 }
 
-// RecordSuccess reports a successful request, closing the breaker after a probe
-// succeeds or a degraded provider recovers.
 func (b *Breaker) RecordSuccess() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -172,8 +161,6 @@ func (b *Breaker) RecordSuccess() {
 	}
 }
 
-// RecordFailure reports a failed request. Callers must only pass failures that
-// IsProviderFailureStatus accepted, or a transport error.
 func (b *Breaker) RecordFailure() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -195,7 +182,6 @@ func (b *Breaker) RecordFailure() {
 	}
 }
 
-// transition moves to a new state and applies its bookkeeping. Callers hold mu.
 func (b *Breaker) transition(next State) {
 	b.state = next
 	switch next {
@@ -213,8 +199,6 @@ func (b *Breaker) transition(next State) {
 	}
 }
 
-// effectiveTimeout is the reset timeout scaled by how many probe cycles have
-// already failed, capped at MaxBackoffMultiplier.
 func (b *Breaker) effectiveTimeout() time.Duration {
 	mult := 1.0
 	if b.opts.BackoffEscalationCount > 0 {
@@ -229,8 +213,6 @@ func (b *Breaker) effectiveTimeout() time.Duration {
 	return time.Duration(float64(b.opts.ResetTimeout) * mult)
 }
 
-// RetryAfter is how long until the breaker admits a probe, or 0 when it is not
-// OPEN.
 func (b *Breaker) RetryAfter() time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -244,7 +226,6 @@ func (b *Breaker) RetryAfter() time.Duration {
 	return remaining
 }
 
-// Reset forces the breaker closed. Used by the dashboard and tests.
 func (b *Breaker) Reset() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -261,7 +242,6 @@ type BreakerStatus struct {
 	OpenedAt     string `json:"openedAt,omitempty"`
 }
 
-// Status returns a snapshot of the breaker.
 func (b *Breaker) Status() BreakerStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -281,8 +261,6 @@ func (b *Breaker) Status() BreakerStatus {
 	return st
 }
 
-// registry holds one breaker per provider key. A single mutex guards the map;
-// individual breakers lock themselves.
 var (
 	registryMu sync.Mutex
 	registry   = map[string]*Breaker{}

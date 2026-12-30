@@ -1,12 +1,5 @@
 package chat
 
-// Live catalogue resolution for the Zed provider.
-//
-// Zed publishes the models an account may use at GET https://cloud.zed.dev/models,
-// behind a short-lived LLM token minted from the account token (see
-// internal/providers/zed.go). The catalogue replaces the static registry for a
-// Zed connection, so the model picker shows exactly what the account can run.
-
 import (
 	"context"
 
@@ -16,7 +9,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// fetchZedLiveCatalog returns the models Zed reports for this account.
 func (h *ChatHandler) fetchZedLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
 	creds := providers.ZedCredentials{
 		AccessToken:    accessToken,
@@ -69,8 +61,6 @@ func (h *ChatHandler) fetchZedLiveCatalog(ctx context.Context, conn *models.Prov
 	return live
 }
 
-// zedConnectionString reads a string field from the connection's
-// providerSpecificData block.
 func zedConnectionString(connData *shared.ConnectionData, key string) string {
 	if connData == nil || connData.ProviderSpecificData == nil {
 		return ""

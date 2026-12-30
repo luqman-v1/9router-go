@@ -12,8 +12,6 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// plaintextKey is the shape of a real gateway credential. It appears here only
-// to prove it never reaches a label.
 const plaintextKey = "sk-ant-api03-REALLOOKINGSECRET0000000000000000"
 
 func gather(t *testing.T, m *Metrics) []*dto.MetricFamily {

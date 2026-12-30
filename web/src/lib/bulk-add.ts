@@ -6,6 +6,8 @@
 // names and names already assigned earlier in the same batch, so a generated
 // name is never reused.
 
+import type { CreateConnectionPayload } from '../api/types'
+
 export interface BulkAddEntry {
   name: string
   apiKey: string
@@ -24,10 +26,17 @@ interface ParsedLine {
 }
 
 // parseLine turns one pipe-separated bulk line into {baseName, apiKey, ...}.
-function parseLine(line: string, opts: PlanBulkAddOptions = {}): ParsedLine | null {
+function parseLine(trimmed: string, opts: PlanBulkAddOptions = {}): ParsedLine | null {
   const { isCloudflareAi = false } = opts
-  const parts = line.split('|')
 
+  // Muse keys are the whole "LLM|id|secret" string; splitting on the first pipe
+  // truncated the secret. Cloudflare's 3-part form is checked first, so its
+  // name|apiKey|accountId line keeps splitting (upstream a199d777d).
+  if (!isCloudflareAi && /^LLM\|/i.test(trimmed)) {
+    return { baseName: 'LLM', apiKey: trimmed }
+  }
+
+  const parts = trimmed.split('|')
   if (isCloudflareAi && parts.length >= 3) {
     // name|apiKey|accountId (apiKey may itself contain pipes)
     const baseName = parts[0].trim()
@@ -59,6 +68,7 @@ export function planBulkAdd(
   const safeExisting = Array.isArray(existingNames) ? existingNames : []
   const used = new Set(safeExisting.map((n) => (typeof n === 'string' ? n.toLowerCase() : '')))
 
+  const nextIndex = new Map<string, number>()
   const out: BulkAddEntry[] = []
   for (const raw of lines) {
     const line = typeof raw === 'string' ? raw.trim() : ''
@@ -67,18 +77,67 @@ export function planBulkAdd(
     const parsed = parseLine(line, { isCloudflareAi })
     if (!parsed || !parsed.apiKey) continue
 
-    // Gap-fill from 1: smallest free "<base> <n>" not in `used`.
-    let idx = 1
+    // Names only accumulate, so no earlier gap can reopen within this paste.
+    const base = parsed.baseName.toLowerCase()
+    let idx = nextIndex.get(base) ?? 1
     let name = `${parsed.baseName} ${idx}`
     while (used.has(name.toLowerCase())) {
       idx += 1
       name = `${parsed.baseName} ${idx}`
     }
     used.add(name.toLowerCase())
+    nextIndex.set(base, idx + 1)
 
     const entry: BulkAddEntry = { name, apiKey: parsed.apiKey, skipped: false }
     if (parsed.providerSpecificData) entry.providerSpecificData = parsed.providerSpecificData
     out.push(entry)
   }
   return out
+}
+
+// The bulk endpoint requires providerSpecificData.accountId for
+// cloudflare-ai, so bare-key lines keep the single-create path instead of
+// failing per row on the endpoint with the error discarded.
+export function splitBulkPlan(plan: BulkAddEntry[], provider: string): [BulkAddEntry[], BulkAddEntry[]] {
+  if (provider !== 'cloudflare-ai') return [plan, []]
+  const bulk = plan.filter((e) => typeof e.providerSpecificData?.accountId === 'string' && e.providerSpecificData.accountId.trim() !== '')
+  return [bulk, plan.filter((e) => !bulk.includes(e))]
+}
+
+export type ImportResult = { success: number; failed: number; unconfirmed: number; notSent: number }
+
+export async function saveBulkConnections(
+  plan: BulkAddEntry[],
+  provider: string,
+  ignoreRateLimit: boolean,
+  save: (connections: CreateConnectionPayload[]) => Promise<{ results: { success: boolean }[] }>,
+  progress: (completed: number) => void,
+  stopped: () => boolean = () => false,
+): Promise<ImportResult> {
+  const result = { success: 0, failed: 0, unconfirmed: 0, notSent: plan.length }
+  for (let i = 0; i < plan.length && !stopped(); i += 100) {
+    const batch = plan.slice(i, i + 100).map(({ name, apiKey, providerSpecificData }) => ({
+      provider, authType: 'apikey', name, apiKey, ignoreRateLimit,
+      testStatus: 'unknown', providerSpecificData,
+    }))
+    result.notSent -= batch.length
+    try {
+      const { results } = await save(batch)
+      if (!Array.isArray(results) || results.length !== batch.length ||
+          results.some(r => typeof r?.success !== 'boolean')) {
+        result.unconfirmed = batch.length
+        break
+      }
+      for (const row of results) {
+        if (row.success) result.success++
+        else result.failed++
+      }
+    } catch {
+      // A response can be lost after commit. Never replay an uncertain write.
+      result.unconfirmed = batch.length
+      break
+    }
+    progress(result.success + result.failed)
+  }
+  return result
 }

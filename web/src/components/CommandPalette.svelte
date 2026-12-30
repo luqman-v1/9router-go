@@ -15,10 +15,13 @@
     isOpen = $bindable(false),
     onClose,
     onNavigate,
+    hiddenNav = [],
   }: {
     isOpen?: boolean
     onClose?: () => void
     onNavigate?: (route: string) => void
+    /** The sidebar's hidden entries, so nav rows for them are not offered. */
+    hiddenNav?: readonly string[]
   } = $props()
 
   // Staged, not applied: the input is a plain controlled field until the
@@ -66,7 +69,7 @@
   function runSearch() {
     const text = draft.trim()
     if (!text) return
-    const result = searchPalette({ text })
+    const result = searchPalette({ text, hiddenNav })
     applied = text
     rows = result.rows
     total = result.total

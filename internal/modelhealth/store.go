@@ -16,7 +16,6 @@ type RepoStore struct {
 	Repo *db.Repo
 }
 
-// GetKV reads one key of one scope, returning "" when absent.
 func (s RepoStore) GetKV(scope, key string) (string, error) {
 	all, err := s.Repo.GetKVScope(scope)
 	if err != nil {
@@ -25,17 +24,10 @@ func (s RepoStore) GetKV(scope, key string) (string, error) {
 	return all[key], nil
 }
 
-// SetKV writes one key of one scope.
 func (s RepoStore) SetKV(scope, key, value string) error {
 	return s.Repo.SetKV(scope, key, value)
 }
 
-// DisabledModels returns the current disabled list for one provider.
-//
-// The value is decoded leniently: a missing row is an empty list, and a
-// malformed one is treated as empty rather than as an error, because the loop
-// is about to overwrite it anyway and refusing to read it would stop the
-// loop from working.
 func (s RepoStore) DisabledModels(provider string) ([]string, error) {
 	raw, err := s.GetKV("disabledModels", provider)
 	if err != nil {
@@ -51,7 +43,6 @@ func (s RepoStore) DisabledModels(provider string) ([]string, error) {
 	return ids, nil
 }
 
-// SaveDisabledModels writes the disabled list for one provider.
 func (s RepoStore) SaveDisabledModels(provider string, ids []string) error {
 	encoded, err := json.Marshal(ids)
 	if err != nil {

@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// deterministicBody helpers are table-driven per AGENTS.md §5.
-
 func TestCanonicalChatBody_SortsMapKeys(t *testing.T) {
 	body := []byte(`{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true,"zz_last":1,"aa_first":2}`)
 	out := canonicalChatBody(body)

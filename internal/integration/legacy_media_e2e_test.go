@@ -42,9 +42,6 @@ func crownUpstream(t *testing.T, env *Env) *Upstream {
 	return up
 }
 
-// legacyMediaBody is the reported shape: a system prompt, an old user turn
-// that asked about an image, the assistant's answer, and a text-only current
-// turn.
 func legacyMediaBody(model string) map[string]any {
 	return map[string]any{
 		"model":  model,

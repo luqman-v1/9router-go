@@ -1,6 +1,10 @@
 package providers
 
-import "strings"
+import (
+	"slices"
+	"strings"
+	"sync"
+)
 
 // Wire formats a provider endpoint speaks. Upstream open-sse calls these
 // FORMATS entries in the same places (open-sse/translator/formats.js), and
@@ -80,9 +84,74 @@ type ModelFormats struct {
 	// format has no matching transport ("openai-responses" | "claude").
 	TargetFormat string
 	// SupportedFormats lists the wire formats the upstream endpoint serves
+
 	// directly. A client speaking one of them is forwarded without
 	// translation; any other client is translated to TargetFormat.
 	SupportedFormats []string
+}
+
+var (
+	dynamicFormatsMu sync.RWMutex
+	dynamicFormats   = map[string]map[string]ModelFormats{}
+)
+
+// SetDynamicModelFormats replaces every feed-declared lane contract. Passing
+// no model for a provider drops its previous declaration.
+func SetDynamicModelFormats(provider string, models map[string]ModelFormats) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return
+	}
+	next := make(map[string]ModelFormats, len(models))
+	for model, formats := range models {
+		model = strings.TrimSpace(model)
+		if model == "" || formats.TargetFormat == "" || len(formats.SupportedFormats) == 0 {
+			continue
+		}
+		formats.SupportedFormats = slices.Clone(formats.SupportedFormats)
+		next[model] = formats
+	}
+	dynamicFormatsMu.Lock()
+	if len(next) == 0 {
+		delete(dynamicFormats, provider)
+	} else {
+		dynamicFormats[provider] = next
+	}
+	dynamicFormatsMu.Unlock()
+}
+
+// ClearDynamicModelFormats drops one provider's feed-declared contracts.
+func ClearDynamicModelFormats(provider string) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return
+	}
+	dynamicFormatsMu.Lock()
+	delete(dynamicFormats, provider)
+	dynamicFormatsMu.Unlock()
+}
+
+func dynamicModelFormats(provider, model string) (ModelFormats, bool) {
+	dynamicFormatsMu.RLock()
+	defer dynamicFormatsMu.RUnlock()
+	byModel, ok := dynamicFormats[strings.ToLower(provider)]
+	if !ok {
+		return ModelFormats{}, false
+	}
+	mf, ok := byModel[model]
+	if !ok {
+		return ModelFormats{}, false
+	}
+	mf.SupportedFormats = slices.Clone(mf.SupportedFormats)
+	return mf, true
+}
+
+// DynamicModelFormatsFor returns only the contract a provider feed itself
+// declared, without the static tables or family fallbacks. Callers that must
+// know whether the feed spoke (rather than whether the gateway has a static
+// opinion) use this.
+func DynamicModelFormatsFor(provider, model string) (ModelFormats, bool) {
+	return dynamicModelFormats(provider, baseModelID(model))
 }
 
 func openCodeZenFormats(target string, supported ...string) ModelFormats {
@@ -114,7 +183,11 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	"gemini-3.5-flash":      openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"gemini-3.1-pro":        openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"gemini-3-flash":        openCodeZenFormats(FormatOpenAI, FormatOpenAI),
-	// GPT / Grok / Muse Spark paid (responses)
+	// GPT / Grok / Muse Spark / Muse Ember / Muse Wonder paid (responses).
+	// Ember's and Wonder's roster entries list Responses as their only API
+	// (zen/v1/models api={responses}, recommended_api=responses, probed
+	// live 2026-12-10), so the chat adapter's tool round-trip break applies
+	// to them exactly as it does to Muse Spark.
 	"gpt-6-astra":         openCodeZenResponsesFormat,
 	"gpt-5.6-sol":         openCodeZenResponsesFormat,
 	"gpt-5.6-terra":       openCodeZenResponsesFormat,
@@ -141,6 +214,8 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	"grok-4.5":            openCodeZenResponsesFormat,
 	"muse-spark-1.3":      openCodeZenResponsesFormat,
 	"muse-spark-1.2":      openCodeZenResponsesFormat,
+	"muse-ember-1.0":      openCodeZenResponsesFormat,
+	"muse-wonder-1.0":     openCodeZenResponsesFormat,
 	// Qwen paid (messages)
 	"qwen3.6-plus": openCodeZenFormats(FormatClaude, FormatClaude),
 	"qwen3.5-plus": openCodeZenFormats(FormatClaude, FormatClaude),
@@ -172,6 +247,11 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	// Free tier on the keyed lane (responses)
 	"muse-spark-1.3-contributor-free": openCodeZenResponsesFormat,
 	"muse-spark-1.2-contributor-free": openCodeZenResponsesFormat,
+	"muse-ember-1.1-free":             openCodeZenResponsesFormat,
+	// SubQ Savant's roster entry lists Responses as its only API; the chat
+	// adapter answers every tool round-trip with a 400 validation_error
+	// (input/N/output), so the id must never route on /chat/completions.
+	"subq-savant-1.4-free": openCodeZenResponsesFormat,
 }
 
 // openCodeGoModelFormats mirrors open-sse/providers/registry/opencode-go.js models[].
@@ -185,6 +265,8 @@ var openCodeGoModelFormats = map[string]ModelFormats{
 	"step-5-preview":             openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"beam-free":                  openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"deepseek-v4.1-flash":        openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses),
+	"subq-savant-1.4-free":       openCodeZenResponsesFormat,
+	"muse-ember-1.1-free":        openCodeZenResponsesFormat,
 }
 
 var openCodeZenResponsesFormat = openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses)
@@ -201,6 +283,13 @@ var openCodeFamilyFormats = []struct {
 	{"gpt", openCodeZenResponsesFormat},
 	{"muse-spark", openCodeZenResponsesFormat},
 	{"muse_spark", openCodeZenResponsesFormat},
+	{"muse-ember", openCodeZenResponsesFormat},
+	{"muse_ember", openCodeZenResponsesFormat},
+	{"muse-wonder", openCodeZenResponsesFormat},
+	{"muse_wonder", openCodeZenResponsesFormat},
+	{"subq-savant", openCodeZenResponsesFormat},
+	{"subqsavant", openCodeZenResponsesFormat},
+	{"subq_savant", openCodeZenResponsesFormat},
 	{"deepseek-v4-pro", openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses)},
 	{"deepseek-v4-flash", openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses)},
 	{"minimax", openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude)},
@@ -220,8 +309,6 @@ func isOpenCodeProvider(aliasOrID string) bool {
 	return false
 }
 
-// baseModelID strips the 9router thinking suffix "model(level)" so catalog
-// lookups hit the base id (open-sse config/providerModels.js findModel).
 func baseModelID(modelID string) string {
 	if idx := strings.LastIndexByte(modelID, '('); idx > 0 && strings.HasSuffix(modelID, ")") {
 		modelID = modelID[:idx]
@@ -233,8 +320,20 @@ func baseModelID(modelID string) string {
 // whether the model has one at all. ok=false means "no declaration": callers
 // keep the provider's default transport, which is what upstream does for
 // undeclared ids outside the OpenCode family fallback.
+//
+// A feed-declared contract wins over the static tables: the roster itself
+// states each model's lanes. That is what makes a newly released
+// Responses-only id route correctly without a code change.
 func GetModelFormats(aliasOrID, modelID string) (ModelFormats, bool) {
 	base := baseModelID(modelID)
+	if mf, ok := dynamicModelFormats(aliasOrID, base); ok {
+		return mf, true
+	}
+	if canon := ResolveAlias(aliasOrID); canon != "" && canon != aliasOrID {
+		if mf, ok := dynamicModelFormats(canon, base); ok {
+			return mf, true
+		}
+	}
 	if byModel, ok := ProviderModelFormats[aliasOrID]; ok {
 		if mf, ok := byModel[base]; ok {
 			return mf, true
@@ -288,6 +387,7 @@ var openCodeFreeTierModels = map[string]bool{
 	// opencode (free provider)
 	"muse-spark-1.2-contributor-free": true,
 	"muse-spark-1.3-contributor-free": true,
+	"muse-ember-1.1-free":             true,
 	"jev-1.13-free":                   true,
 	// opencode-zen free tier on the keyed lane
 	"deepseek-v4-flash-free":      true,
@@ -328,7 +428,6 @@ func IsOpencodeFreeTierModel(provider, baseModelID string) bool {
 	return false
 }
 
-// SupportsFormat reports whether the model serves a client format directly.
 func (m ModelFormats) SupportsFormat(format string) bool {
 	for _, f := range m.SupportedFormats {
 		if f == format {
@@ -338,11 +437,6 @@ func (m ModelFormats) SupportsFormat(format string) bool {
 	return false
 }
 
-// Open Design Cloud's OpenAI-compatible model plane serves every model on all
-// three lanes; each model's declared lane is only its default (amr-link
-// answers chat completions, Responses and Anthropic messages for any id).
-// claude-haiku-5.5 and deepseek-v4-pro default to Responses; glm-5.3-flash
-// defaults to Anthropic's messages; everything else defaults to chat.
 var opendesignModelFormats = map[string]ModelFormats{
 	"claude-haiku-5.5": openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses),
 	"deepseek-v4-pro":  openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses),

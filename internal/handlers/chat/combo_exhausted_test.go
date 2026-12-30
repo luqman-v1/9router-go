@@ -25,20 +25,22 @@ func exhaustedBody(message, resetDelay string) string {
 		message, resetDelay)
 }
 
-// setupExhaustedCombo points two providers at mock upstreams that always 429,
-// and registers a combo over both so no candidate can serve the request.
-func setupExhaustedCombo(t *testing.T, firstBody, secondBody string) (*ChatHandler, func()) {
+// setupExhaustedComboStatus points two providers at mock upstreams that answer
+// with the given statuses, and registers a combo over both so no candidate can
+// serve the request. The status pair is what lets a test mix a genuinely
+// rate-limited member with a config-class one.
+func setupExhaustedComboStatus(t *testing.T, firstBody string, firstStatus int, secondBody string, secondStatus int) (*ChatHandler, func()) {
 	t.Helper()
 	database, cleanupDB := setupChatTestDB(t)
 
 	firstUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusTooManyRequests)
+		w.WriteHeader(firstStatus)
 		w.Write([]byte(firstBody))
 	}))
 	secondUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusTooManyRequests)
+		w.WriteHeader(secondStatus)
 		w.Write([]byte(secondBody))
 	}))
 
@@ -70,6 +72,13 @@ func setupExhaustedCombo(t *testing.T, firstBody, secondBody string) (*ChatHandl
 		secondUpstream.Close()
 		cleanupDB()
 	}
+}
+
+// setupExhaustedCombo points two providers at mock upstreams that always 429,
+// and registers a combo over both so no candidate can serve the request.
+func setupExhaustedCombo(t *testing.T, firstBody, secondBody string) (*ChatHandler, func()) {
+	t.Helper()
+	return setupExhaustedComboStatus(t, firstBody, http.StatusTooManyRequests, secondBody, http.StatusTooManyRequests)
 }
 
 func TestComboExhaustedCarriesResetTiming(t *testing.T) {
@@ -316,5 +325,83 @@ func TestPassRetryWriteError_ResetFieldBoundaries(t *testing.T) {
 				t.Errorf("error.retry_after = %d, want absent", *envelope.Error.RetryAfter)
 			}
 		})
+	}
+}
+
+// TestComboFinalNonRateLimitErrorHasNoBorrowedReset pins the gate from
+// OmniRoute open-sse/services/combo/unavailableRetryGate.ts (#8486 Part B):
+// the pass-wide earliest Retry-After is the minimum across every member, but it
+// must only decorate a final status that is itself rate-limit-class. A
+// config-class terminal (422 here) that follows a genuinely limited member used
+// to inherit that member's reset window, telling the client to retry a request
+// whose parameter is wrong.
+func TestComboFinalNonRateLimitErrorHasNoBorrowedReset(t *testing.T) {
+	const configClassBody = `{"error":{"message":"missing_project_id","type":"invalid_request_error","code":422}}`
+
+	handler, cleanup := setupExhaustedComboStatus(t,
+		exhaustedBody("quota exhausted on first", "150s"), http.StatusTooManyRequests,
+		configClassBody, http.StatusUnprocessableEntity)
+	defer cleanup()
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"combo-exhausted","messages":[{"role":"user","content":"hi"}],"stream":false}`))
+	rec := httptest.NewRecorder()
+	handler.HandleChatCompletions(rec, req)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body: %s", rec.Code, rec.Body.String())
+	}
+	if header := rec.Header().Get("Retry-After"); header != "" {
+		t.Errorf("Retry-After = %q, want no header on a config-class terminal", header)
+	}
+
+	var envelope struct {
+		Error struct {
+			Message    string `json:"message"`
+			ResetAt    string `json:"reset_at"`
+			RetryAfter *int   `json:"retry_after"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("response is not a JSON error envelope: %v; body: %s", err, rec.Body.String())
+	}
+	if envelope.Error.ResetAt != "" {
+		t.Errorf("error.reset_at = %q, want absent on a config-class terminal", envelope.Error.ResetAt)
+	}
+	if envelope.Error.RetryAfter != nil {
+		t.Errorf("error.retry_after = %d, want absent on a config-class terminal", *envelope.Error.RetryAfter)
+	}
+	if strings.Contains(envelope.Error.Message, "reset after") {
+		t.Errorf("error.message = %q, want the member's own message with no reset suffix", envelope.Error.Message)
+	}
+}
+
+// TestComboFinalRateLimitErrorKeepsReset is the other half of the gate: a 429
+// terminal still carries the earliest window the pass collected, even when a
+// later member asked for a longer one.
+func TestComboFinalRateLimitErrorKeepsReset(t *testing.T) {
+	handler, cleanup := setupExhaustedComboStatus(t,
+		exhaustedBody("unavailable on first", "900s"), http.StatusServiceUnavailable,
+		exhaustedBody("quota exhausted on second", "150s"), http.StatusTooManyRequests)
+	defer cleanup()
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"combo-exhausted","messages":[{"role":"user","content":"hi"}],"stream":false}`))
+	rec := httptest.NewRecorder()
+	handler.HandleChatCompletions(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429; body: %s", rec.Code, rec.Body.String())
+	}
+	header := rec.Header().Get("Retry-After")
+	if header == "" {
+		t.Fatalf("Retry-After header missing, want ~150s; body: %s", rec.Body.String())
+	}
+	secs, err := strconv.Atoi(header)
+	if err != nil {
+		t.Fatalf("Retry-After = %q, want integer seconds: %v", header, err)
+	}
+	if secs < 147 || secs > 150 {
+		t.Errorf("Retry-After = %ds, want ~150s (earliest member)", secs)
 	}
 }

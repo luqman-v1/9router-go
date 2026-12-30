@@ -250,11 +250,6 @@ func TestLeaseErrCode(t *testing.T) {
 	}
 }
 
-// ─── broker end-to-end over a real unix socket ───────────────────────────────
-
-// startBroker serves one frame per connection, the way the desktop broker
-// does, so the codec and the request shape are exercised against a real
-// socket rather than a mocked transport.
 func startBroker(t *testing.T, handler func(req leaseRequest) leaseResponse) string {
 	t.Helper()
 	if isWindows() {
@@ -524,10 +519,6 @@ func TestLeaseClampsMinValidity(t *testing.T) {
 	}
 }
 
-// ─── codec over net.Pipe: platform-independent ──────────────────────────────
-
-// drainRequest consumes one whole request frame so a server goroutine can
-// answer on a net.Pipe, whose write blocks until the peer reads all of it.
 func drainRequest(c net.Conn) {
 	header := make([]byte, 4)
 	if _, err := io.ReadFull(c, header); err != nil {
@@ -537,9 +528,6 @@ func drainRequest(c net.Conn) {
 	_, _ = io.ReadFull(c, body)
 }
 
-// pipeBroker answers one frame per connection over net.Pipe, so the length
-// prefix, the JSON body and the response parsing are exercised on every host
-// without a unix socket.
 func pipeBroker(t *testing.T, handler func(req leaseRequest) leaseResponse) net.Conn {
 	t.Helper()
 	c, s := net.Pipe()

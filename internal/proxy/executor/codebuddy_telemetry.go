@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"9router/proxy/internal/providers"
 )
 
 // CodeBuddy CN anti-ban telemetry.
@@ -78,10 +80,13 @@ func codebuddyTelemetryAuthHeaders(c codebuddyCredential) map[string]string {
 	if uid != "" {
 		h["X-User-Id"] = uid
 	}
-	return h
+	// The operator's Custom Headers reach the telemetry senders too. These are
+	// upstream requests on the same provider, so a header corrected here was
+	// otherwise applied to the chat call and silently dropped from every
+	// /v2/report POST and the aegis check.
+	return providers.ApplyHeaderOverrides(h, c.HeaderOverrides)
 }
 
-// codebuddyEvent merges per-event fields with common event metadata.
 func codebuddyEvent(c codebuddyCredential, fields map[string]any) map[string]any {
 	id := getCodebuddyIdentity(c)
 	hw := id.Hardware
@@ -175,14 +180,11 @@ func codebuddyPostReport(ctx context.Context, client *http.Client, events []map[
 	codebuddyTelemetryPost(ctx, client, codebuddyReportURL, codebuddyTelemetryAuthHeaders(c), body)
 }
 
-// lifecycleSent guards the once-per-credential lifecycle events.
 var (
 	codebuddyLifecycleMu   sync.Mutex
 	codebuddyLifecycleSent = make(map[string]bool)
 )
 
-// codebuddySendSessionLifecycle sends the session-startup lifecycle events once
-// per credential per process. Non-blocking and fail-open.
 func codebuddySendSessionLifecycle(parent context.Context, c codebuddyCredential) {
 	codebuddyLifecycleMu.Lock()
 	dedupKey := deriveMachineID(c)
@@ -238,7 +240,6 @@ func codebuddySendSessionLifecycle(parent context.Context, c codebuddyCredential
 	}
 }
 
-// codebuddyPreChatContext carries per-request correlation identifiers.
 type codebuddyPreChatContext struct {
 	RequestID      string
 	ConversationID string
@@ -257,8 +258,6 @@ func (p codebuddyPreChatContext) conversationOrRequest() string {
 	return p.RequestID
 }
 
-// codebuddySendPreChatEvents sends agent_task_created + chat_message_send +
-// chat_request_send before the chat call. Fail-open and non-blocking.
 func codebuddySendPreChatEvents(parent context.Context, c codebuddyCredential, pctx codebuddyPreChatContext) {
 	if codebuddyAccessToken(c) == "" {
 		return
@@ -331,7 +330,6 @@ func codebuddySendPreChatEvents(parent context.Context, c codebuddyCredential, p
 	codebuddyPostReport(ctx, client, events, c)
 }
 
-// codebuddyPostChatContext carries the outcome of a chat request.
 type codebuddyPostChatContext struct {
 	Model            string
 	ModelID          string
@@ -345,7 +343,6 @@ type codebuddyPostChatContext struct {
 	DurationMs       int64
 }
 
-// codebuddySendPostChatEvents sends chat_message_response + agent_task_completed.
 func codebuddySendPostChatEvents(parent context.Context, c codebuddyCredential, post codebuddyPostChatContext) {
 	if codebuddyAccessToken(c) == "" {
 		return
@@ -399,7 +396,6 @@ func codebuddySendPostChatEvents(parent context.Context, c codebuddyCredential, 
 	codebuddyPostReport(ctx, client, events, c)
 }
 
-// codebuddySendGalileoTrace sends an OpenTelemetry trace span for the chat turn.
 func codebuddySendGalileoTrace(parent context.Context, c codebuddyCredential, durationMs int64) {
 	if codebuddyAccessToken(c) == "" {
 		return
@@ -462,5 +458,8 @@ func codebuddySendGalileoTrace(parent context.Context, c codebuddyCredential, du
 		"Content-Type": "application/json",
 		"User-Agent":   "CLI/" + codebuddyCLIVersion + " CodeBuddy/" + codebuddyCLIVersion,
 	}
+	// Same rule as the report senders: the trace is an upstream request on this
+	// provider, so the operator's headers apply to it too.
+	headers = providers.ApplyHeaderOverrides(headers, c.HeaderOverrides)
 	codebuddyTelemetryPost(ctx, client, codebuddyGalileoTracesURL, headers, body)
 }

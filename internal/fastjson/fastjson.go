@@ -24,7 +24,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Deterministic marshaling: map members are sorted by name.
 var marshalOpts = json.Deterministic(true)
 
 // Marshal serializes v to JSON, sorting map members by name.

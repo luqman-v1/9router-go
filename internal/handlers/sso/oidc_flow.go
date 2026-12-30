@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,7 +41,6 @@ const (
 	oidcFlowMaxAge = 10 * 60
 )
 
-// oidcSettings is what the flow reads from the stored settings.
 type oidcSettings struct {
 	IssuerURL    string
 	ClientID     string
@@ -48,8 +48,6 @@ type oidcSettings struct {
 	Scopes       string
 }
 
-// readOIDCSettings returns the configured OIDC client, or false when the
-// install has not configured one.
 func (h *Handler) readOIDCSettings() (oidcSettings, bool) {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil || raw == nil {
@@ -70,8 +68,6 @@ func (h *Handler) readOIDCSettings() (oidcSettings, bool) {
 	return cfg, true
 }
 
-// HandleOIDCStart serves GET /api/auth/oidc/start: build the authorization URL
-// and stash the flow's secrets in cookies.
 func (h *Handler) HandleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	cfg, ok := h.readOIDCSettings()
 	if !ok {
@@ -86,7 +82,7 @@ func (h *Handler) HandleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		redirectToLoginError(w, r, "oidc_base_url_required")
 		return
 	}
-	discovery, err := fetchDiscovery(cfg.IssuerURL)
+	discovery, err := fetchDiscovery(r.Context(), cfg.IssuerURL)
 	if err != nil {
 		log.Warn("sso", "oidc discovery failed", "issuer", cfg.IssuerURL, "error", err)
 		redirectToLoginError(w, r, "oidc_discovery_failed")
@@ -134,8 +130,6 @@ func (h *Handler) HandleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
-// HandleOIDCCallback serves GET /api/auth/oidc/callback: exchange the code,
-// verify the id_token, and open a dashboard session.
 func (h *Handler) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// The cookies are single-use whatever happens next.
 	defer clearOIDCFlowCookies(w, r)
@@ -167,7 +161,7 @@ func (h *Handler) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		redirectToLoginError(w, r, "oidc_not_configured")
 		return
 	}
-	discovery, err := fetchDiscovery(cfg.IssuerURL)
+	discovery, err := fetchDiscovery(r.Context(), cfg.IssuerURL)
 	if err != nil {
 		redirectToLoginError(w, r, "oidc_discovery_failed")
 		return
@@ -202,21 +196,21 @@ func (h *Handler) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ttl := auth.SessionTTL(h.Repo)
 	session, err := auth.SignWith(auth.Secret(), time.Now(), auth.SessionClaims{
 		Authenticated: true,
 		Oidc:          true,
 		OidcEmail:     pickClaim(claims, "email", "preferred_username", "upn"),
 		OidcName:      pickClaim(claims, "name", "display_name", "given_name"),
-	})
+	}, ttl)
 	if err != nil {
 		redirectToLoginError(w, r, "oidc_session_failed")
 		return
 	}
-	auth.SetCookie(w, r, session)
+	auth.SetCookie(w, r, session, ttl)
 	http.Redirect(w, r, "/dashboard", http.StatusFound)
 }
 
-// oidcTokenResponse is the token endpoint's answer.
 type oidcTokenResponse struct {
 	AccessToken string `json:"access_token"`
 	IDToken     string `json:"id_token"`
@@ -225,7 +219,6 @@ type oidcTokenResponse struct {
 	ErrorDesc   string `json:"error_description"`
 }
 
-// exchangeOIDCCode redeems the authorization code.
 func exchangeOIDCCode(ctx context.Context, tokenEndpoint string, cfg oidcSettings, code, redirectURI, verifier string) (*oidcTokenResponse, error) {
 	if tokenEndpoint == "" {
 		return nil, fmt.Errorf("oidc: discovery has no token endpoint")
@@ -253,7 +246,7 @@ func exchangeOIDCCode(ctx context.Context, tokenEndpoint string, cfg oidcSetting
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var token oidcTokenResponse
-	if err := json.UnmarshalRead(resp.Body, &token); err != nil {
+	if err := json.UnmarshalRead(io.LimitReader(resp.Body, maxSSOBodyBytes), &token); err != nil {
 		return nil, fmt.Errorf("oidc: parse token response: %w", err)
 	}
 	if token.Error != "" {
@@ -265,10 +258,8 @@ func exchangeOIDCCode(ctx context.Context, tokenEndpoint string, cfg oidcSetting
 	return &token, nil
 }
 
-// oidcHTTPClient bounds every call in this flow.
 var oidcHTTPClient = &http.Client{Timeout: 15 * time.Second}
 
-// randomURLToken returns n bytes of entropy as base64url.
 func randomURLToken(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
@@ -279,13 +270,11 @@ func randomURLToken(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// pkceChallenge is S256(verifier).
 func pkceChallenge(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// clearOIDCFlowCookies removes the three flow cookies.
 func clearOIDCFlowCookies(w http.ResponseWriter, r *http.Request) {
 	secure := isSecureRequest(r)
 	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie} {
@@ -296,7 +285,6 @@ func clearOIDCFlowCookies(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// readCookie returns a cookie value, or "" when absent.
 func readCookie(r *http.Request, name string) (string, bool) {
 	c, err := r.Cookie(name)
 	if err != nil || c == nil || c.Value == "" {
@@ -305,9 +293,6 @@ func readCookie(r *http.Request, name string) (string, bool) {
 	return c.Value, true
 }
 
-// isSecureRequest reports whether the browser reached us over TLS, so the flow
-// cookies are only marked Secure where that is true (a local install over plain
-// http would otherwise never receive them back).
 func isSecureRequest(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
@@ -315,13 +300,10 @@ func isSecureRequest(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// redirectToLoginError sends the browser back to the login page with the reason
-// in the query, which is what the SPA reads.
 func redirectToLoginError(w http.ResponseWriter, r *http.Request, reason string) {
 	http.Redirect(w, r, "/login?error="+url.QueryEscape(reason), http.StatusFound)
 }
 
-// pickClaim returns the first non-empty string claim among the names.
 func pickClaim(claims map[string]any, names ...string) string {
 	for _, n := range names {
 		if v, ok := claims[n].(string); ok && strings.TrimSpace(v) != "" {

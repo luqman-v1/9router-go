@@ -76,7 +76,6 @@ func (item *GrokCliImportItem) GetName() string {
 	return item.Name
 }
 
-// parseGrokCliBulkJSON parses flexible JSON inputs (array, wrapped object, or concatenated objects).
 func parseGrokCliBulkJSON(raw []byte) ([]map[string]any, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" {
@@ -129,7 +128,6 @@ func parseGrokCliBulkJSON(raw []byte) ([]map[string]any, error) {
 	return nil, fmt.Errorf("invalid JSON payload: must be object or array")
 }
 
-// extractEmailFromJWT attempts to decode unverified JWT claims to extract user email.
 func extractEmailFromJWT(token string) string {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
@@ -158,8 +156,6 @@ func extractEmailFromJWT(token string) string {
 	return ""
 }
 
-// HandleOAuthGrokCliBulkImport handles bulk Grok CLI OAuth account import.
-// POST /api/oauth/grok-cli/bulk-import
 func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -261,11 +257,7 @@ func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *ht
 			continue
 		}
 
-		now := currentTimestamp()
-		_, err = h.Repo.RawDB().Exec(
-			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'grok-cli', 'oauth', ?, 1, ?, ?, ?)`,
-			connID, name, string(dataJSON), now, now,
-		)
+		err = h.createSealedConnection(r.Context(), connID, "grok-cli", "oauth", name, dataJSON)
 		if err != nil {
 			log.Error("oauth", "save Grok CLI bulk connection failed", "error", err)
 			failed++

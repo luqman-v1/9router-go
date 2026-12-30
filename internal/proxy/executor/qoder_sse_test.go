@@ -16,7 +16,6 @@ import (
 // `choices`, which is how a working upstream surfaced as
 // "200 without a completion" (HTTP 502).
 
-// envelope builds one `data:` line the way Qoder writes it.
 func envelope(t *testing.T, status int, body string) string {
 	t.Helper()
 	frame, err := json.Marshal(map[string]any{
@@ -31,7 +30,6 @@ func envelope(t *testing.T, status int, body string) string {
 	return "data: " + string(frame) + "\n\n"
 }
 
-// rewrite runs the unwrapper over raw input and returns what a client sees.
 func rewrite(t *testing.T, raw string) string {
 	t.Helper()
 	var out strings.Builder
@@ -41,7 +39,6 @@ func rewrite(t *testing.T, raw string) string {
 	return out.String()
 }
 
-// frames parses the rewritten stream back into JSON chunks.
 func frames(t *testing.T, sse string) []map[string]any {
 	t.Helper()
 	var out []map[string]any

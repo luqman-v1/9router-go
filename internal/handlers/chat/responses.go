@@ -15,13 +15,13 @@ import (
 	"9router/proxy/internal/jsonfence"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/thinking"
 	"9router/proxy/internal/translator"
 )
 
-// responsesEndpoint labels the client-facing endpoint in usage logs.
 const responsesEndpoint = "/v1/responses"
 
 // forwardEndpoint labels the client-facing endpoint in usage logs and decides
@@ -89,6 +89,11 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	// Request-level provider preferences, same contract as the chat and
+	// messages lanes.
+	// Request-level provider preferences, same contract as the chat and
+	// messages lanes.
+	prefs, body := takeProviderPreferences(body)
 	// A "(level)" suffix is a request override, not part of the model id: it
 	// comes off the name before the name is resolved against the aliases and
 	// the combos, and the intent it carries travels on the context.
@@ -98,20 +103,52 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
 		return
 	}
+	if !validateModelHeaderValue(w, reqBody.Model) {
+		return
+	}
 
 	// Per-key model policy: 403 before the responses bridge or any connection
-	// selection.
+	// Same holders as the chat path: one settings row read, one model
+	// resolution, and one jailbreak lookup per request — installed on the
+	// request context so the gate sees them.
+	r = r.WithContext(withRequestMemos(r.Context()))
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
-	modelInfo, err := h.resolveModel(modelName)
+	modelInfo, err := h.resolveModelForRequest(r.Context(), prefs, modelName)
 	if err != nil {
 		log.Error("chat", "resolve model failed", "error", err, "model", reqBody.Model)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Model-based spend budget (#2718): the resolved model's ceiling refuses
+	// here, after model resolution and before any dispatch.
+	if h.enforceModelBudget(w, r, r.Context(), modelInfo, modelName) {
+		return
+	}
 
-	ctx := thinking.WithSuffixIntent(h.newResponsesContext(r, modelName, modelInfo, &body), suffixIntent)
+	ctx, convErr := h.newResponsesContext(r, modelName, modelInfo, &body)
+	if convErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, convErr.Error())
+		return
+	}
+	ctx = thinking.WithSuffixIntent(ctx, suffixIntent)
+	// The parsed provider preferences ride ctx so the combo fallback loop
+	// can reapply the client's order after the operator's strategy ranked.
+	ctx = withProviderPreferences(ctx, prefs)
+	// Request-level routing tags (issue #2677): metadata.tags narrows the
+	// connection pool; they ride ctx like the provider steer.
+	ctx = withRoutingTags(ctx, resolveRequestRoutingTags(body))
+	// Tag-based spend budgets (#2716): a tag whose ceiling is spent refuses
+	// here, before any dispatch.
+	if h.enforceTagBudget(w, r, ctx) {
+		return
+	}
+	// Per-session budget and iteration caps (#2721): the same ceilings on the
+	// /v1/responses lane, whose runaway loops are Codex CLI agent sessions.
+	if h.enforceSessionCaps(w, r, ctx) {
+		return
+	}
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {
@@ -120,6 +157,19 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	// The operator's providerThinking overrides are read once here, not once
 	// per connection attempt.
 	ctx = h.withProviderThinkingModes(ctx)
+	// Same end-to-end bound as the Chat Completions and Messages paths: a
+	// request parked in a combo fallback or a slow upstream still expires.
+	ctx, cancelDeadline := WithTotalRequestDeadline(ctx, h.totalRequestTimeout(ctx))
+	defer cancelDeadline()
+	// Exclusive-lease headers: the owner identity and the generation fence
+	// ride the request, and the lease it claims is released when the request
+	// ends (spec: src/lib/exclusiveLeaseIsolation.ts).
+	ctx, leaseErr := withExclusiveLeaseRequest(ctx, r, requestKey(r))
+	if leaseErr != nil {
+		writeLeaseRefusal(w, leaseErr)
+		return
+	}
+	defer releaseExclusiveLeaseFromContext(ctx)
 
 	var workingBody map[string]any
 	if err := json.Unmarshal(body, &workingBody); err != nil {
@@ -158,10 +208,28 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// In-flight budget reservation (#2720): same hold the Chat Completions
+	// lane takes, against the working body the trim already shaped.
+	releaseBudgetHold, stop := h.reserveBudget(ctx, w, workingBody, modelInfo, modelName)
+	if stop {
+		return
+	}
+	if releaseBudgetHold != nil {
+		defer releaseBudgetHold()
+	}
+
 	requiredCaps := DetectRequiredCapabilities(body)
 
 	if len(modelInfo.ComboModels) > 0 {
-		augmented, comboStrategy, injected := h.applyCapacityAdapter(modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		augmented, comboStrategy, injected := h.applyCapacityAdapter(ctx, modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		// The capacity pool can prepend a capable model from a provider the
+		// client excluded, so the augmented list faces the same preference
+		// filter the combo's own members already passed.
+		filtered, stop := h.enforcePrefs(w, prefs, augmented)
+		if stop {
+			return
+		}
+		augmented = filtered
 		if modelInfo.Strategy == "fusion" {
 			bodyJSON, err := json.Marshal(workingBody)
 			if err != nil {
@@ -179,7 +247,15 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(targetEntry, "/") && modelInfo.Provider != "" {
 		targetEntry = modelInfo.Provider + "/" + modelInfo.Model
 	}
-	augmented, strat := h.AugmentModelsWithCapacityAdapter([]string{targetEntry}, requiredCaps, requestKeyID(r))
+	augmented, strat := h.AugmentModelsWithCapacityAdapter(ctx, []string{targetEntry}, requiredCaps, requestKeyID(r))
+	// The capacity pool can prepend a capable model from a provider the
+	// client excluded, so the augmented list faces the same preference
+	// filter the target already passed.
+	filtered, stop := h.enforcePrefs(w, prefs, augmented)
+	if stop {
+		return
+	}
+	augmented = filtered
 	if len(augmented) > 1 {
 		injected := augmented[:len(augmented)-1]
 		log.Info("chat", "capacity adapter auto-switch responses", "target", reqBody.Model, "switched_to", augmented[0], "caps", keysString(requiredCaps))
@@ -199,15 +275,21 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 // cannot travel back to Responses. When the upstream speaks Responses natively
 // nothing is touched at all: upstream makes the same call by skipping
 // translation when the source format already equals the target format.
-func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string, modelInfo *ModelInfo, body *[]byte) context.Context {
+func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string, modelInfo *ModelInfo, body *[]byte) (context.Context, error) {
 	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	// #2712: the run tag rides the same context the session id does, so the
+	// usage bundle below persists it with the request's row.
+	ctx = handlerutil.WithRunTag(ctx, r.Header.Get(handlerutil.RunTagHeader))
 	ctx = executor.WithCodexLiteHeader(ctx, r.Header.Get(executor.CodexResponsesLiteHeader))
+	ctx = handlerutil.WithClientAnthropicVersion(ctx, r.Header.Get("anthropic-version"))
 	// Provider-scope limit state, installed where the request's context is built
 	// so every candidate this request tries shares one memory of which providers
 	// were full (docs/provider-limits-plan.md D7).
 	ctx = withProviderLimitState(ctx)
 	ctx = translator.WithClientFormat(ctx, translator.ClientFormatResponses)
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(requestedModel))
+	// Same per-request log-omission headers as the chat and messages lanes.
+	ctx = withLogOmission(ctx, r)
 	// The dispatching key decides which guardrail policy governs the response.
 	ctx = withGuardrailKey(ctx, requestKeyID(r))
 	// A Responses client can ask for structured output too; the flag has to be
@@ -217,28 +299,54 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 		ctx = jsonfence.With(ctx)
 	}
 
-	providerCfg, err := h.getProviderConfig(modelInfo.Provider, nil)
+	providerCfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, nil)
 	if err == nil && executor.UpstreamSpeaksResponses(modelInfo.Provider, modelInfo.Model, providerCfg) {
 		log.Debug("chat", "responses passthrough", "provider", modelInfo.Provider, "model", modelInfo.Model)
-		return ctx
+		return ctx, nil
 	}
 
 	converted, err := translator.ResponsesToChatRequest(*body)
 	if err != nil {
+		// A fail-closed allowed_tools filter or an input item with no role is
+		// a client error, not a gateway fault: surface it as a 4xx instead of
+		// forwarding a body the provider would reject.
+		if errors.Is(err, translator.ErrInvalidToolChoice) || errors.Is(err, translator.ErrMissingMessageRole) {
+			return nil, err
+		}
 		log.Error("chat", "responses request conversion failed", "error", err)
-		return ctx
+		return ctx, nil
 	}
 	if !converted.Converted {
-		return ctx
+		return ctx, nil
 	}
 	*body = converted.Body
 	ctx = translator.WithCustomToolNames(ctx, converted.CustomToolNames)
-	return translator.WithResponsesBridge(ctx)
+	return translator.WithResponsesBridge(ctx), nil
 }
 
-// handleResponsesSingleModel forwards a prepared Responses request for a single
-// model. translateResponse stays false: that flag marks a Claude Messages
-// client, and a Responses client is never one.
+func ensureResponsesChatBody(ctx context.Context, provider, wireModel string, providerCfg *providers.ProviderConfig, body []byte) (context.Context, []byte, error) {
+	if !translator.IsResponsesClient(ctx) || executor.UpstreamSpeaksResponses(provider, wireModel, providerCfg) {
+		return ctx, body, nil
+	}
+
+	converted, err := translator.ResponsesToChatRequest(body)
+	if err != nil {
+		// A fail-closed allowed_tools filter or an input item with no role is
+		// a client error, not a gateway fault: surface 4xx for this attempt.
+		if errors.Is(err, translator.ErrInvalidToolChoice) || errors.Is(err, translator.ErrMissingMessageRole) {
+			return ctx, nil, &upstreamError{StatusCode: http.StatusBadRequest, Body: []byte(err.Error()), Local: true}
+		}
+		return ctx, nil, err
+	}
+	if !converted.Converted {
+		return ctx, body, nil
+	}
+
+	ctx = translator.WithResponsesBridge(ctx)
+	ctx = translator.WithCustomToolNames(ctx, converted.CustomToolNames)
+	return ctx, converted.Body, nil
+}
+
 func (h *ChatHandler) handleResponsesSingleModel(ctx context.Context, w http.ResponseWriter, preparedReq map[string]any, modelInfo *ModelInfo, isStream bool) {
 	cw := newCommittedResponseWriter(w)
 	preparedReq["model"] = h.wireModelForNode(modelInfo.Provider, modelInfo.Model)
@@ -291,7 +399,6 @@ func (h *ChatHandler) handleResponsesSingleModel(ctx context.Context, w http.Res
 	handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
 }
 
-// usageTokenFields lists the known token counter field names on Responses API usage objects.
 var usageTokenFields = []string{
 	"total_tokens",
 	"input_tokens",
@@ -326,8 +433,6 @@ func SanitizeResponsesNullUsage(payload []byte) []byte {
 	return payload
 }
 
-// sanitizeResponsesJSON unmarshals a JSON object, sanitizes null token fields in any usage map,
-// and returns the re-serialized JSON (or the original bytes if unchanged/unparsable).
 func sanitizeResponsesJSON(raw []byte) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -343,7 +448,6 @@ func sanitizeResponsesJSON(raw []byte) []byte {
 	return out
 }
 
-// sanitizeResponsesSSE processes SSE frames line by line, sanitizing data lines that contain usage.
 func sanitizeResponsesSSE(data []byte) []byte {
 	var out bytes.Buffer
 	rest := data
@@ -385,7 +489,6 @@ func sanitizeResponsesSSE(data []byte) []byte {
 	return out.Bytes()
 }
 
-// sanitizeUsageInMap checks both top-level "usage" and nested "response" -> "usage".
 func sanitizeUsageInMap(m map[string]any) bool {
 	changed := false
 	if u, ok := m["usage"].(map[string]any); ok && u != nil {
@@ -403,7 +506,6 @@ func sanitizeUsageInMap(m map[string]any) bool {
 	return changed
 }
 
-// sanitizeUsageObject replaces any null values in token counter fields with integer 0.
 func sanitizeUsageObject(usage map[string]any) bool {
 	changed := false
 	for _, f := range usageTokenFields {
@@ -436,7 +538,6 @@ func sanitizeUsageObject(usage map[string]any) bool {
 	return changed
 }
 
-// responsesSanitizingWriter wraps http.ResponseWriter to sanitize null token counts on response.completed events.
 type responsesSanitizingWriter struct {
 	http.ResponseWriter
 }
@@ -447,6 +548,9 @@ func newResponsesSanitizingWriter(w http.ResponseWriter) *responsesSanitizingWri
 
 func (rw *responsesSanitizingWriter) Write(b []byte) (int, error) {
 	sanitized := SanitizeResponsesNullUsage(b)
+	if rw.ResponseWriter.Header().Get("Content-Type") == "" {
+		rw.ResponseWriter.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	n, err := rw.ResponseWriter.Write(sanitized)
 	if err != nil {
 		return n, err

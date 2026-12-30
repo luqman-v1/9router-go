@@ -143,9 +143,6 @@ func TestHandleModels_HiddenProviderAbsentFromEveryMode(t *testing.T) {
 	}
 }
 
-// hiddenPrefixSpellings is every ProviderModels key that resolves to a Hidden
-// provider, taken from the registry so the test keeps covering the whole set
-// rather than the names it happens to mention.
 func hiddenPrefixSpellings() map[string]bool {
 	out := make(map[string]bool, 4)
 	for id, cfg := range providers.KnownProviders {

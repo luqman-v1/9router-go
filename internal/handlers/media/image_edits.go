@@ -14,10 +14,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// HandleImageEdits handles POST /v1/images/edits (multipart/form-data and application/json).
-// It parses the request, validates required fields, converts image/mask files
-// or values to base64 Data URIs / URLs, packages the request as JSON, and forwards
-// it via the existing media forwarding pipeline.
 func (h *MediaHandler) HandleImageEdits(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {

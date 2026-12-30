@@ -12,6 +12,7 @@
   // The text is fetched from the API rather than duplicated here, so the wording
   // the user reads cannot drift from the version that was recorded.
   import { api, ApiError } from '../../api/client'
+  import { nextPollDelay, shouldStopPolling } from '../../lib/freepi-poll'
 
   interface Props {
     isOpen: boolean
@@ -37,11 +38,15 @@
   // Authorize instead of having to copy the code from one window to another.
   let verificationUriComplete = $state('')
   let sessionId = $state('')
-  let pollTimer = $state<ReturnType<typeof setInterval> | null>(null)
-  // Consecutive failed polls. Errors are surfaced, never swallowed: the previous
-  // version ignored them, so a 410 (this sign-in attempt expired) or a 502 showed
-  // up as an indefinite "Waiting for authorisation…" with no way out.
+  let pollTimer = $state<ReturnType<typeof setTimeout> | null>(null)
+  // Consecutive failed polls. free-pi-cli tolerates up to 6 transient network
+  // failures before aborting (src/auth-flow.ts pollForToken). A lower cap lets
+  // one flaky request kill an otherwise healthy sign-in: stopPolling() leaves
+  // no timer to resume it, so the modal spins forever with no way out.
   let pollFailures = $state(0)
+  // Poll cadence in seconds. The server's `retry_after` wins when present,
+  // matching the CLI's `Math.max(interval, retryAfter)` sleep between polls.
+  let pollInterval = $state(5)
   let codeCopied = $state(false)
   // Seconds since the code was issued. Shown after 45s so a stalled approval is
   // visible as elapsed time rather than an indefinite spinner.
@@ -60,8 +65,27 @@
     error = ''
     userCode = ''
     verificationUri = ''
+    verificationUriComplete = ''
     sessionId = ''
+    pollInterval = 5
+    pollFailures = 0
     void loadConsent()
+  })
+  // Background tabs have their timers throttled by the browser (Android
+  // Chrome can stretch a 5s interval to a minute). The user opens GitHub in a
+  // new tab to approve, so this modal is *always* backgrounded at the critical
+  // moment. Catch up the moment it becomes visible again rather than waiting
+  // for a throttled timer to fire.
+  $effect(() => {
+    if (typeof document === 'undefined') return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && phase === 'code' && sessionId && !busy) {
+        if (pollTimer) clearTimeout(pollTimer)
+        void pollOnce()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
   })
 
   async function loadConsent() {
@@ -80,7 +104,7 @@
 
   function stopPolling() {
     if (pollTimer) {
-      clearInterval(pollTimer)
+      clearTimeout(pollTimer)
       pollTimer = null
     }
     if (waitedTimer) {
@@ -126,8 +150,11 @@
         window.open(openUrl, '_blank')
       }
       stopPolling()
-      const interval = res.interval > 0 ? res.interval : 5
-      pollTimer = setInterval(() => void pollOnce(), interval * 1000)
+      // The CLI polls immediately too (src/auth-flow.ts), so an approval that
+      // lands between ticks is picked up without waiting a full interval.
+      pollInterval = res.interval > 0 ? res.interval : 5
+      pollFailures = 0
+      void pollOnce()
       waitedSeconds = 0
       waitedTimer = setInterval(() => {
         waitedSeconds += 1
@@ -139,11 +166,21 @@
     }
   }
 
+  // scheduleNextPoll uses a timeout rather than a fixed interval so each poll
+  // can honour the server's cadence. free-pi-cli does the same:
+  // `await sleep(Math.max(interval, retryAfter) * 1000)` between polls.
+  function scheduleNextPoll(delaySeconds: number) {
+    if (!sessionId) return
+    pollTimer = setTimeout(() => void pollOnce(), Math.max(delaySeconds, 1) * 1000)
+  }
+
   async function pollOnce() {
     if (!sessionId) return
+    let delay = pollInterval
     try {
       const res = await api.freePiPoll(sessionId)
       pollFailures = 0
+      error = ''
       if (res.status === 'connected') {
         stopPolling()
         phase = 'done'
@@ -157,30 +194,33 @@
         error = res.message || 'free-pi did not record consent for this login. Start again.'
         phase = 'consent'
         accepted = false
+        return
       }
-      // 'pending' needs no action; the next tick retries.
+      // `retry_after` is GitHub's slow_down signal. Ignore it and the server
+      // rate-limits this session into a permanent "pending".
+      delay = nextPollDelay(pollInterval, res.retryAfter)
     } catch (err) {
       pollFailures += 1
       const status = err instanceof ApiError ? err.status : 0
       const detail = err instanceof Error ? err.message : String(err)
 
-      // 410 means this attempt is gone (expired, or the gateway restarted). No
-      // amount of retrying brings it back, so say so and offer the only real fix.
-      if (status === 410) {
+      // 410 is terminal; other failures get the CLI's six-strike budget with
+      // linear backoff. Stopping at 3 used to leave a silent, permanent spinner.
+      if (shouldStopPolling(status, pollFailures)) {
         stopPolling()
-        error = 'This sign-in attempt expired before it completed. Start again — the code is still valid only until it expires.'
-        phase = 'consent'
-        accepted = false
+        error = status === 410
+          ? 'This sign-in attempt expired before it completed. Start again — the code is still valid only until it expires.'
+          : `Polling stopped after repeated failures: ${detail}. Use Start over to try a new code.`
+        if (status !== 410) {
+          phase = 'consent'
+          accepted = false
+        }
         return
       }
-
-      // Anything else is retried a few times, but the message is shown straight
-      // away so a persistent failure is visible instead of silent.
       error = detail
-      if (pollFailures >= 3) {
-        stopPolling()
-      }
+      delay = Math.max(delay, pollFailures)
     }
+    scheduleNextPoll(delay)
   }
 
   // restart discards this attempt and mints a fresh code. Useful when a code has
@@ -195,6 +235,7 @@
     accepted = false
     error = ''
     pollFailures = 0
+    pollInterval = 5
     waitedSeconds = 0
     phase = 'consent'
   }

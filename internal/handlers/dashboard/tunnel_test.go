@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// stubTailscaleHost pins both tailscale seams for the duration of the test.
-// Without it these handlers exec the real binary, so the assertions below
-// describe whatever state the developer's daemon happens to be in — and
-// HandleTailscaleEnable would run `tailscale up --reset` against it.
 func stubTailscaleHost(t *testing.T, bin string, exec func(ctx context.Context, bin string, args ...string) ([]byte, error)) {
 	t.Helper()
 	origBin, origExec := tailscaleBinFn, tailscaleExec
@@ -24,6 +20,10 @@ func stubTailscaleHost(t *testing.T, bin string, exec func(ctx context.Context, 
 }
 
 func TestHandleTunnelEndpoints(t *testing.T) {
+	// The tunnel state file is the authority for the live hostname, so without
+	// an isolated DATA_DIR this test reads the developer's real tunnel and the
+	// settings-fallback assertion below describes someone else's gateway.
+	t.Setenv("DATA_DIR", t.TempDir())
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
 

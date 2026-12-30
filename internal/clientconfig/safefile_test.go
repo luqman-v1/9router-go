@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// newBase returns an existing base directory inside its own temp dir, plus a
-// sibling "outside" directory that nothing may escape into.
 func newBase(t *testing.T) (base, outside string) {
 	t.Helper()
 	root := t.TempDir()

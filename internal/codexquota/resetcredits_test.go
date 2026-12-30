@@ -217,7 +217,6 @@ func TestConsumeResetCredit_RequiresIdempotencyKey(t *testing.T) {
 	assertResetError(t, err, 400, "idempotency_key_required")
 }
 
-// pointResetCreditURLs redirects the wham endpoints at a test server.
 func pointResetCreditURLs(t *testing.T, base string) {
 	t.Helper()
 	oldCredits, oldConsume := ResetCreditsURL, ConsumeResetCreditsURL

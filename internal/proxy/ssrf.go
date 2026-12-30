@@ -135,7 +135,6 @@ type proxyAllowlist struct {
 	hosts map[string]struct{}
 }
 
-// proxyAllowlistMax bounds the remembered proxy endpoints.
 const proxyAllowlistMax = 64
 
 func newProxyAllowlist(hosts ...string) *proxyAllowlist {
@@ -146,17 +145,6 @@ func newProxyAllowlist(hosts ...string) *proxyAllowlist {
 	return a
 }
 
-// allow records hostPort ("127.0.0.1:8888", "proxy.example") as a permitted
-// dial target.
-//
-// Matching happens in allows, on the dial address Go hands ControlContext —
-// which is a resolved "ip:port", never a name. A literal address therefore
-// matches exactly, and a proxy URL written without a port exempts its host on
-// any port (the operator named that host as their proxy; the port is implied by
-// the scheme). A proxy named by *hostname* cannot be compared there without a
-// DNS lookup in the dial path, and is not matched — the reported case, and every
-// local proxy, is written as a literal address, while a hostname proxy that
-// resolves to a public IP is never blocked to begin with.
 func (a *proxyAllowlist) allow(hostPort string) {
 	if a == nil || hostPort == "" {
 		return
@@ -175,17 +163,6 @@ func (a *proxyAllowlist) allow(hostPort string) {
 	a.hosts[hostPort] = struct{}{}
 }
 
-// allows reports whether address matches a remembered proxy endpoint. address is
-// the dial target as the ControlContext receives it ("host:port" — a resolved
-// "ip:port" for a named proxy, since Go resolves the name before the guard
-// runs); a proxy URL without an explicit port is remembered bare, so the bare
-// host is tried too.
-//
-// A proxy named by hostname is additionally matched by resolution: the
-// operator wrote "hatch-egress-proxy:3128" and Podman-internal DNS answers
-// 198.19.0.1 (a reserved range, #1078), so comparing strings never matches.
-// matchesResolved looks the remembered names up and compares IPs; the DNS
-// answer is cached there, so the hot path keeps paying no lookup.
 func (a *proxyAllowlist) allows(ctx context.Context, address, host string) bool {
 	if a == nil {
 		return false
@@ -206,9 +183,6 @@ func (a *proxyAllowlist) allows(ctx context.Context, address, host string) bool 
 	return a.matchesResolved(ctx, address, host)
 }
 
-// matchesResolved decides a hostname-named proxy by resolution. Every name the
-// allowlist remembers that is not already a literal IP is resolved (shared per
-// name via resolveProxyIPs) and compared against the dial address.
 func (a *proxyAllowlist) matchesResolved(ctx context.Context, address, host string) bool {
 	ip := netguard.ParseIP(host)
 	if ip == nil {
@@ -246,9 +220,6 @@ func (a *proxyAllowlist) matchesResolved(ctx context.Context, address, host stri
 	return false
 }
 
-// proxyResolutionTTL bounds how long a proxy name's resolved addresses stay
-// trusted. Podman/compose networks reassign container IPs on recreate, so a
-// stale answer must not exempt a stranger forever.
 const proxyResolutionTTL = 5 * time.Minute
 
 type proxyResolution struct {
@@ -270,37 +241,12 @@ var (
 	}
 )
 
-// proxyFailure remembers a failed resolution so the next dial does not pay the
-// lookup again before proxyResolutionFailureTTL passes.
 type proxyFailure struct {
 	expires time.Time
 }
 
-// proxyResolutionFailureTTL bounds how long a failed resolution is remembered.
-// It is deliberately shorter than proxyResolutionTTL: a proxy that was briefly
-// unresolvable (a container still starting) must start answering as soon as it
-// is up, not wait a full success TTL.
 const proxyResolutionFailureTTL = 30 * time.Second
 
-// resolveProxyIPs answers with the addresses a proxy name currently resolves
-// to, cached for proxyResolutionTTL and collapsed across concurrent dials by
-// singleflight so a burst of proxyconnects shares one lookup.
-//
-// The failure is cached here rather than left to singleflight: a group keeps a
-// failed result only for its in-flight window, so a name that is briefly
-// unresolvable at boot would be retried on every dial. Caching the error
-// ourselves bounds that retry cost while still letting a transient failure
-// recover at proxyResolutionFailureTTL.
-//
-// The lookup runs detached from the caller's context. A shared flight
-// inherits its FIRST caller's context, and this resolver serves every dial
-// through the same proxy: one client hanging up mid-lookup would cancel the
-// lookup for all concurrent waiters and, worse, cache the cancellation as a
-// failure — refusing every proxied dial for the failure TTL and
-// re-introducing the #1078 symptom from an unrelated aborted request. The
-// same reasoning as live_catalog.go and codex_proxy.go. The lookup itself is
-// still bounded by the stdlib resolver's per-attempt timeouts; a hung
-// answer recovers at the success/failure TTLs.
 func resolveProxyIPs(ctx context.Context, name string) []net.IP {
 	resolverMu.RLock()
 	hit, ok := resolverCache[name]
@@ -336,19 +282,8 @@ func resolveProxyIPs(ctx context.Context, name string) []net.IP {
 	return ips
 }
 
-// proxyFromEnvironment is http.ProxyFromEnvironment, indirect so a test can
-// supply a proxy without mutating the process environment: the stdlib caches
-// the environment on first use for the life of the process, which would make an
-// env-driven test depend on whether an earlier call had already frozen it.
-// The transports themselves keep using the stdlib function directly — see
-// proxyFuncIsAssigned, which tells an assigned proxy from an ambient one by that
-// function's identity.
 var proxyFromEnvironment = http.ProxyFromEnvironment
 
-// ambientProxyURL reports the proxy the environment installs for outbound
-// requests, or nil when the environment asks for a direct dial. no_proxy is
-// resolved for a public host: an environment that only excludes internal
-// targets still proxies this one.
 func ambientProxyURL() *url.URL {
 	req := &http.Request{URL: &url.URL{Scheme: "https", Host: "proxy-target.invalid"}}
 	u, err := proxyFromEnvironment(req)
@@ -358,7 +293,6 @@ func ambientProxyURL() *url.URL {
 	return u
 }
 
-// ambientProxyAllowlist permits the environment's own proxy endpoint.
 func ambientProxyAllowlist() *proxyAllowlist {
 	if u := ambientProxyURL(); u != nil {
 		return newProxyAllowlist(u.Host)
@@ -366,18 +300,23 @@ func ambientProxyAllowlist() *proxyAllowlist {
 	return nil
 }
 
-// newSafeDialerForProxy returns NewSafeDialer's dialer with the given proxy
-// endpoints exempted from the private-IP guard. A nil allowlist behaves exactly
-// like NewSafeDialer.
 func newSafeDialerForProxy(allow *proxyAllowlist) *net.Dialer {
+	return newSafeDialer(allow, false)
+}
+
+func newStrictSafeDialer(allow *proxyAllowlist) *net.Dialer {
+	return newSafeDialer(allow, true)
+}
+
+func newSafeDialer(allow *proxyAllowlist, strict bool) *net.Dialer {
 	return &net.Dialer{
 		Timeout:   30 * time.Second,
 		KeepAlive: 30 * time.Second,
 		ControlContext: func(ctx context.Context, network, address string, c syscall.RawConn) error {
-			if IsPrivateNetworkingAllowed() {
+			if !strict && IsPrivateNetworkingAllowed() {
 				return nil
 			}
-			if IsPrivateNetworkingAllowedFor(ctx) {
+			if !strict && IsPrivateNetworkingAllowedFor(ctx) {
 				return nil
 			}
 			host, _, err := net.SplitHostPort(address)
@@ -426,6 +365,20 @@ func NewSafeTransport() *http.Transport {
 	return t
 }
 
+// NewStrictSafeTransport is NewSafeTransport with an unconditional private-IP
+// guard: the dial refuses loopback / RFC1918 / link-local / metadata addresses
+// no matter how ALLOW_PRIVATE_NETWORKING is set, so a caller-supplied URL
+// (the vision bridge's remote image fetch) cannot walk the gateway into the
+// internal network. It keeps the operator's egress proxy: t.Proxy is the
+// ambient resolver and the dialer exempts that proxy endpoint, so a local
+// CONNECT proxy or sidecar still works — only the private *target* is refused.
+func NewStrictSafeTransport() *http.Transport {
+	t := constants.DefaultHTTPTransportConfig.NewTransport()
+	t.Proxy = proxyFromEnvironment
+	t.DialContext = newStrictSafeDialer(ambientProxyAllowlist()).DialContext
+	return t
+}
+
 // NewDirectSafeTransport is NewSafeTransport with the proxy disabled: it dials
 // the target from the host's own address even when the environment names a
 // proxy. Only callers whose PURPOSE is escaping an ambient proxy —
@@ -443,15 +396,42 @@ func NewDirectSafeTransport() *http.Transport {
 	return t
 }
 
+// DialableProxyScheme reports whether scheme names a proxy protocol the
+// standard transport can dial. Go's http.Transport speaks HTTP CONNECT
+// (http/https) and, natively, SOCKS5 (socks5/socks5h) — no external client and
+// no custom DialContext is involved.
+//
+// Callers use it to decide whether to install a proxy at all, so an
+// unrecognised scheme is refused where the URL is read rather than surfacing as
+// a dial-time failure after the connection has been committed to it.
+func DialableProxyScheme(scheme string) bool {
+	switch strings.ToLower(strings.TrimSpace(scheme)) {
+	case "http", "https", "socks5", "socks5h":
+		return true
+	}
+	return false
+}
+
+// ProxyURLDialable reports whether proxyURL names a scheme the standard
+// transport can dial.
+func ProxyURLDialable(proxyURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(proxyURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return DialableProxyScheme(u.Scheme)
+}
+
 // NewSafeTransportForProxy returns NewSafeTransport's transport for a caller
 // that installs its own proxy: the proxy is set on the transport and its
-// endpoint is exempted from the private-IP guard. An empty or unparseable
-// proxyURL falls back to the ambient path, so a malformed pool URL cannot
-// silently turn into a direct dial.
+// endpoint is exempted from the private-IP guard. An empty, unparseable, or
+// undialable proxyURL falls back to the ambient path, so a malformed pool URL
+// cannot silently turn into a direct dial, and a scheme the transport cannot
+// speak is refused here instead of failing at dial time.
 func NewSafeTransportForProxy(proxyURL string) *http.Transport {
 	t := constants.DefaultHTTPTransportConfig.NewTransport()
 	if proxyURL != "" {
-		if u, err := url.Parse(proxyURL); err == nil && u.Host != "" {
+		if u, err := url.Parse(proxyURL); err == nil && u.Host != "" && DialableProxyScheme(u.Scheme) {
 			t.Proxy = http.ProxyURL(u)
 			t.DialContext = newSafeDialerForProxy(newProxyAllowlist(u.Host)).DialContext
 			return t

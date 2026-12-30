@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// A Claude-shaped body can still reach Anthropic carrying a key a message
-// object does not define — a combo that mixed lanes, or a client that replayed
-// an OpenAI-shaped turn. Anthropic refuses the whole request
-// ("messages.<n>.<key>: Extra inputs are not permitted"), and the turn stays in
-// history, so every later request fails too. SanitizeClaudePassthrough is the
-// gate every Claude passthrough goes through, so it drops the keys there.
-
 // TestSanitizeClaudePassthrough_DropsForeignMessageKeys asserts on the body the
 // upstream sees, and that the turn itself is preserved.
 func TestSanitizeClaudePassthrough_DropsForeignMessageKeys(t *testing.T) {

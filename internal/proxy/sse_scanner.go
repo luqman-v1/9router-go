@@ -5,9 +5,17 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 )
+
+const maxScanLineSize = 10 * 1024 * 1024
+
+var scanBufPool = sync.Pool{New: func() any {
+	b := make([]byte, 64*1024)
+	return &b
+}}
 
 // PendingCompletionFlushTimeout bounds the wait for a deferred terminal event.
 //
@@ -82,11 +90,6 @@ func ScanStreamWithDeadline(ctx context.Context, r io.Reader, timeout time.Durat
 	})
 }
 
-// idleWatch bounds how long the scanner may wait for the next line of a stream.
-// bufio.Scanner blocks inside Read and takes no deadline, so the wait is
-// covered by closing the reader: everything an SSE stream is built from (http
-// body, io.Pipe, os.File) implements io.Closer, and a close unblocks the read
-// already in flight.
 type idleWatch struct {
 	ctx     context.Context
 	idle    time.Duration
@@ -94,7 +97,6 @@ type idleWatch struct {
 	expired atomic.Bool
 }
 
-// newIdleWatch returns a watcher, or nil when timeout <= 0 disables the bound.
 func newIdleWatch(ctx context.Context, idle time.Duration, pending func() bool) *idleWatch {
 	if idle <= 0 {
 		return nil
@@ -105,8 +107,6 @@ func newIdleWatch(ctx context.Context, idle time.Duration, pending func() bool) 
 	return &idleWatch{ctx: ctx, idle: idle, pending: pending}
 }
 
-// scan returns the next line, or false when the stream is over or the bound
-// elapsed.
 func (w *idleWatch) scan(scanner *bufio.Scanner, r io.Reader) bool {
 	if w.pending != nil && !w.pending() {
 		return scanner.Scan()
@@ -134,11 +134,14 @@ func (w *idleWatch) scan(scanner *bufio.Scanner, r io.Reader) bool {
 	return scanned
 }
 
-// scanEvents is the shared ScanStream body.
 func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 	scanner := bufio.NewScanner(r)
-	buf := make([]byte, 64*1024)
-	scanner.Buffer(buf, 10*1024*1024) // Allow lines up to 10MB (tool calls, multimodal data)
+	bufp := scanBufPool.Get().(*[]byte)
+	defer func() {
+		*bufp = (*bufp)[:cap(*bufp)]
+		scanBufPool.Put(bufp)
+	}()
+	scanner.Buffer(*bufp, maxScanLineSize) // Allow lines up to 10MB (tool calls, multimodal data)
 
 	// With a bound in place the first line is read before the watch arms,
 	// otherwise a stream that has already delivered its first event would wait
@@ -217,8 +220,6 @@ func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 	}
 }
 
-// sseFieldValue reads the value of a named SSE field line, stripping the
-// single optional leading space the spec allows after the colon.
 func sseFieldValue(line []byte, prefix string) string {
 	value := bytes.TrimPrefix(line, []byte(prefix))
 	if len(value) > 0 && value[0] == ' ' {

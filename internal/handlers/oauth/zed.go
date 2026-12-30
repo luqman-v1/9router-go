@@ -64,14 +64,6 @@ func (h *OAuthHandler) HandleZedAuthorize(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// decodeZedBase64 decodes base64url that may or may not carry padding.
-//
-// Zed's native_app_signin redirect hands back the ciphertext as padded
-// base64url ("...==" at the end for a 2048-bit RSA block), while the
-// verifier we mint is unpadded. base64.RawURLEncoding rejects the "="
-// padding outright ("illegal base64 data at input byte N"), so decoding
-// only the raw form made every real browser callback fail. Try the padded
-// form first and fall back to the raw one.
 func decodeZedBase64(s string) ([]byte, error) {
 	if b, err := base64.URLEncoding.DecodeString(s); err == nil {
 		return b, nil
@@ -133,11 +125,11 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 	}
 	priv, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
-		return "", fmt.Errorf("parse Zed private key failed: %v", err)
+		return "", fmt.Errorf("parse Zed private key failed: %w", err)
 	}
 	cipher, err := decodeZedBase64(encrypted)
 	if err != nil {
-		return "", fmt.Errorf("decode Zed token failed: %v", err)
+		return "", fmt.Errorf("decode Zed token failed: %w", err)
 	}
 	oaepErr := error(nil)
 	if plain, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, cipher, nil); err == nil {
@@ -146,18 +138,37 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 		oaepErr = err
 	}
 	if plain, err := rsa.DecryptPKCS1v15(rand.Reader, priv, cipher); err == nil {
-		// PKCS#1 v1.5 unpadding is not integrity-checked: replacement chars
-		// prove garbage output — fail loudly instead of storing it.
-		if strings.ContainsRune(string(plain), '�') {
-			return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+		// PKCS#1 v1.5 unpadding is not integrity-checked: with the wrong key
+		// OpenSSL's implicit rejection returns random bytes instead of
+		// throwing. Those are sometimes empty or a few valid UTF-8 characters
+		// (~1% of attempts), so also require something shaped like a token:
+		// printable ASCII, 16+ characters. Mirrors upstream decolua/9router
+		// 25e67940.
+		if !plausibleZedToken(string(plain)) {
+			return "", fmt.Errorf("failed to decrypt Zed access token: %w", oaepErr)
 		}
 		return string(plain), nil
 	}
-	return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+	return "", fmt.Errorf("failed to decrypt Zed access token: %w", oaepErr)
 }
 
-// HandleZedExchange decrypts the callback token and stores the connection.
-// POST /api/oauth/zed/exchange
+// plausibleZedToken reports whether decrypted bytes look like a real Zed access
+// token rather than the random output a failed PKCS#1 v1.5 unpad can return.
+// Upstream's guard is /^[\x20-\x7e\r\n\t]{16,}$/ (decolua/9router 25e67940).
+func plausibleZedToken(s string) bool {
+	if len(s) < 16 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 0x20 && c <= 0x7e) || c == '\r' || c == '\n' || c == '\t' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (h *OAuthHandler) HandleZedExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code         string `json:"code"`
@@ -208,7 +219,6 @@ func (h *OAuthHandler) HandleZedExchange(w http.ResponseWriter, r *http.Request)
 		connName = "Zed"
 	}
 	connID := "zed-" + shortHash(accessToken)
-	now := currentTimestamp()
 	psd := map[string]any{"authMethod": "oauth", "userId": userID}
 	if systemID != "" {
 		psd["systemId"] = systemID
@@ -226,24 +236,9 @@ func (h *OAuthHandler) HandleZedExchange(w http.ResponseWriter, r *http.Request)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
-	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-				connName, string(dataBytes), now, connID,
-			)
-		} else {
-			_, err = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
-				connID, "zed", connName, string(dataBytes), now, now,
-			)
-		}
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
-			return
-		}
+	if err := h.upsertOAuthExchangeConnection(r.Context(), connID, "zed", connName, dataMap, dataBytes, false); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "authorized", "id": connID, "connectionId": connID,

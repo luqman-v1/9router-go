@@ -128,6 +128,9 @@ func TestIsUsageEligibleConnection(t *testing.T) {
 		{"minimax-code-global", "mcode-lease", true},
 		{"minimax-code", "oauth", true},
 		{"minimax-code-global", "apikey", false},
+		// A provider with a header-quota preset is eligible even though no
+		// usage fetcher knows it (issue #2137).
+		{"megaseek", "apikey", true},
 	}
 	for _, c := range cases {
 		conn := testUsageConn(c.provider, c.authType)

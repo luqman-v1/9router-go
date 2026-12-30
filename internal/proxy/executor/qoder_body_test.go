@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,19 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Issue #121: every Qoder chat request answered
-//
-//	400 [FAIL]node:agent_router msg:None flow nodes found for router agent_router
-//
-// because ForwardQoder signed and forwarded the client's OpenAI body verbatim.
-// Qoder's agent_chat_generation routes to a node that has no flow for an
-// OpenAI request. These tests pin the rewrite that fixes it, and the wire
-// details that have to hold or the gateway fails the same way in a new guise:
-// the Qoder payload shape, the Encode=1 flag, the header set, and — most
-// importantly — that the COSY signature covers the *encoded* bytes.
-
-// qoderSeedCatalog installs a model_config for creds, so a test does not have
-// to stand up a model list.
 func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, configs map[string]map[string]any) {
 	t.Helper()
 	qoderCatalogMu.Lock()
@@ -36,7 +24,11 @@ func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, co
 	for key, config := range configs {
 		raw[key] = config
 	}
-	qoderCatalogs[qoderCatalogKey(creds, region)] = &qoderCatalog{rawConfigs: raw, expiresAt: time.Now().Add(time.Hour)}
+	qoderCatalogs[qoderCatalogKey(creds, region)] = &qoderCatalog{
+		rawConfigs: raw,
+		names:      qoderCatalogNames(raw),
+		expiresAt:  time.Now().Add(time.Hour),
+	}
 	t.Cleanup(func() {
 		qoderCatalogMu.Lock()
 		defer qoderCatalogMu.Unlock()
@@ -44,7 +36,6 @@ func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, co
 	})
 }
 
-// qoderRecordingServer captures the outbound request and answers with sse.
 type qoderCapture struct {
 	Body    []byte
 	Query   string
@@ -64,10 +55,6 @@ func qoderCaptureServer(t *testing.T, sse string) (*httptest.Server, *qoderCaptu
 	return srv, got
 }
 
-// qoderDecodeCaptured reverses QoderEncodeBody so a test can assert on the
-// payload Qoder actually receives. It is the inverse of the encode step, not a
-// reimplementation of the standard alphabet mapping: the substituted bytes are
-// mapped back through the same table.
 func qoderDecodeCaptured(t *testing.T, encoded []byte) map[string]any {
 	t.Helper()
 	// Rebuild the inverse substitution table.
@@ -119,9 +106,51 @@ func qoderFixture(t *testing.T) QoderCosyCreds {
 	return creds
 }
 
-// The core of issue #121: what reaches Qoder must be a Qoder payload, not the
-// client's OpenAI body. Every key here is one Qoder's router needs to match a
-// flow — missing any of them is the 400 the issue reports.
+// Qoder rejects role:developer (400 invalid_parameter) and ignores top-level
+// system on format=openai models, reading system instructions from a leading
+// role:system message. Fold system + developer into one combined string placed
+// in both top-level system and messages[0], with no raw developer role left.
+func TestForwardQoder_HoistsDeveloperIntoSystem(t *testing.T) {
+	creds := qoderFixture(t)
+	srv, got := qoderCaptureServer(t, qoderSSE(qoderChunk(`{"content":"ok"}`, `"stop"`), "[DONE]"))
+
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:      t.Context(),
+		Client:   srv.Client(),
+		Config:   &providers.ProviderConfig{BaseURL: srv.URL},
+		APIKey:   creds.AuthToken,
+		ConnData: map[string]any{"userId": creds.UserID, "machineId": creds.MachineID},
+		Body:     []byte(`{"model":"qd/qfmodel","messages":[{"role":"system","content":"SYS"},{"role":"developer","content":"DEV"},{"role":"user","content":"go"}],"stream":false,"max_tokens":10}`),
+	}
+	if err := ForwardQoder(rec, req); err != nil {
+		t.Fatalf("ForwardQoder: %v", err)
+	}
+	payload := qoderDecodeCaptured(t, got.Body)
+	system, _ := payload["system"].(string)
+	if !strings.Contains(system, "SYS") || !strings.Contains(system, "DEV") {
+		t.Errorf("system = %q, want both system and developer prompts", system)
+	}
+	messages, _ := payload["messages"].([]any)
+	if len(messages) != 2 {
+		t.Fatalf("messages = %d, want 2 (leading combined system + user)", len(messages))
+	}
+	first, _ := messages[0].(map[string]any)
+	if first["role"] != "system" || first["content"] != system {
+		t.Errorf("messages[0] = %v, want role:system matching top-level system %q", first, system)
+	}
+	for i, msg := range messages {
+		m, _ := msg.(map[string]any)
+		role, _ := m["role"].(string)
+		if role == "developer" {
+			t.Errorf("messages[%d] still carries %q role", i, role)
+		}
+		if i > 0 && role == "system" {
+			t.Errorf("messages[%d] carries duplicate %q role", i, role)
+		}
+	}
+}
+
 func TestForwardQoder_SendsQoderPayloadNotOpenAIBody(t *testing.T) {
 	creds := qoderFixture(t)
 	srv, got := qoderCaptureServer(t, qoderSSE(qoderChunk(`{"content":"pong"}`, `"stop"`), "[DONE]"))
@@ -183,13 +212,10 @@ func TestForwardQoder_SendsQoderPayloadNotOpenAIBody(t *testing.T) {
 	}
 }
 
-// Qoder routes the chat by model_config.source: the catalog's "system" puts
-// the request in the managed lane, which answers 10605 (queued, p3) for a
-// free model whenever that lane is busy — measured live, the identical
-// payload with the field absent (or "user") is served immediately. The echoed
-// entry must therefore carry everything EXCEPT source, while X-Model-Source
-// keeps reporting the catalog value.
-func TestForwardQoder_StripsSourceFromChatModelConfig(t *testing.T) {
+// Qoder routes by model_config.source: without the catalog's "system" field
+// it ignores the selected model_config and falls back to Qwen3-Max, so the
+// echoed entry keeps source while X-Model-Source still reports the catalog value.
+func TestForwardQoder_KeepsSourceInChatModelConfig(t *testing.T) {
 	creds := QoderCosyCreds{UserID: "user-1", AuthToken: "auth-token", MachineID: "machine-1"}
 	qoderSeedCatalog(t, creds, QoderRegionIntl, map[string]map[string]any{
 		"dfmodel": {"key": "dfmodel", "source": "system", "display_name": "DeepSeek-Flash", "is_free": true, "max_input_tokens": 1000000.0, "is_reasoning": true},
@@ -211,8 +237,8 @@ func TestForwardQoder_StripsSourceFromChatModelConfig(t *testing.T) {
 
 	payload := qoderDecodeCaptured(t, got.Body)
 	modelConfig, _ := payload["model_config"].(map[string]any)
-	if _, present := modelConfig["source"]; present {
-		t.Errorf(`model_config still carries "source" — Qoder routes source:"system" into the managed queue lane`)
+	if got := modelConfig["source"]; got != "system" {
+		t.Errorf("model_config source = %v, want system (missing source falls back to Qwen3-Max)", got)
 	}
 	if modelConfig["key"] != "dfmodel" || modelConfig["is_free"] != true || modelConfig["max_input_tokens"] != 1000000.0 {
 		t.Errorf("model_config lost catalog fields: %v", modelConfig)
@@ -249,13 +275,21 @@ func TestForwardQoder_DerivesStableIdentities(t *testing.T) {
 		t.Error("chat_record_id must change with the conversation")
 	}
 
+	// A different system prompt on the same user turn must not reuse the record id.
+	withSysA := buildQoderPayload(t, creds,
+		[]byte(`{"model":"qoder/qfmodel","messages":[{"role":"system","content":"persona A"},{"role":"user","content":"say pong"}]}`))
+	withSysB := buildQoderPayload(t, creds,
+		[]byte(`{"model":"qoder/qfmodel","messages":[{"role":"system","content":"persona B"},{"role":"user","content":"say pong"}]}`))
+	if withSysA.RecordID == withSysB.RecordID {
+		t.Error("chat_record_id must change with the system prompt")
+	}
+
 	// The wire prefix is not part of the key: qoder/x and x are one model.
 	if first.QoderKey != "qfmodel" {
 		t.Errorf("qoderKey = %q, want qfmodel (the qoder/ prefix must be stripped)", first.QoderKey)
 	}
 }
 
-// qoderIdentities is the subset of a built payload the identity test asserts on.
 type qoderIdentities struct {
 	QoderKey  string
 	RequestID string
@@ -342,12 +376,19 @@ func TestForwardQoder_SendsEncodeFlagAndRequiredHeaders(t *testing.T) {
 // naming the model, not reach Qoder as a payload the router cannot match.
 func TestForwardQoder_UnknownModelNamesTheModel(t *testing.T) {
 	creds := qoderFixture(t)
-	srv, _ := qoderCaptureServer(t, qoderSSE("[DONE]"))
-
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/algo/api/v2/model/list" {
+			t.Errorf("expected only a catalogue GET, got %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"chat":[{"key":"qfmodel"}]}`)
+	}))
+	defer srv.Close()
 	rec := httptest.NewRecorder()
 	req := &Request{
 		Ctx:      t.Context(),
-		Client:   srv.Client(),
+		Client:   &http.Client{Transport: rewriteTo(srv.URL)},
 		Config:   &providers.ProviderConfig{BaseURL: srv.URL},
 		APIKey:   creds.AuthToken,
 		ConnData: map[string]any{"userId": creds.UserID},
@@ -380,5 +421,60 @@ func TestForwardQoder_MissingUserIDIsA401NamingTheFix(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "userId") {
 		t.Errorf("error %q must say the userId is missing", err)
+	}
+}
+
+// Issue #1423: /algo/api/v2/image/upload signs over the ASCII decimal multipart
+// byte length while Cosy-Bodyhash/Bodylength still describe the binary body.
+func TestBuildQoderCosyHeaders_SignatureBodyKeepsBodyIntegrityHeaders(t *testing.T) {
+	body := []byte("binary multipart body")
+	sigBody := []byte(strconv.Itoa(len(body)))
+	creds := QoderCosyCreds{UserID: "user-1", AuthToken: "jt-abc"}
+	url := "https://api2.qoder.sh/algo/api/v2/image/upload?request_id=abc"
+
+	base, err := buildQoderCosyHeaders(body, url, creds)
+	if err != nil {
+		t.Fatalf("base build: %v", err)
+	}
+	signed, err := buildQoderCosyHeaders(body, url, creds, sigBody)
+	if err != nil {
+		t.Fatalf("signed build: %v", err)
+	}
+	if signed["Cosy-Bodyhash"] != base["Cosy-Bodyhash"] {
+		t.Errorf("Cosy-Bodyhash changed: %q vs %q", signed["Cosy-Bodyhash"], base["Cosy-Bodyhash"])
+	}
+	if signed["Cosy-Bodylength"] != base["Cosy-Bodylength"] {
+		t.Errorf("Cosy-Bodylength changed: %q vs %q", signed["Cosy-Bodylength"], base["Cosy-Bodylength"])
+	}
+	if signed["Cosy-Bodyhash"] != md5Hex(body) {
+		t.Errorf("Cosy-Bodyhash = %q, want %q", signed["Cosy-Bodyhash"], md5Hex(body))
+	}
+	if signed["Cosy-Bodylength"] != fmt.Sprintf("%d", len(body)) {
+		t.Errorf("Cosy-Bodylength = %q, want %d", signed["Cosy-Bodylength"], len(body))
+	}
+
+	// The Authorization signature must be computed over signatureBody, not
+	// over body: this is what keeps the body-integrity headers (hash/length)
+	// describing the binary body while the signature covers the ASCII length.
+	headers := make(http.Header)
+	for k, v := range signed {
+		headers.Set(k, v)
+	}
+	parts := strings.Split(headers.Get("Authorization"), ".")
+	if len(parts) != 3 {
+		t.Fatalf("malformed Authorization header: %q", headers.Get("Authorization"))
+	}
+	payloadB64 := parts[1]
+	cosyKey := headers.Get("Cosy-Key")
+	cosyDate := headers.Get("Cosy-Date")
+	cosySigPath := headers.Get("Cosy-Sigpath")
+	expectedSig := md5Hex([]byte(fmt.Sprintf("%s\n%s\n%s\n%s\n%s", payloadB64, cosyKey, cosyDate, string(sigBody), cosySigPath)))
+	sig := parts[2]
+	if sig != expectedSig {
+		t.Errorf("Authorization signature = %q, want %q (signature over signatureBody)", sig, expectedSig)
+	}
+	sigOverBody := md5Hex([]byte(fmt.Sprintf("%s\n%s\n%s\n%s\n%s", payloadB64, cosyKey, cosyDate, string(body), cosySigPath)))
+	if sig == sigOverBody {
+		t.Errorf("signature should differ from signature over body")
 	}
 }

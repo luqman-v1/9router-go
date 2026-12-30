@@ -5,18 +5,12 @@ import (
 	"fmt"
 )
 
-// The parser and splicer for JSONC. It consumes the token stream produced by
-// jsonclex.go, keeps a tree of tokens rather than of decoded values, and
-// replaces the bytes of exactly one literal.
-
 type jsonMember struct {
 	key    string
 	keyTok int
 	val    *jsonNode
 }
 
-// jsonNode is a parsed value. Scalars and containers share the type so the
-// navigator has one case to handle per path component.
 type jsonNode struct {
 	kind     jsonKind // jLBrace, jLBracket, or a leaf token kind
 	tok      int      // index of the token that opens the node
@@ -38,9 +32,6 @@ func (p *jsonParser) at(k jsonKind) bool {
 	return p.i < len(p.toks) && p.toks[p.i].kind == k
 }
 
-// offset is the byte offset of the current token, or the end of input when the
-// token stream is exhausted. A truncated file reaches this state, and reading
-// past the stream would be a panic on input a user typed.
 func (p *jsonParser) offset() int {
 	if p.i < len(p.toks) {
 		return p.toks[p.i].off
@@ -173,8 +164,6 @@ func (p *jsonParser) parseArray() (*jsonNode, error) {
 	}
 }
 
-// decodeJSONString unquotes a string literal. stdlib does the escape work, and
-// rejects an escape this lexer let through, which is the fail-closed answer.
 func decodeJSONString(raw []byte) (string, error) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -196,7 +185,6 @@ func parseJSONC(src []byte) (*jsonParser, *jsonNode, error) {
 	return p, n, nil
 }
 
-// patchJSONC finds the literal at e.KeyPath and replaces only its bytes.
 func patchJSONC(src []byte, e Edit) ([]byte, error) {
 	p, root, err := parseJSONC(src)
 	if err != nil {
@@ -253,9 +241,6 @@ func patchJSONC(src []byte, e Edit) ([]byte, error) {
 	return nil, fmt.Errorf("%w: empty key path", ErrKeyNotFound)
 }
 
-// bytesStart and bytesEnd bracket the whole value, container included. A scalar
-// node's own token is the value; a container's is its opening brace or bracket,
-// so its end comes from closeTok.
 func (n *jsonNode) bytesStart(toks []jsonTok) int { return toks[n.tok].off }
 
 func (n *jsonNode) bytesEnd(toks []jsonTok) int {
@@ -265,8 +250,6 @@ func (n *jsonNode) bytesEnd(toks []jsonTok) int {
 	return toks[n.tok].end()
 }
 
-// jsonValueBytes renders the replacement for one edit: caller-supplied container
-// text when ValueJSON is set, otherwise the quoted scalar in Value.
 func jsonValueBytes(e Edit) ([]byte, error) {
 	if e.ValueJSON == "" {
 		return []byte(jsoncQuote(e.Value)), nil
@@ -277,7 +260,6 @@ func jsonValueBytes(e Edit) ([]byte, error) {
 	return []byte(e.ValueJSON), nil
 }
 
-// jsonMemberEntry renders the `key: value` text a create inserts.
 func jsonMemberEntry(e Edit, key string) (string, error) {
 	if e.Delete {
 		return "", fmt.Errorf("%w: cannot delete %q, it does not exist", ErrKeyNotFound, key)
@@ -289,11 +271,6 @@ func jsonMemberEntry(e Edit, key string) (string, error) {
 	return jsoncQuote(key) + ": " + string(val), nil
 }
 
-// jsonNestedEntry renders `key: {…}` for a path that has to be created whole.
-//
-// The value is built from the remaining path rather than from ValueJSON: this
-// branch only runs when the leaf is scalar, so the nested objects are all
-// scaffolding along the way and the last element carries the caller's value.
 func jsonNestedEntry(e Edit, path []string) (string, error) {
 	leaf, err := jsonValueBytes(e)
 	if err != nil {
@@ -311,9 +288,6 @@ func jsonNestedEntry(e Edit, path []string) (string, error) {
 	return jsoncQuote(path[0]) + ": " + "{" + inner + "}", nil
 }
 
-// validateJSONValue re-parses the caller's container text once, before any
-// splice. A caller that passes malformed JSON gets an error naming its own
-// input instead of ErrInternalInconsistency after the file has been touched.
 func validateJSONValue(text string) error {
 	if _, _, err := parseJSONC([]byte(text)); err != nil {
 		return fmt.Errorf("%w: ValueJSON does not parse: %w", ErrUnsupportedStructure, err)
@@ -321,16 +295,6 @@ func validateJSONValue(text string) error {
 	return nil
 }
 
-// removeJSONMember deletes one member and the comma that separated it, keeping
-// every other byte in place.
-//
-// The comma isn't part of either member's node, so it has to be found and
-// dropped explicitly: keeping it leaves a dangling separator, and dropping the
-// wrong one joins two members. The rules are the two cases JSON allows — a
-// member that is not last takes the following comma, the last member takes the
-// preceding one — and the caller is responsible for having checked that the
-// object is left non-empty, because an empty object after a delete is only
-// correct if it was empty-ish already.
 func removeJSONMember(src []byte, toks []jsonTok, obj *jsonNode, key string) []byte {
 	idx := -1
 	for i := range obj.members {
@@ -423,8 +387,6 @@ func removeJSONMember(src []byte, toks []jsonTok, obj *jsonNode, key string) []b
 	return out
 }
 
-// findJSONComma returns the offset of the comma between two byte positions, or
-// -1 when the range holds none.
 func findJSONComma(toks []jsonTok, from, to int) int {
 	for _, t := range toks {
 		if t.kind == jComma && t.off >= from && t.off < to {
@@ -443,10 +405,6 @@ func findJSONMember(n *jsonNode, key string) *jsonMember {
 	return nil
 }
 
-// insertJSONMember appends a member to an existing object with a single
-// insertion before the closing brace. The new member lands on the closing
-// brace's line: inventing a newline would mean inventing an indent policy, and
-// the result is valid JSONC either way.
 func insertJSONMember(src []byte, toks []jsonTok, obj *jsonNode, key, entry string) []byte {
 	switch {
 	case len(obj.members) == 0:
@@ -460,8 +418,6 @@ func insertJSONMember(src []byte, toks []jsonTok, obj *jsonNode, key, entry stri
 	return splice(src, at, at, []byte(entry))
 }
 
-// verifyJSONC re-parses the spliced output. A failure here means this package
-// wrote something invalid, which is a bug and not a user error.
 func verifyJSONC(out []byte) ([]byte, error) {
 	if _, _, err := parseJSONC(out); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInternalInconsistency, err)

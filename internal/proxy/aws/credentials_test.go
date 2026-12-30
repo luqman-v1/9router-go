@@ -474,8 +474,6 @@ func TestResolveProfileTimeout(t *testing.T) {
 	}
 }
 
-// A caller that gives up first must not have its result cached: the next request has to
-// resolve again rather than inherit the abandoned credential.
 type blockingLoader struct {
 	release chan struct{}
 }

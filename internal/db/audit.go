@@ -24,16 +24,12 @@ type AuditRepo struct {
 	db *sql.DB
 }
 
-// Audit returns the audit storage bound to this repository.
 func (r *Repo) Audit() *AuditRepo { return &AuditRepo{db: r.db} }
 
-// auditColumns is the SELECT list every audit read uses, in Entry field order
-// except the chain fields, which are appended last to match the column order.
 const auditColumns = `id, tenant_id, actor, actor_type, action, target, resource_type,
 	outcome, severity, client_ip, user_agent, http_method, http_route, status_code,
 	request_id, trace_id, span_id, detail, chain_id, chain_seq, prev_hash, hash, created_at`
 
-// auditArgs returns the INSERT arguments for one entry, in column order.
 func auditArgs(e audit.Entry) []any {
 	return []any{
 		e.ID, e.TenantID, e.Actor, e.ActorType, e.Action, e.Target, e.ResourceType,
@@ -50,9 +46,6 @@ const auditInsert = `INSERT INTO audit_log (` +
 	 created_at)
 	 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
-// scanAuditRow reads one SELECT row into e. CreatedAt comes back as a
-// microsecond integer and is converted to a time.Time, so Verify can recompute
-// the entry hash exactly.
 func scanAuditRow(row interface{ Scan(...any) error }, e *audit.Entry) error {
 	var createdAtMicro int64
 	err := row.Scan(
@@ -69,8 +62,6 @@ func scanAuditRow(row interface{ Scan(...any) error }, e *audit.Entry) error {
 	return nil
 }
 
-// BatchInsert writes entries in one transaction, in order. The chain fields
-// are already set by the recorder; this is a faithful, ordered write.
 func (r *AuditRepo) BatchInsert(ctx context.Context, entries []audit.Entry) error {
 	if len(entries) == 0 {
 		return nil
@@ -115,20 +106,25 @@ type AuditFilter struct {
 	Limit      int
 }
 
-// escapeLike escapes the LIKE wildcards so an operator-supplied query is
-// matched literally rather than treated as a pattern.
 func escapeLike(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(s)
 }
 
-// List returns audit entries matching f, newest first, capped at 1000.
+func (r *AuditRepo) likeOperator() string {
+	if engineOf(r.db) == EnginePostgres {
+		return "ILIKE"
+	}
+	return "LIKE"
+}
+
 func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, error) {
+	likeOp := r.likeOperator()
 	clauses := []string{"tenant_id = ?"}
 	args := []any{AuditTenant}
 	if f.Action != "" {
 		if prefix, ok := strings.CutSuffix(f.Action, ".*"); ok {
-			clauses = append(clauses, `action LIKE ? ESCAPE '\'`)
+			clauses = append(clauses, `action `+likeOp+` ? ESCAPE '\'`)
 			args = append(args, escapeLike(prefix)+".%")
 		} else {
 			clauses = append(clauses, "action = ?")
@@ -145,8 +141,8 @@ func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, err
 	}
 	if f.Query != "" {
 		like := "%" + escapeLike(f.Query) + "%"
-		clauses = append(clauses, `(action LIKE ? ESCAPE '\' OR target LIKE ? ESCAPE '\' OR actor LIKE ? ESCAPE '\'
-			OR http_route LIKE ? ESCAPE '\' OR client_ip LIKE ? ESCAPE '\')`)
+		clauses = append(clauses, `(action `+likeOp+` ? ESCAPE '\' OR target `+likeOp+` ? ESCAPE '\' OR actor `+likeOp+` ? ESCAPE '\'
+			OR http_route `+likeOp+` ? ESCAPE '\' OR client_ip `+likeOp+` ? ESCAPE '\')`)
 		args = append(args, like, like, like, like, like)
 	}
 	if !f.Since.IsZero() {
@@ -171,8 +167,6 @@ func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, err
 	return r.query(ctx, q, args...)
 }
 
-// Chain returns up to limit rows of one writer chain with chain_seq >
-// afterSeq, in chain order. Used to verify the hash chain.
 func (r *AuditRepo) Chain(ctx context.Context, chainID string, afterSeq int64, limit int) ([]audit.Entry, error) {
 	if limit <= 0 {
 		limit = 1000
@@ -182,7 +176,6 @@ func (r *AuditRepo) Chain(ctx context.Context, chainID string, afterSeq int64, l
 	return r.query(ctx, q, chainID, afterSeq)
 }
 
-// ChainIDs lists every writer chain present in the log.
 func (r *AuditRepo) ChainIDs(ctx context.Context) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT chain_id FROM audit_log WHERE chain_id <> ''`)
 	if err != nil {
@@ -200,14 +193,30 @@ func (r *AuditRepo) ChainIDs(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// DeleteOlderThan removes entries created before cutoff and reports how many.
 func (r *AuditRepo) DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM audit_log WHERE created_at < ?`, cutoff.UnixMicro())
-	if err != nil {
-		return 0, fmt.Errorf("audit: delete old: %w", err)
+	if ctx == nil {
+		return 0, fmt.Errorf("audit: delete old: nil context")
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	removed := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return removed, fmt.Errorf("audit: delete old: %w", err)
+		}
+		res, err := r.db.ExecContext(ctx, `DELETE FROM audit_log WHERE id IN (
+			SELECT id FROM audit_log WHERE created_at < ? LIMIT ?
+		)`, cutoff.UnixMicro(), retentionChunkSize)
+		if err != nil {
+			return removed, fmt.Errorf("audit: delete old: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return removed, fmt.Errorf("audit: read deleted count: %w", err)
+		}
+		removed += affected
+		if affected < int64(retentionChunkSize) {
+			return removed, nil
+		}
+	}
 }
 
 func (r *AuditRepo) query(ctx context.Context, q string, args ...any) ([]audit.Entry, error) {

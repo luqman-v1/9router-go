@@ -7,18 +7,6 @@ import (
 	"testing"
 )
 
-// P5 Step 2 drives the access gate through the real router rather than counting
-// rows: a migration that lands the right rows still routes wrongly if the
-// decision function, the listing filter, or the resolver disagree.
-//
-// Storage failure is deliberately NOT re-tested here. The auth middleware reads
-// the key table before any handler runs, so a closed database answers 500 from
-// the middleware and never reaches the gate — the integration fixture cannot
-// isolate a gate-only storage failure. That case is pinned where it can be
-// isolated: TestModelAccess_FailClosedSemantics in
-// internal/handlers/chat/access_failclosed_test.go.
-
-// listIDs decodes /v1/models and returns the advertised ids.
 func listIDs(t *testing.T, env *Env) []string {
 	t.Helper()
 	res := env.Get(t, "/v1/models")
@@ -30,9 +18,6 @@ func listIDs(t *testing.T, env *Env) []string {
 	return list.ids()
 }
 
-// denyAllKey stores the sentinel a Node "restricted, allow nothing" key maps to.
-// The G05 importer writes exactly this value, so the gate is exercised on the
-// real payload shape rather than an empty list (which means "allow everything").
 func denyAllKey(t *testing.T, env *Env) {
 	t.Helper()
 	if err := env.Repo.SetAllowedModels("integration-key", []string{"!*"}); err != nil {

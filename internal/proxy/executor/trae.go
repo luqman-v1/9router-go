@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 )
 
@@ -39,6 +40,8 @@ func ForwardTrae(w http.ResponseWriter, req *Request) error {
 	}
 	baseURL := strings.TrimRight(req.Config.BaseURL, "/")
 	headers := traeHeaders(req.APIKey, req.IsStream)
+	// Operator Custom Headers win over the CLI defaults this lane hardcodes.
+	headers = providers.ApplyHeaderOverrides(headers, req.Config.HeaderOverrides)
 
 	mode, strategy, modelName := resolveTraeMode(oreq.Model)
 	sessionID, messageID, err := traeCreateSession(ctx, req.Client, baseURL, headers, map[string]any{
@@ -121,7 +124,7 @@ func ForwardTrae(w http.ResponseWriter, req *Request) error {
 		w.Header().Set("Connection", "keep-alive")
 		flusher, _ := w.(http.Flusher)
 		emit := func(chunk map[string]any) error {
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 			b, jerr := json.Marshal(chunk)
 			if jerr != nil {
 				return jerr
@@ -148,7 +151,15 @@ func ForwardTrae(w http.ResponseWriter, req *Request) error {
 		if errEvent != nil {
 			chunk := base(nil)
 			chunk["error"] = map[string]any{"message": "trae " + errEvent.Code + ": " + errEvent.Message, "type": "api_error"}
-			return emit(chunk)
+			_ = emit(chunk)
+			// The stream must always terminate with [DONE]: an openai-style
+			// client reading a stream that stops after the error chunk fails
+			// with an unexpected end of stream.
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
 		}
 		if err := emit(base([]map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}})); err != nil {
 			return err
@@ -239,7 +250,6 @@ func (s *traeTextState) join() string {
 	return b.String()
 }
 
-// traeFlattenQuery joins messages into the JSON-encoded query Trae expects.
 func traeFlattenQuery(messages []jsontext.Value) string {
 	var parts []string
 	for _, m := range messages {
@@ -281,9 +291,6 @@ func traeFlattenQuery(messages []jsontext.Value) string {
 	return string(q)
 }
 
-// resolveTraeMode maps the OpenAI model field to a SOLO session mode:
-// work / auto-work / solo-work select the fast auto lane; empty/auto select the
-// model picker with auto strategy; anything else pins a specific model.
 func resolveTraeMode(model string) (mode, strategy, modelName string) {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch m {
@@ -340,7 +347,6 @@ func traeHeaders(token string, stream bool) map[string]string {
 	}
 }
 
-// traeCreateSession POSTs the first turn and returns the session/message ids.
 func traeCreateSession(ctx context.Context, client *http.Client, baseURL string, headers map[string]string, body map[string]any) (string, string, error) {
 	b, err := json.Marshal(body)
 	if err != nil {

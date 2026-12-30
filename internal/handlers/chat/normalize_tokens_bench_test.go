@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// chatBodyForBench builds a Chat Completions body whose size and shape match
-// what the request path actually carries: a conversation of n assistant turns
-// and one token-limit field. It deliberately does NOT carry
-// max_completion_tokens — the fast path is about the majority of requests,
-// which name one spelling or none.
 func chatBodyForBench(n int) []byte {
 	turn := `{"role":"assistant","content":"` + strings.Repeat("agent output text ", 100) + `"}`
 	var sb strings.Builder

@@ -2,23 +2,12 @@ package dashboard
 
 import (
 	"net/http"
+	"sort"
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/providers"
 )
 
-// HandleGetProviderCatalog serves the provider registry the dashboard renders
-// its catalog from, grouped by the section each provider belongs to.
-//
-// This is the single source of truth for provider display metadata. The
-// dashboard used to ship a second copy of it in TypeScript, which meant a
-// provider added to one and not the other either vanished from the UI or
-// rendered as a bare id. Keeping it in Go also means the same metadata is
-// available to any other consumer (the changelog, tooling) without a re-sync.
-//
-// The payload is the whole registry rather than the providers an operator has
-// connected: the catalog is what the pickers and the "add provider" flow
-// browse, and those need providers that have no connection yet.
 func (h *DashboardHandler) HandleGetProviderCatalog(w http.ResponseWriter, r *http.Request) {
 	byCategory := providers.GetCatalogByCategory()
 
@@ -51,5 +40,32 @@ func (h *DashboardHandler) HandleGetProviderCatalog(w http.ResponseWriter, r *ht
 		"noAuth":     providers.NoAuthProviders(),
 		"kinds":      providers.ServiceKindLabels(),
 		"categories": providers.CategoryOrder,
+		// The prefixes a provider node may not claim. The add/edit dialog
+		// suggests a prefix derived from the node's name, and a suggestion the
+		// server answers 409 for is worse than none — so the guard's own set
+		// travels with the catalog instead of being re-guessed from the
+		// sections above, which do not cover it (57 of 292 keys are absent).
+		"reservedPrefixes": providers.ReservedProviderPrefixes(),
+		// The providers whose model catalogue HandleGetConnectionModels can
+		// enumerate. The dashboard gates its "Check Latest Models" and
+		// "Import from /models" actions on this set; the hand-copied lists it
+		// replaces drifted, hiding the buttons for providers the backend
+		// served (github, codebuddy-cn/intl, free-pi, nous, hcnsec, workbuddy,
+		// minimax, commandcode-goat) and dropping "Import from /models" for
+		// roughly fifteen more.
+		"canListModels": canListModelsProviderIDs(),
 	})
+}
+
+// canListModelsProviderIDs lists the registry providers providerSupportsModelListing
+// accepts, sorted so the payload is stable.
+func canListModelsProviderIDs() []string {
+	ids := make([]string, 0, 32)
+	for id := range providers.ProviderRegistry {
+		if providerSupportsModelListing(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }

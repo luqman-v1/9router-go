@@ -45,13 +45,6 @@ and the Privacy Policy (https://freepi.ai/privacy).
 
 Decline and nothing is sent to the free-pi server.`
 
-// HandleFreePiConsent exposes the consent screen to the dashboard.
-//
-// GET /api/oauth/free-pi/consent
-//
-// It is served from the backend so the text the user reads and the text that was
-// recorded cannot diverge, and so a wording change ships with the gate that
-// enforces it rather than with a frontend build.
 func (h *OAuthHandler) HandleFreePiConsent(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

@@ -12,6 +12,8 @@ import (
 	"9router/proxy/internal/handlers"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/pricing"
+	"9router/proxy/internal/resilience"
 )
 
 // HandlersModule provides TokenSaverConfig and sets up the server router.
@@ -31,6 +33,7 @@ func ProvideTokenSaverConfig(repo *db.Repo, params CLIParams) *handlers.TokenSav
 	}
 	if settings, err := repo.GetSettings(); err == nil && settings != nil {
 		ts.UpdateFromSettings(settings)
+		resilience.UpdateStreamRecoverySettings(settings.StreamRecoveryEnabled, settings.StreamLengthContinuationEnabled)
 		rtk := settings.RTKEnabled
 		if params.RTKSet {
 			rtk = params.RTK
@@ -66,20 +69,42 @@ func ProvideTokenSaverConfig(repo *db.Repo, params CLIParams) *handlers.TokenSav
 // SQLite file with its own in-memory LRU: the dashboard would report zero
 // entries while the engine served hits, and clearing entries from the dashboard
 // would leave the engine still serving them (see handlers.SetupRoutes).
-func ProvideRouter(repo *db.Repo, ts *handlers.TokenSaverConfig) (*chi.Mux, *chat.ChatHandler) {
+func ProvideRouter(repo *db.Repo, ts *handlers.TokenSaverConfig) (*chi.Mux, *chat.ChatHandler, error) {
+	// The operator price overlay (settings userModelPricing) is resolved in
+	// the pricing package, so it is pushed once at boot and re-pushed on
+	// every settings write (dashboard/settings.go). A nil repo is a caller
+	// without a store (router-construction tests); there is no overlay to
+	// push, and GetSettings would panic on the nil receiver.
+	if repo != nil {
+		if settings, err := repo.GetSettings(); err == nil && settings != nil {
+			pricing.SetUserPricingOverrides(settings.UserModelPricing)
+		}
+	}
+	// An invalid MAX_JSON_BODY_SIZE_MB fails the boot instead of silently
+	// serving the default.
+	jsonLimit, err := middleware.JSONBodyLimitFromEnv()
+	if err != nil {
+		return nil, nil, err
+	}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	// Body limits are path-aware: JSON APIs keep the 10MB ceiling, the media
-	// endpoints that receive multipart video/audio bodies get their own larger
-	// one (middleware.MediaBodyLimitRules). One middleware decides the ceiling
+	// Body limits are path-aware: JSON APIs get the configurable ceiling
+	// (MAX_JSON_BODY_SIZE_MB, 10MB by default), the media endpoints that
+	// receive multipart video/audio bodies get their own larger one
+	// (middleware.MediaBodyLimitRules). One middleware decides the ceiling
 	// per request — stacking a second MaxBody above this one would leave the
 	// smaller limit still cutting first (#125).
-	r.Use(middleware.MaxBodyByPath(middleware.DefaultMaxBodySize, middleware.MediaBodyLimitRules()))
+	r.Use(middleware.MaxBodyByPath(jsonLimit, middleware.MediaBodyLimitRules()))
 	r.Use(chiMiddleware.Recoverer)
 	r.Use(middleware.RequestLogger)
+	r.Use(middleware.EnforceBlockedIP(repo))
+	// Per-request client attribution (issue #2661): stamps the real client IP
+	// under the same trust rules the blocklist above enforces with, for the
+	// usage recorders to write the spam ranking's capture rows from.
+	r.Use(middleware.CaptureClientIP)
 
 	engineChatH := handlers.SetupServerRouter(r, repo, ts)
-	return r, engineChatH
+	return r, engineChatH, nil
 }
 
 // ProvideHTTPHandler provides http.Handler from *chi.Mux.

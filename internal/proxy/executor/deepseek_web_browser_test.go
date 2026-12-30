@@ -39,7 +39,7 @@ func TestDeepSeekClientBlockValues(t *testing.T) {
 	// even though the executor never sends them on a chat call.
 	want := map[string]string{
 		"x-client-bundle-id":       "com.deepseek.chat",
-		"x-client-version":         "2.5.0",
+		"x-client-version":         "2.10.0",
 		"x-client-platform":        "web",
 		"x-client-locale":          "en_US",
 		"x-device-model":           "",
@@ -67,10 +67,12 @@ func TestDeepSeekTimezoneOffsetIsEastOfUTC(t *testing.T) {
 }
 
 // The client version has to match what the site ships, because the site
-// compares it. 2.5.0 is what the live bundle hard-codes.
+// compares it. 2.10.0 is what the live bundle sends as of 2026-12-02; the
+// previous 2.5.0 stamp hit DeepSeek's raised floor and every deepseek-web
+// turn answered 40005 CLIENT_VERSION_TOO_LOW (#1748).
 func TestDeepSeekClientVersionMatchesTheSite(t *testing.T) {
-	if deepSeekWebClientVersion != "2.5.0" {
-		t.Errorf("client version = %q, want the site's 2.5.0", deepSeekWebClientVersion)
+	if deepSeekWebClientVersion != "2.10.0" {
+		t.Errorf("client version = %q, want the site's 2.10.0", deepSeekWebClientVersion)
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 const (
 	// DefaultOpenCodeUA is the official OpenCode fingerprint User-Agent.
 	// OpenCode v2 fingerprint required by the free-tier /inference/openai/v1 API.
-	DefaultOpenCodeUA = "opencode/latest/2.1.4/cli"
+	DefaultOpenCodeUA = "opencode/latest/2.6.4/cli"
 
 	// DefaultOpenCodeV1UA is the pre-v2 identity kept by the keyed lanes
 	// (opencode-zen, opencode-go): upstream decolua/9router#4842 moves only
@@ -76,13 +76,8 @@ func IsCanonicalOpenCodeSession(id string) bool {
 	return OpenCodeSessionDescendingRegex.MatchString(trimmed[4:16])
 }
 
-// opencodeStableSessionTTL bounds how long an idle stable session is reused
-// before a fresh one is minted. A var so tests can shrink the window.
 var opencodeStableSessionTTL = 30 * time.Minute
 
-// opencodeStableSessionLimit bounds the stable-session map: at the limit the
-// oldest key is evicted. Eviction and expiry are lazy (checked on read), so no
-// background goroutine runs for this cache.
 const opencodeStableSessionLimit = 1024
 
 var (
@@ -94,6 +89,7 @@ var (
 type opencodeStableEntry struct {
 	id       string
 	lastUsed time.Time
+	uses     int
 }
 
 // StableOpenCodeSessionID returns one long-lived canonical session per key,
@@ -117,11 +113,15 @@ func StableOpenCodeSessionID(key string) string {
 	defer opencodeStableMu.Unlock()
 	if entry, ok := opencodeStableSessions[key]; ok && now.Sub(entry.lastUsed) < opencodeStableSessionTTL {
 		entry.lastUsed = now
+		entry.uses++
 		opencodeStableSessions[key] = entry
 		return entry.id
 	}
 	id := GenerateOpenCodeSessionID()
-	opencodeStableSessions[key] = opencodeStableEntry{id: id, lastUsed: now}
+	// Strip the key's old order positions before appending: a stale duplicate
+	// makes lazy eviction delete this LIVE entry through the old position.
+	removeOrder(key)
+	opencodeStableSessions[key] = opencodeStableEntry{id: id, lastUsed: now, uses: 1}
 	opencodeStableOrder = append(opencodeStableOrder, key)
 	for len(opencodeStableOrder) > opencodeStableSessionLimit {
 		oldest := opencodeStableOrder[0]
@@ -129,6 +129,16 @@ func StableOpenCodeSessionID(key string) string {
 		delete(opencodeStableSessions, oldest)
 	}
 	return id
+}
+
+func removeOrder(key string) {
+	out := opencodeStableOrder[:0]
+	for _, k := range opencodeStableOrder {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	opencodeStableOrder = out
 }
 
 // ExpireStableOpenCodeSession retires the stable session minted for key, but
@@ -143,13 +153,22 @@ func ExpireStableOpenCodeSession(key, id string) bool {
 		return false
 	}
 	delete(opencodeStableSessions, key)
-	for i, k := range opencodeStableOrder {
-		if k == key {
-			opencodeStableOrder = append(opencodeStableOrder[:i], opencodeStableOrder[i+1:]...)
-			break
-		}
-	}
+	removeOrder(key)
 	return true
+}
+
+// StableOpenCodeSessionEstablished reports whether key currently holds id and
+// has already been reused across more than one request. It remains useful to
+// tests that pin the mint → establish → expire → re-mint lifecycle; rotation
+// itself no longer consults it (see opencodeSessionRotation).
+func StableOpenCodeSessionEstablished(key, id string) bool {
+	if key == "" || id == "" {
+		return false
+	}
+	opencodeStableMu.Lock()
+	defer opencodeStableMu.Unlock()
+	entry, ok := opencodeStableSessions[key]
+	return ok && entry.id == id && entry.uses > 1
 }
 
 // descendingTimeHex renders the 12-hex session prefix: the low 48 bits of
@@ -175,12 +194,37 @@ func GenerateOpenCodeRequestID() string {
 	return "msg_" + hex.EncodeToString(timeBytes[:]) + unstableRandomBase62(14)
 }
 
+// opencodeBootNonce salts every derived session with a per-process random
+// value, so a gateway restart mints fresh upstream sessions instead of
+// resuming the risk buckets a previous process burned.
+//
+// It is a var so tests can pin it. A restart changing it is the intent, not a
+// side effect: the free tier accounts its quota per upstream session, and a
+// process that starts over should not inherit the previous one's spent budget.
+var opencodeBootNonce = func() [16]byte {
+	var nonce [16]byte
+	_, _ = rand.Read(nonce[:])
+	return nonce
+}()
+
 // TranslateOpenCodeSessionID deterministically maps a downstream session id
 // onto one the upstream free tier accepts. A canonical id — ses_ shape plus
 // the descending time encoding the gate decodes — is forwarded verbatim;
 // anything else (a UUID, another gateway's session, a ses_ id carrying foreign
 // hex) is re-encoded into the descending layout with counter 1, so one
 // downstream conversation still maps to one stable upstream session.
+//
+// The time half is digest-derived, not wall-clock. That is deliberate and
+// matches GenerateOpenCodeSessionID's shape rather than contradicting it: the
+// 12-hex prefix carries 36 bits of milliseconds after the 12 counter bits are
+// reserved, and 2^36 ms tops out in 1972 — so no id in this layout, including
+// the one the official CLI mints from time.Now(), encodes a modern instant.
+// The gate decodes the layout (descending, counter 1–63) but cannot be reading
+// recency off a field that cannot express it. What the derivation must keep is
+// therefore determinism per conversation, which it does.
+//
+// opencodeBootNonce salts it so a restart derives different ids for the same
+// downstream session instead of resuming a burned quota bucket.
 func TranslateOpenCodeSessionID(sessionID, clientTool string) string {
 	trimmed := strings.TrimSpace(sessionID)
 	if IsCanonicalOpenCodeSession(trimmed) {
@@ -192,6 +236,7 @@ func TranslateOpenCodeSessionID(sessionID, clientTool string) string {
 	}
 	h := sha256.New()
 	h.Write([]byte("opencode\x00" + tool + "\x00" + trimmed))
+	h.Write(opencodeBootNonce[:])
 	digest := h.Sum(nil)
 	// Keep the deterministic time component but pin the low 12 counter bits
 	// to the small value accepted by the OpenCode v2 free-tier gate.
@@ -288,9 +333,10 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 		"x-session-id":          session,
 		"b3":                    b3,
 		"traceparent":           traceparent,
-		// Upstream defaults the project to "global"
-		// (open-sse/executors/opencode.js buildHeaders).
-		"x-opencode-project": "global",
+		// The project is derived per installation (OpenCodeProjectID): the
+		// gate accounts free quota per project, and the literal "global" a
+		// real CLI session never sends is the shared, exhausted bucket.
+		"x-opencode-project": OpenCodeProjectID(),
 	}
 	if isStream {
 		res["Accept"] = "text/event-stream"
@@ -342,6 +388,14 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 			if trimmed != "" {
 				res["traceparent"] = trimmed
 			}
+		}
+	}
+	// A session whose project rotated after a spent-bucket 429 keeps its
+	// fresh project; an explicit caller pin (handled in the loop above)
+	// still wins over both.
+	if !hasRawOpenCodeProject(rawHeaders) {
+		if project := OpenCodeProjectForSession(res["x-opencode-session"]); project != "" {
+			res["x-opencode-project"] = project
 		}
 	}
 	return res

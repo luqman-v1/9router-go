@@ -73,8 +73,6 @@ func ClaudeCLIVersion() string {
 	return defaultClaudeCLIVersion
 }
 
-// ClaudeCLIVersionLookupTTL reports whether the cached npm answer is still
-// fresh. Exported for tests that drive time.
 func claudeCLIVersionFresh() bool {
 	claudeCLIVersionMu.RLock()
 	defer claudeCLIVersionMu.RUnlock()
@@ -171,13 +169,6 @@ func ApplyClaudeCLIVersionHeader(value string) string {
 
 var claudeCLIUserAgentRE = regexp.MustCompile(`claude-cli/\d+\.\d+\.\d+`)
 
-// withClaudeIdentity stamps the live claude-cli UA onto the claude provider's
-// static headers. The registry literal cannot carry it (the version moves with
-// the npm feed), so it is applied here per request on the already-cloned
-// config — the same shape withClineIdentity uses. Never overrides an operator
-// Custom Header: ApplyHeaderOverrides wins later anyway, and a stored override
-// merged into StaticHeaders by applyProviderOverrides is treated as an
-// operator value and left untouched.
 func (h *ChatHandler) withClaudeIdentity(provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
 	if cfg == nil || provider != "claude" {
 		return cfg

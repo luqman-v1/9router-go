@@ -2,25 +2,28 @@ package providers
 
 import (
 	"math"
-	"net/http"
 	"strings"
 	"time"
 )
 
 // ErrorRule classifies an upstream error by text match or status code.
-// Checked top-to-bottom: text rules first, then status rules.
+// Checked top-to-bottom: text rules first, then status rules. A rule is
+// provider-agnostic by construction: provider-specific verdicts belong in
+// ProviderErrorRules, never in the generic table.
 type ErrorRule struct {
 	Text       string // substring match (case-insensitive); empty means not text-based
 	Status     int    // HTTP status code match; 0 means not status-based
 	CooldownMs int    // fixed cooldown duration; 0 means use exponential backoff
 	Backoff    bool   // true = use exponential backoff (rate limit)
-	// Provider scopes a text rule to one canonical provider id; empty applies
-	// to every provider.
-	Provider string
 	// Quota marks an error that means the account's credit/billing budget is
 	// spent. These do NOT clear on a short timer, so they get a long cooldown
 	// and are surfaced as a distinct status instead of a transient blip.
 	Quota bool
+	// ModelScoped marks a verdict about one model's availability on a healthy
+	// account (upstream modelScoped). The caller locks that provider/model
+	// pair and must leave the connection's account-scoped cooldown alone, so
+	// sibling models on the same key keep serving.
+	ModelScoped bool
 }
 
 // BackoffConfig controls exponential backoff scaling.
@@ -56,6 +59,12 @@ const (
 	// every turn the same address is refused on.
 	cooldownAddressRefused = 30 * 60 * 1000
 
+	// cooldownNIMClusterDegraded parks one NVIDIA NIM model whose cluster is
+	// unhealthy (upstream 2275bc0d). The API key still serves every other
+	// model, so the verdict is model-scoped: the credential is never cooled
+	// down, and the model is re-probed after a quarter hour.
+	cooldownNIMClusterDegraded = 15 * 60 * 1000
+
 	// QuotaExhaustedCooldownMs is how long an account is parked after the
 	// upstream reports its credit/quota budget is spent. Ported from the
 	// upstream classify429 helper (QUOTA_EXHAUSTED_COOLDOWN_MS): a rate limit
@@ -65,17 +74,17 @@ const (
 	QuotaExhaustedCooldownMs = 60 * 60 * 1000 // 1 hour
 )
 
-// ErrorRules is the ordered list of error classification rules, matching Next.js ERROR_RULES.
+// ErrorRules is the ordered list of provider-agnostic classification rules,
+// matching Next.js ERROR_RULES (open-sse/config/errorConfig.js).
 // Checked top-to-bottom: text rules first (by order), then status rules.
+//
+// A rule here applies to every provider, so it may only carry a verdict every
+// provider shares. A vendor's own code belongs in ProviderErrorRules: an
+// unscoped vendor code pre-empts the generic rules below and silently
+// rewrites the verdict for every other provider. That is how free-pi's
+// `rate_limit_exceeded` froze Kiro's 429 at a flat 5s, and how CodeBuddy's
+// numeric codes parked unrelated accounts.
 var ErrorRules = []ErrorRule{
-	{Text: "11158", CooldownMs: cooldownLong},
-	{Text: "model_not_in_plan", CooldownMs: cooldownLong},
-	{Text: "当前账号类型暂不支持该模型", CooldownMs: cooldownLong},
-	{Text: "14018", CooldownMs: cooldownLong},
-	{Text: "额度已用尽", CooldownMs: cooldownLong},
-	{Text: "11140", CooldownMs: cooldownAddressRefused},
-	{Text: "account has been restricted due to unusual activity", CooldownMs: cooldownAddressRefused},
-	{Text: "账号存在异常行为", CooldownMs: cooldownAddressRefused},
 	// --- Quota / credit exhaustion (checked before generic rules) ---
 	// A spent budget is not a transient throttle: give it the long cooldown
 	// instead of the 30s transient default. Without this, "insufficient
@@ -88,6 +97,11 @@ var ErrorRules = []ErrorRule{
 	{Text: "no remaining credits", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "quota exceeded", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "insufficient quota", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
+	// AutoClaw bills in points buckets and says so in those words; without
+	// them the spent bucket read as a plain 403 and the account came back
+	// after the short status cooldown instead of the quota park.
+	{Text: "insufficient points", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
+	{Text: "insufficient_points", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "monthly limit", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "frequency limit", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "payment required", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
@@ -97,41 +111,32 @@ var ErrorRules = []ErrorRule{
 	// the spent account was re-dialled all window. The allowance is spent for
 	// days, which is what this cooldown family is for.
 	{Text: "free allowance", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
-
-	// --- Text-based rules (checked first, order = priority) ---
-	// Intl gateway blocks affect the account/IP, so let the connection back
-	// off (upstream 3b137aa6): without a provider-scoped rule the messages
-	// fall through to the request-scoped 4xx path and the connection gets
-	// zero cooldown while its backoff level never moves.
-	{Provider: "codebuddy-intl", Text: "request illegal", Backoff: true},
-	{Provider: "codebuddy-intl", Text: "conversation id missing", Backoff: true},
-	// DeepSeek web account-level refusals both arrive as 403, and they are
-	// not the same verdict. A ban ("refused this account") is the account
-	// itself; an address refusal ("refused this address") is the egress, and
-	// the account should be tried from another address rather than parked
-	// forever. The generic 403 rule cannot tell them apart.
-	{Provider: "deepseek-web", Text: "refused this account", CooldownMs: cooldownBannedAccount},
-	{Provider: "deepseek-web", Text: "refused this address", CooldownMs: cooldownAddressRefused},
-	// Google permanently disables Antigravity OAuth accounts for ToS
-	// violations; nothing clears until the operator wins an appeal.
-	{Provider: "antigravity", Text: "disabled in this account for violation", CooldownMs: cooldownBannedAccount},
-	// tos_violation is deliberately NOT a standalone 24h rule: a bare
-	// tos_violation (another provider's refusal, or a user prompt echoed
-	// into an error) must not park a healthy connection. The real Google
-	// ban carries the "disabled in this account" sentence above plus the
-	// cloudcode-pa domain, which is what parks the account for 24h.
-	{Text: "rate_limit_exceeded", CooldownMs: cooldownShort},
-	{Text: "creditlimitexceeded", CooldownMs: cooldownLong},
-	{Text: "insufficient_quota", CooldownMs: cooldownLong},
-	{Text: "billing_error", CooldownMs: cooldownLong},
-	{Text: "budgetlimiterror", CooldownMs: cooldownLong},
-	{Text: "gousagelimiterror", CooldownMs: cooldownLong},
-	{Text: "free_pi_token_expired", CooldownMs: cooldownAuthDead},
+	// These two are shared vocabulary, not one vendor's: the openai/azure
+	// and new-api families answer a spent balance with them (see
+	// credits_code_park_test.go), and free-pi's daily-cap codes are a
+	// superset of the same set. A vendor-scoped reading of them would leave
+	// every other provider's spent balance on the 30s transient default.
+	{Text: "insufficient_quota", CooldownMs: cooldownLong, Quota: true},
+	{Text: "billing_error", CooldownMs: cooldownLong, Quota: true},
+	// The OpenAI-family wording for a plan that is out of room. It is a
+	// quota phrase, not a throttle: waiting does not restore it, so it sits
+	// with the quota family above (upstream decolua/9router#89cc5698). A
+	// provider whose own rule reads the same text differently still wins —
+	// free-pi's insufficient_quota lock is consulted first.
+	{Text: "exceeded your current quota", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 
 	{Text: "no credentials", CooldownMs: cooldownLong},
 	{Text: "request not allowed", CooldownMs: cooldownShort},
 	{Text: "rate limit", Backoff: true},
 	{Text: "too many requests", Backoff: true},
+	// The per-minute cap phrasings arrive on statuses with no rule of their
+	// own (413 is one), so they used to fail through with no cooldown and no
+	// rotation at all (upstream decolua/9router#89cc5698).
+	// `rate_limit_exceeded` is deliberately NOT here: it is free-pi's own
+	// spelling and the vendor-code scope invariant (test above) keeps it in
+	// ProviderErrorRules — a provider that emits it needs the same decision.
+	{Text: "tokens per minute", Backoff: true},
+	{Text: "requests per minute", Backoff: true},
 	// "credit balance is too low" stays here: it is Anthropic's wording for a
 	// spent balance but does not contain "insufficient credit", so the head
 	// quota rules above do not match it.
@@ -142,15 +147,6 @@ var ErrorRules = []ErrorRule{
 	{Text: "resource has been exhausted", Backoff: true},
 	{Text: "model_capacity_exhausted", Backoff: true},
 	{Text: "server is temporarily unavailable", Backoff: true},
-
-	{Text: "11158", CooldownMs: cooldownLong},
-	{Text: "model_not_in_plan", CooldownMs: cooldownLong},
-	{Text: "当前账号类型暂不支持该模型", CooldownMs: cooldownLong},
-	{Text: "14018", CooldownMs: cooldownLong},
-	{Text: "额度已用尽", CooldownMs: cooldownLong},
-	{Text: "11140", CooldownMs: cooldownAddressRefused},
-	{Text: "account has been restricted due to unusual activity", CooldownMs: cooldownAddressRefused},
-	{Text: "账号存在异常行为", CooldownMs: cooldownAddressRefused},
 
 	// --- Status-based rules (fallback when text doesn't match) ---
 	{Status: 401, CooldownMs: cooldownLong},
@@ -163,238 +159,86 @@ var ErrorRules = []ErrorRule{
 	{Status: 504, Backoff: true},
 }
 
-// quotaExhaustedPatterns mirror the upstream classify429 QUOTA_EXHAUSTED_PATTERNS
-// (plus the credit-balance wording gateways actually return). Matched
-// case-insensitively against the error body.
-var quotaExhaustedPatterns = []string{
-	"monthly limit",
-	"monthly quota",
-	"per month limit",
-	"per-month limit",
-	"quota exceeded",
-	"exceeded quota",
-	"exceed quota",
-	"exceeded your current quota",
-	"insufficient quota",
-	"insufficient balance",
-	"insufficient credit",
-	"billing cap",
-	"credit exhausted",
-	"credits exhausted",
-	"out of credits",
-	"no remaining credit",
-	"hard limit",
-	"plan limit",
-	"resource exhausted",
-	"individual quota reached",
-	"enable overages",
-	"billing required",
-	"payment required",
-	"balance=0",
-	// CodeBuddy words a spent model quota as a frequency limit and states when
-	// it resets: "usage exceeds frequency limit ... reset at <timestamp>". It is
-	// not a transient throttle, so it belongs with the exhausted budgets rather
-	// than the 2-second backoff floor.
-	"frequency limit",
+// codebuddyCodeRules are CodeBuddy's own error vocabulary: plan restriction
+// (11158), credit exhausted (14018), address refusal (11140) and their
+// prose forms (#856). Both CodeBuddy lanes share one executor
+// (open-sse/executors/codebuddy-intl.js), so both read them.
+var codebuddyCodeRules = []ErrorRule{
+	{Text: "11158", CooldownMs: cooldownLong},
+	{Text: "model_not_in_plan", CooldownMs: cooldownLong},
+	{Text: "当前账号类型暂不支持该模型", CooldownMs: cooldownLong},
+	{Text: "14018", CooldownMs: cooldownLong},
+	{Text: "额度已用尽", CooldownMs: cooldownLong, Quota: true},
+	{Text: "11140", CooldownMs: cooldownAddressRefused},
+	{Text: "account has been restricted due to unusual activity", CooldownMs: cooldownAddressRefused},
+	{Text: "账号存在异常行为", CooldownMs: cooldownAddressRefused},
 }
 
-// LooksLikeQuotaExhausted reports whether an error body reads as a spent
-// credit/quota budget rather than a transient failure. Exposed so the
-// dashboard can classify stored errors (which predate any live request) with
-// the same vocabulary the request path uses.
-func LooksLikeQuotaExhausted(errorText string) bool {
-	if errorText == "" {
-		return false
-	}
-	lower := strings.ToLower(errorText)
-	for _, pat := range quotaExhaustedPatterns {
-		if strings.Contains(lower, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-// rateLimitPatterns mark a throttle: the account is fine, it is being asked to
-// slow down. Kept separate from quota exhaustion because the remedy differs --
-// one waits, the other tops up. Matched case-insensitively against the error.
-var rateLimitPatterns = []string{
-	"rate limit",
-	"rate_limit",
-	"ratelimit",
-	"too many requests",
-	"resource_exhausted",
-	"resource has been exhausted",
-	"requests per minute",
-	"rpm limit",
-	"tpm limit",
-	"tokens per minute",
-	"requests per day",
-	"rpd limit",
-	"429",
-}
-
-// permanentFailurePatterns mark errors that will not clear by waiting: the
-// credential is rejected, revoked, or points at something gone. Distinct from
-// quota (needs money) and throttle (needs time) -- this needs the operator to
-// fix the key.
-var permanentFailurePatterns = []string{
-	"invalid api key",
-	"invalid_api_key",
-	"invalid key",
-	"apikey is invalid",
-	"incorrect api key",
-	"unauthorized",
-	"authentication_error",
-	"authentication failed",
-	"permission denied",
-	"access denied",
-	"not authorized",
-	"invalid_grant",
-	"invalid_token",
-	"token expired",
-	"token has expired",
-	"revoked",
-	"no credentials",
-	"account suspended",
-	"account disabled",
-	"not found",
-	// Antigravity ToS bans never clear by waiting.
-	"this service has been disabled in this account",
-	"tos_violation",
-}
-
-// LooksLikePermanentFailure reports whether an error means the credential is
-// dead rather than temporarily unusable. Used by the dashboard so a rejected
-// key is not silently reported as recovered once its cooldown lapses.
-func LooksLikePermanentFailure(errorText string) bool {
-	if errorText == "" {
-		return false
-	}
-	lower := strings.ToLower(errorText)
-	for _, pat := range permanentFailurePatterns {
-		if strings.Contains(lower, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-// throttleWindowPatterns name an explicit short window (per minute, per second,
-// rpm/tpm). These are throttles no matter what other words they carry: "quota
-// exceeded per minute" is a rate limit, not a spent balance, and telling the
-// operator to top up an account that only needs to wait is wrong advice.
-var throttleWindowPatterns = []string{
-	"per minute",
-	"per-minute",
-	"per second",
-	"per-second",
-	"per hour",
-	"requests per minute",
-	"requests per second",
-	"tokens per minute",
-	"tokens per second",
-	"rpm limit",
-	"tpm limit",
-	"rps limit",
-	"too many requests",
-}
-
-// LooksLikeThrottleWindow reports whether an error names a short rolling window
-// that resets on its own. The dashboard uses it to keep such a message out of
-// the quota-exhausted bucket, whose advice ("top up the account") would be
-// wrong. Deliberately NOT applied to the request-path quota cooldown: parking a
-// per-minute limit for an hour is wasteful, but mis-parking a real balance
-// exhaustion for 30 seconds is worse, and that path already matches the
-// narrower rules in ErrorRules.
-func LooksLikeThrottleWindow(errorText string) bool {
-	if errorText == "" {
-		return false
-	}
-	lower := strings.ToLower(errorText)
-	for _, pat := range throttleWindowPatterns {
-		if strings.Contains(lower, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-// LooksLikeRateLimited reports whether an error body reads as a throttle rather
-// than a dead account. Mirrors LooksLikeQuotaExhausted for the dashboard's
-// stored-error path.
-func LooksLikeRateLimited(errorText string) bool {
-	if errorText == "" {
-		return false
-	}
-	lower := strings.ToLower(errorText)
-	for _, pat := range rateLimitPatterns {
-		if strings.Contains(lower, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-// ModelFitErrorPatterns are the upstream messages that mean "this model cannot
-// hold the request", as opposed to "this account cannot serve it". Matched
-// case-insensitively against the error body.
-//
-// The distinction matters inside a combo: an account fault is worth another
-// connection, but a prompt that does not fit the model gets the same answer from
-// every connection to it, so the only useful move is a member with a bigger
-// context window (#338).
-var ModelFitErrorPatterns = []string{
-	"context_length_exceeded",
-	"maximum context length",
-	"prompt is too long",
-	"reduce the length of the messages",
-	"input is too long",
-	"too many tokens",
-	"context window",
-	"exceeds the maximum number of tokens",
-	// A text-only model rejects the media an older turn still carries. The
-	// trailing turn was text, so the request never registered as a vision
-	// request and the history went out verbatim; every connection to this
-	// model answers the same way, so like the length patterns above the only
-	// useful move is the next member. The quoted spellings both matter: the
-	// body is matched raw, so a JSON-encoded message carries the quotes as
-	// \" while a plain-text error body carries them bare.
-	`unsupported value \"image`,
-	`unsupported value "image`,
-	"not support image",
-	"image input not supported",
-	"images are not supported",
-}
-
-// ModelFitStatusCodes are the statuses an upstream uses to reject an oversized
-// request. A 400 carries it almost everywhere; 413 and 422 are the other two
-// spellings seen in the wild, and Zed sends it as a 403. 403 is otherwise the
-// account-refusal status, so admitting it here means every 403 is re-checked
-// against the body patterns before it can be called a fit failure — a plain
-// permission refusal still lands on the generic 403 rule. Gating on the status
-// keeps a provider's prose from triggering the classification on an unrelated
-// failure.
-var ModelFitStatusCodes = map[int]bool{
-	http.StatusBadRequest:            true, // 400
-	http.StatusRequestEntityTooLarge: true, // 413
-	http.StatusUnprocessableEntity:   true, // 422
-	http.StatusForbidden:             true, // 403, Zed
-}
-
-// IsModelFitError reports whether an upstream failure means the chosen model is
-// too small for the request rather than the connection being at fault.
-func IsModelFitError(statusCode int, body []byte) bool {
-	if !ModelFitStatusCodes[statusCode] || len(body) == 0 {
-		return false
-	}
-	text := strings.ToLower(string(body))
-	for _, pattern := range ModelFitErrorPatterns {
-		if strings.Contains(text, pattern) {
-			return true
-		}
-	}
-	return false
+// ProviderErrorRules holds the verdicts that only one provider's upstream
+// may produce, keyed by canonical provider id. They are consulted before the
+// generic table, so a vendor code never rewrites another provider's verdict,
+// and a vendor code can no longer be added to the generic table by accident:
+// the type has nowhere to put it.
+var ProviderErrorRules = map[string][]ErrorRule{
+	// Intl gateway blocks affect the account/IP, so let the connection back
+	// off (upstream 3b137aa6): without a provider-scoped rule the messages
+	// fall through to the request-scoped 4xx path and the connection gets
+	// zero cooldown while its backoff level never moves.
+	"codebuddy-intl": append([]ErrorRule{
+		{Text: "request illegal", Backoff: true},
+		{Text: "conversation id missing", Backoff: true},
+	}, codebuddyCodeRules...),
+	"codebuddy-cn": codebuddyCodeRules,
+	// DeepSeek web account-level refusals both arrive as 403, and they are
+	// not the same verdict. A ban ("refused this account") is the account
+	// itself; an address refusal ("refused this address") is the egress, and
+	// the account should be tried from another address rather than parked
+	// forever. The generic 403 rule cannot tell them apart.
+	"deepseek-web": {
+		{Text: "refused this account", CooldownMs: cooldownBannedAccount},
+		{Text: "refused this address", CooldownMs: cooldownAddressRefused},
+	},
+	// AutoClaw's spent-points verdict also arrives as a bare business code
+	// (810000, "Insufficient points") on a 402/403 body. A bare number says
+	// nothing about billing for any other vendor, so it stays scoped here;
+	// the prose forms above carry the generic reading.
+	"autoclaw": {
+		{Text: "810000", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
+	},
+	// Google permanently disables Antigravity OAuth accounts for ToS
+	// violations; nothing clears until the operator wins an appeal.
+	// tos_violation is deliberately NOT a standalone 24h rule: a bare
+	// tos_violation (another provider's refusal, or a user prompt echoed
+	// into an error) must not park a healthy connection. The real Google
+	// ban carries the "disabled in this account" sentence above plus the
+	// cloudcode-pa domain, which is what parks the account for 24h.
+	"antigravity": {
+		{Text: "disabled in this account for violation", CooldownMs: cooldownBannedAccount},
+	},
+	// NVIDIA NIM answers 400 with "degraded" when the cluster behind one
+	// model is unhealthy (upstream 2275bc0d). The credential is fine and
+	// the other models on that key are fine; parking the key would take
+	// them down with it, so the verdict is model-scoped and the model
+	// waits out a quarter hour.
+	"nvidia": {
+		{Text: "degraded", CooldownMs: cooldownNIMClusterDegraded, ModelScoped: true},
+	},
+	// free-pi's hourly cap clears at the hour boundary, so it keeps a short
+	// fixed lock and stays in rotation (#1049). Its daily codes mean the
+	// allowance is gone until 00:00, and its expired token is dead until
+	// the operator signs in again (hungkevin/free-pi-cli-proxy
+	// server.mjs:1057). Upstream decolua has no `rate_limit_exceeded` text
+	// rule at all: unscoped, that code pre-empted the generic "too many
+	// requests" backoff and froze every provider at 5s forever.
+	"free-pi": {
+		{Text: "rate_limit_exceeded", CooldownMs: cooldownShort},
+		{Text: "creditlimitexceeded", CooldownMs: cooldownLong, Quota: true},
+		{Text: "insufficient_quota", CooldownMs: cooldownLong, Quota: true},
+		{Text: "billing_error", CooldownMs: cooldownLong, Quota: true},
+		{Text: "budgetlimiterror", CooldownMs: cooldownLong, Quota: true},
+		{Text: "gousagelimiterror", CooldownMs: cooldownLong, Quota: true},
+		{Text: "free_pi_token_expired", CooldownMs: cooldownAuthDead},
+	},
 }
 
 // GetQuotaCooldown calculates exponential backoff cooldown for rate limits.
@@ -440,19 +284,87 @@ type ErrorClassification struct {
 	ShouldFallback  bool
 	CooldownMs      int
 	NewBackoffLevel int // only meaningful when the matched rule has Backoff=true
+	// ModelScoped is true when the matched rule is a verdict on one model
+	// rather than on the credential (upstream modelScoped). The caller locks
+	// the provider/model pair and must not park the connection's key.
+	ModelScoped bool
 }
 
-// ClassifyError classifies an upstream error by matching text and status against ErrorRules.
-// Returns the cooldown duration and new backoff level.
+// ClassifyError classifies an upstream error by matching text and status against
+// ErrorRules. Returns the cooldown duration and new backoff level. The body is
+// the raw upstream payload; pass it whenever it is at hand so a 400 can be
+// judged on the upstream's own code instead of on prose (see
+// ClassifyErrorForProvider). errorText alone is the extracted message, which is
+// what the rule table matches.
 // Matches Next.js checkFallbackError() in open-sse/services/accountFallback.js.
-func ClassifyError(statusCode int, errorText string, backoffLevel int) ErrorClassification {
-	return ClassifyErrorForProvider(statusCode, errorText, backoffLevel, "")
+func ClassifyError(statusCode int, errorText string, backoffLevel int, body ...[]byte) ErrorClassification {
+	return classifyError(statusCode, errorText, backoffLevel, "", body...)
 }
 
 // ClassifyErrorForProvider is ClassifyError with provider-scoped rules
 // applied: provider is the canonical provider id the request routed to
 // (aliases are resolved here, so `cbai` matches the codebuddy-intl rules).
-func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int, provider string) ErrorClassification {
+func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int, provider string, body ...[]byte) ErrorClassification {
+	return classifyError(statusCode, errorText, backoffLevel, provider, body...)
+}
+
+// classifyError is the body-aware core both exported entry points call. body is
+// optional because most callers only ever had errorText; when it is supplied it
+// is the raw upstream envelope, and the only thing read from it is the
+// structured error code.
+//
+// A structured credit code is a verdict on its own: whichever of the six codes
+// (insufficient_quota, insufficient_user_quota, insufficient_balance,
+// billing_hard_limit_reached, credit_balance_too_low, credit_balance_exhausted)
+// arrives, the account's budget is spent and it earns the quota cooldown. A 400
+// is where that matters most — openai, azure and the new-api family report a
+// spent balance as a 400 with a terse or localized message, so the prose table
+// never sees it. The code is also the only signal that cannot be the caller's
+// words quoted back: prose alone on a 400 stays request-scoped (the guard
+// below), because a 400 that echoes "insufficient_quota" as request text would
+// otherwise park a healthy shared connection for an hour.
+func classifyError(statusCode int, errorText string, backoffLevel int, provider string, body ...[]byte) ErrorClassification {
+	var raw []byte
+	if len(body) > 0 {
+		raw = body[0]
+	}
+	creditCode := creditCodeIn(raw, errorText)
+	if statusCode == 400 && creditCode != "" {
+		return ErrorClassification{
+			ShouldFallback:  true,
+			CooldownMs:      QuotaExhaustedCooldownMs,
+			NewBackoffLevel: backoffLevel,
+		}
+	}
+	quotaOn400 := statusCode != 400 || creditCode != "" || creditMessageOnlyProvider(provider)
+	return classifyErrorWithQuotaGate(statusCode, errorText, backoffLevel, provider, quotaOn400)
+}
+
+// creditMessageOnlyProviders are providers whose upstreams do answer a spent
+// balance with a 400 and no structured code (OmniRoute PR #20567). Ids are
+// canonical: ResolveAlias maps commandcode's `cmc` and bai's `b-ai` here.
+var creditMessageOnlyProviders = map[string]bool{
+	"commandcode": true,
+	"bai":         true,
+}
+
+func creditMessageOnlyProvider(provider string) bool {
+	if provider == "" {
+		return false
+	}
+	provider = ResolveAlias(provider)
+	if creditMessageOnlyProviders[provider] {
+		return true
+	}
+	for nodeType := range CompatibleNodeWires {
+		if strings.HasPrefix(provider, nodeType+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyErrorWithQuotaGate(statusCode int, errorText string, backoffLevel int, provider string, quotaOn400 bool) ErrorClassification {
 	if provider != "" {
 		provider = ResolveAlias(provider)
 	}
@@ -461,43 +373,14 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		lowerError = strings.ToLower(errorText)
 	}
 
-	for _, rule := range ErrorRules {
-		// Text-based match (substring, case-insensitive)
-		if rule.Text != "" && lowerError != "" && strings.Contains(lowerError, rule.Text) {
-			if rule.Provider != "" && rule.Provider != provider {
-				continue
-			}
-			if rule.Backoff {
-				newLevel := min(backoffLevel+1, BackoffConfig.MaxLevel)
-				return ErrorClassification{
-					ShouldFallback:  true,
-					CooldownMs:      GetQuotaCooldown(newLevel),
-					NewBackoffLevel: newLevel,
-				}
-			}
-			return ErrorClassification{
-				ShouldFallback:  true,
-				CooldownMs:      rule.CooldownMs,
-				NewBackoffLevel: backoffLevel,
-			}
-		}
-
-		// Status-based match
-		if rule.Status != 0 && rule.Status == statusCode {
-			if rule.Backoff {
-				newLevel := min(backoffLevel+1, BackoffConfig.MaxLevel)
-				return ErrorClassification{
-					ShouldFallback:  true,
-					CooldownMs:      GetQuotaCooldown(newLevel),
-					NewBackoffLevel: newLevel,
-				}
-			}
-			return ErrorClassification{
-				ShouldFallback:  true,
-				CooldownMs:      rule.CooldownMs,
-				NewBackoffLevel: backoffLevel,
-			}
-		}
+	// The provider's own verdicts come first: a vendor code means exactly one
+	// thing to that vendor, and reading it as anything else is the bug this
+	// split exists to prevent.
+	if cls, ok := matchRules(ProviderErrorRules[provider], lowerError, statusCode, backoffLevel, quotaOn400); ok {
+		return cls
+	}
+	if cls, ok := matchRules(ErrorRules, lowerError, statusCode, backoffLevel, quotaOn400); ok {
+		return cls
 	}
 	// Upstream parity (open-sse/services/accountFallback.js checkFallbackError):
 	// request-scoped 4xx that match no rule say nothing about the credential,
@@ -513,4 +396,49 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		CooldownMs:      TransientCooldownMs,
 		NewBackoffLevel: backoffLevel,
 	}
+}
+
+func matchRules(rules []ErrorRule, lowerError string, statusCode, backoffLevel int, quotaOn400 bool) (ErrorClassification, bool) {
+	for _, rule := range rules {
+		// Text-based match (substring, case-insensitive)
+		if rule.Text != "" && lowerError != "" && strings.Contains(lowerError, rule.Text) {
+			if rule.Quota && !quotaOn400 {
+				// A quota reading at a 400 with no credit code (or allow-listed
+				// provider): prose here is request text, not the account's state.
+				continue
+			}
+			if rule.Backoff {
+				newLevel := min(backoffLevel+1, BackoffConfig.MaxLevel)
+				return ErrorClassification{
+					ShouldFallback:  true,
+					CooldownMs:      GetQuotaCooldown(newLevel),
+					NewBackoffLevel: newLevel,
+				}, true
+			}
+			return ErrorClassification{
+				ShouldFallback:  true,
+				CooldownMs:      rule.CooldownMs,
+				NewBackoffLevel: backoffLevel,
+				ModelScoped:     rule.ModelScoped,
+			}, true
+		}
+
+		// Status-based match
+		if rule.Status != 0 && rule.Status == statusCode {
+			if rule.Backoff {
+				newLevel := min(backoffLevel+1, BackoffConfig.MaxLevel)
+				return ErrorClassification{
+					ShouldFallback:  true,
+					CooldownMs:      GetQuotaCooldown(newLevel),
+					NewBackoffLevel: newLevel,
+				}, true
+			}
+			return ErrorClassification{
+				ShouldFallback:  true,
+				CooldownMs:      rule.CooldownMs,
+				NewBackoffLevel: backoffLevel,
+			}, true
+		}
+	}
+	return ErrorClassification{}, false
 }

@@ -1,0 +1,222 @@
+name: Dispatch a release to the org
+
+# One place that tells every repository in the `9router-go` organisation that a
+# gateway release exists, for both channels.
+#
+# It exists because the release workflow used to name its receivers by hand
+# (`android`, `openwrt`, `wiki`), and a repository added to the organisation was
+# silently left out until somebody remembered to edit that list. The loop here
+# asks the org API for the repositories instead, so a new one starts receiving
+# releases the moment it exists — no gateway change, no second list to drift.
+#
+# Two callers:
+#   - `release.yml`, as a `workflow_call` on a tag push, with the tag it just
+#     published (one channel: the tag's own).
+#   - a maintainer, with `workflow_dispatch`, to re-drive the whole org for a
+#     version — including `both`, which sends the newest stable tag and the
+#     newest experimental tag in one run. That is the recovery path after a
+#     receiver was broken, or when a repository is added to the org.
+#
+# A repository that has no `repository_dispatch: types: [gateway-release]`
+# subscriber answers 204 and starts nothing; that is normal and printed as such,
+# so a receiver that never subscribed cannot read as "the build happened".
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to dispatch, e.g. v1.9.18
+        required: true
+        type: string
+      channel:
+        description: stable or experimental; empty derives it from the tag
+        required: false
+        type: string
+        default: ""
+    secrets:
+      APP_DISPATCH_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Which channel to re-drive; both sends the newest tag of each
+        type: choice
+        options: [both, stable, experimental]
+        default: both
+      tag:
+        description: Explicit tag (overrides channel); leave empty for the newest
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  # Read-only: the org API is read here, and the dispatch token is the secret.
+  contents: read
+
+jobs:
+  dispatch:
+    name: Dispatch to every org repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.APP_DISPATCH_TOKEN }}
+    steps:
+      - name: Resolve the tags to dispatch
+        id: tags
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+          CHANNEL_INPUT: ${{ inputs.channel }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "APP_DISPATCH_TOKEN is not set; no dispatch is possible."
+            echo "tags=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A call from release.yml passes the tag. A manual run may pass one, or
+          # ask for the newest of a channel (or of both).
+          if [ -n "$TAG_INPUT" ]; then
+            printf 'tags=%s\n' "$TAG_INPUT" >> "$GITHUB_OUTPUT"
+            echo "dispatching the given tag: $TAG_INPUT"
+            exit 0
+          fi
+          if [ "$REF_TYPE" = "tag" ]; then
+            printf 'tags=%s\n' "$REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "dispatching the workflow's own tag: $REF_NAME"
+            exit 0
+          fi
+
+          # Newest tag per channel, from the release list rather than git tags:
+          # a published release is what the receivers read, and the list is what
+          # they see. Both spellings of "experimental" agree here (`*-*`).
+          mapfile -t RELEASES < <(curl -fsSL \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -r '.[].tag_name')
+          if [ "${#RELEASES[@]}" -eq 0 ]; then
+            echo "::error::no releases in ${GITHUB_REPOSITORY}; nothing to dispatch"
+            exit 1
+          fi
+          NEWEST_STABLE=""
+          NEWEST_EXP=""
+          for TAG in "${RELEASES[@]}"; do
+            case "$TAG" in
+              *-*)
+                if [ -z "$NEWEST_EXP" ] || \
+                   [ "$(printf '%s\n%s\n' "$NEWEST_EXP" "$TAG" | sort -V | tail -1)" = "$TAG" ]; then
+                  NEWEST_EXP="$TAG"
+                fi ;;
+              *)
+                if [ -z "$NEWEST_STABLE" ] || \
+                   [ "$(printf '%s\n%s\n' "$NEWEST_STABLE" "$TAG" | sort -V | tail -1)" = "$TAG" ]; then
+                  NEWEST_STABLE="$TAG"
+                fi ;;
+            esac
+          done
+
+          TAGS=()
+          case "$CHANNEL_INPUT" in
+            both)
+              [ -n "$NEWEST_STABLE" ] && TAGS+=("$NEWEST_STABLE")
+              [ -n "$NEWEST_EXP" ] && TAGS+=("$NEWEST_EXP") ;;
+            stable)
+              [ -n "$NEWEST_STABLE" ] && TAGS+=("$NEWEST_STABLE") ;;
+            experimental)
+              [ -n "$NEWEST_EXP" ] && TAGS+=("$NEWEST_EXP") ;;
+            "")
+              echo "::error::no tag and no channel given; nothing to dispatch"
+              exit 1 ;;
+            *)
+              echo "::error::channel '$CHANNEL_INPUT' is not stable, experimental or both"
+              exit 1 ;;
+          esac
+          if [ "${#TAGS[@]}" -eq 0 ]; then
+            echo "::error::no $CHANNEL_INPUT release to dispatch"
+            exit 1
+          fi
+          {
+            echo "tags<<EOF"
+            printf '%s\n' "${TAGS[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "dispatching:"
+          printf '  %s\n' "${TAGS[@]}"
+
+      # Every repository in the org that is neither archived nor disabled. A
+      # private repository needs the token to see it, and the token does.
+      - name: List the org's repositories
+        id: repos
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "repos=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mapfile -t REPOS < <(gh api "orgs/9router-go/repos?per_page=100" --paginate \
+            --jq '.[] | select((.archived | not) and (.disabled | not)) | .full_name' | sort)
+          if [ "${#REPOS[@]}" -eq 0 ]; then
+            echo "::error::orgs/9router-go/repos returned nothing"
+            exit 1
+          fi
+          {
+            echo "repos<<EOF"
+            printf '%s\n' "${REPOS[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "org repositories:"
+          printf '  %s\n' "${REPOS[@]}"
+
+      # One dispatch per (repository, tag). Each is independent: one repository
+      # refusing the call must not silence the others, and a tag older than a
+      # repository's VERSION is that repository's own decision (openwrt skips it
+      # in its workflow, not here).
+      - name: Dispatch every (repository, tag)
+        if: steps.tags.outputs.tags != '' && steps.repos.outputs.repos != ''
+        env:
+          TAGS_INPUT: ${{ steps.tags.outputs.tags }}
+          REPOS_INPUT: ${{ steps.repos.outputs.repos }}
+        run: |
+          set -euo pipefail
+          mapfile -t TAGS <<< "$TAGS_INPUT"
+          mapfile -t REPOS <<< "$REPOS_INPUT"
+          FAILED=""
+          COUNT=0
+          for TAG in "${TAGS[@]}"; do
+            [ -n "$TAG" ] || continue
+            # The channel comes from the tag, with the rule the release
+            # workflow uses (`*-*`, not `*-exp*`), so an rc tag reads as
+            # experimental everywhere.
+            case "$TAG" in
+              *-*) CHANNEL=experimental ;;
+              *) CHANNEL=stable ;;
+            esac
+            # jq, not interpolation: a quote is legal in a git ref name and
+            # would otherwise produce an invalid JSON body.
+            BODY="$(jq -nc --arg tag "$TAG" --arg channel "$CHANNEL" \
+              '{event_type:"gateway-release",client_payload:{tag:$tag,channel:$channel}}')"
+            for REPO in "${REPOS[@]}"; do
+              [ -n "$REPO" ] || continue
+              COUNT=$((COUNT + 1))
+              echo "dispatching $REPO for $TAG ($CHANNEL)"
+              if curl -fsSL -X POST \
+                   -H "Accept: application/vnd.github+json" \
+                   -H "Authorization: Bearer $GH_TOKEN" \
+                   -H "X-GitHub-Api-Version: 2022-11-28" \
+                   "https://api.github.com/repos/$REPO/dispatches" \
+                   -d "$BODY"; then
+                echo "  accepted (204 means the repository has no matching subscriber)"
+              else
+                echo "  dispatch failed for $REPO ($TAG)"
+                FAILED="${FAILED:+$FAILED, }$REPO@$TAG"
+              fi
+            done
+          done
+          echo "sent $COUNT dispatch request(s)"
+          if [ -n "$FAILED" ]; then
+            echo "::error::the gateway-release dispatch failed for: $FAILED"
+            exit 1
+          fi
+
+      - name: Nothing to do
+        if: steps.tags.outputs.tags == '' || steps.repos.outputs.repos == ''
+        run: echo "no dispatch token or no tag; nothing was sent"

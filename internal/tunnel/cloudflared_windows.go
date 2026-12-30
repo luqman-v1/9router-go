@@ -9,13 +9,6 @@ import (
 	"syscall"
 )
 
-// configureDetached starts cloudflared in its own process group with no
-// window, so closing the dashboard — or a console window the operator is not
-// looking at — cannot take the tunnel down with it.
-//
-// CREATE_NEW_PROCESS_GROUP is what makes the child survive the parent's
-// console: without it a Ctrl-C or a console close is delivered to every
-// process attached to that console, cloudflared included.
 func configureDetached(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,

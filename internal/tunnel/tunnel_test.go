@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -18,15 +19,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// isolateDataDir points the package's data dir at a temp directory for the
-// duration of the test. Without it these tests read and write the developer's
-// real ~/.9router/tunnel, and a state.json written here would make the next
-// dashboard start believe a tunnel exists.
-//
-// Only DATA_DIR is pinned. The paths inside the package resolve from it on
-// every call, so there is nothing else to redirect — and a test that assigned
-// the path variables directly would stop compiling the moment they became
-// functions.
 func isolateDataDir(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -79,25 +71,20 @@ func TestResolveShortIDFallsBack(t *testing.T) {
 	}
 }
 
-// TestResolveShortIDStripsDoubledPrefix pins the one case the `r` prefix in the
-// dashboard creates: an operator who types the prefix the field already shows
-// gets `rajaja` stored, which serves `https://rrajaja.abc-tunnel.us` — an
-// address the worker does not route.
-//
-// The trade-off is stated here rather than hidden: an id that legitimately
-// begins with `r` is trimmed too, so `router` becomes `outer`. That is the cost
-// of guessing what the operator meant, and it is why the length guard exists —
-// it removes the prefix only when what follows is long enough to be the id they
-// actually chose. A shorter value like `r-x` is left alone and validated as-is.
+// TestResolveShortIDStripsDoubledPrefix pins the `r`-prefix behaviour: a valid
+// id is never renamed, even when it begins with `r`. The trade-off is stated
+// here rather than hidden: a pasted doubled typed prefix (`rrajaja`) keeps its
+// leading `r`, so the public URL is one character longer but still serves,
+// where the old trim renamed live ids such as `router`.
 func TestResolveShortIDStripsDoubledPrefix(t *testing.T) {
-	if got := ResolveShortID("rajaja"); got != "ajaja" {
-		t.Errorf("ResolveShortID(%q) = %q, want the typed prefix stripped", "rajaja", got)
+	if got := ResolveShortID("rajaja"); got != "rajaja" {
+		t.Errorf("ResolveShortID(%q) = %q, want the id preserved", "rajaja", got)
 	}
-	if got := ResolveShortID("rrajaja"); got != "ajaja" {
-		t.Errorf("ResolveShortID(%q) = %q, want the doubled prefix stripped", "rrajaja", got)
+	if got := ResolveShortID("rrajaja"); got != "rrajaja" {
+		t.Errorf("ResolveShortID(%q) = %q, want the valid id preserved", "rrajaja", got)
 	}
-	if got := ResolveShortID("router"); got != "outer" {
-		t.Errorf("ResolveShortID(%q) = %q, want the leading r trimmed", "router", got)
+	if got := ResolveShortID("router"); got != "router" {
+		t.Errorf("ResolveShortID(%q) = %q, want the id preserved", "router", got)
 	}
 	// A bare `r` is not an id. Stripping it leaves nothing, so the resolver
 	// falls back to a generated one rather than storing an empty shortId.
@@ -105,6 +92,18 @@ func TestResolveShortIDStripsDoubledPrefix(t *testing.T) {
 		t.Errorf("ResolveShortID(\"r\") = %q, want a generated 6-char id", got)
 	}
 }
+
+// TestResolveShortIDPreservesRPrefixedIDs pins that a valid id beginning with
+// `r` is a real shortId, not a typed prefix: renaming it silently changes the
+// public URL and breaks the reuse guard in Enable.
+func TestResolveShortIDPreservesRPrefixedIDs(t *testing.T) {
+	for _, id := range []string{"router", "redfox", "r2d2"} {
+		if got := ResolveShortID(id); got != id {
+			t.Errorf("ResolveShortID(%q) = %q, want the id preserved", id, got)
+		}
+	}
+}
+
 func TestGenerateShortIDUsesSafeAlphabet(t *testing.T) {
 	// The alphabet deliberately omits 0/O/1/l/I, which are misread when a URL
 	// is retyped by hand. A regression that reintroduces them is silent, so it
@@ -1053,13 +1052,26 @@ func TestIsCloudflareIP(t *testing.T) {
 // TestDiagnoseHostnameRejectsUnresolvable pins that a name with no DNS record
 // is reported as such rather than surfacing later as a health-check timeout.
 func TestDiagnoseHostnameRejectsUnresolvable(t *testing.T) {
-	// .invalid is reserved by RFC 2606 and never resolves.
+	// Some resolvers (VPNs, ad blockers) give even reserved names like .invalid
+	// an address, so the lookup is stubbed.
+	orig := lookupHost
+	t.Cleanup(func() { lookupHost = orig })
+	lookups := 0
+	lookupHost = func(_ context.Context, _ *net.Resolver, hostname string) ([]string, error) {
+		lookups++
+		return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
+	}
+
 	got := diagnoseHostname(context.Background(), "https://no-such-host.invalid")
 	if got == "" {
 		t.Fatal("diagnoseHostname accepted a hostname that cannot resolve")
 	}
 	if !strings.Contains(got, "does not resolve") {
 		t.Errorf("diagnoseHostname = %q, want a DNS finding", got)
+	}
+	// Every public server, then the system resolver.
+	if want := len(publicDNSServers) + 1; lookups != want {
+		t.Errorf("lookups = %d, want %d", lookups, want)
 	}
 }
 
@@ -1508,7 +1520,88 @@ func TestEnableRejectsConcurrentStart(t *testing.T) {
 		svc.mu.Unlock()
 	})
 
-	if _, err := Enable(context.Background(), Options{}); err == nil {
-		t.Fatal("Enable() during an in-flight start = nil error, want a rejection")
+	// The dashboard maps this exact sentinel to 409; a plain error would be a
+	// 500 again, which is what made a retry storm look like a crash.
+	if _, err := Enable(context.Background(), Options{}); !errors.Is(err, ErrSpawnInProgress) {
+		t.Fatalf("Enable() during an in-flight start = %v, want ErrSpawnInProgress", err)
+	}
+}
+
+// TestDisableDuringEnableHoldsSpawnGuard pins that Disable does not release
+// the spawn guard out from under an in-flight Enable.
+//
+// Disable force-clearing spawnInProgress let a second Enable pass the guard
+// and spawn a second cloudflared against the same origin port, which the
+// first Enable's health-failure path then killed. The cancelToken flip plus
+// Kill already unwind the in-flight Enable within one health-probe interval;
+// until then a second start must keep getting ErrSpawnInProgress — the 409
+// retry hint the sentinel documents.
+func TestDisableDuringEnableHoldsSpawnGuard(t *testing.T) {
+	isolateDataDir(t)
+	t.Cleanup(func() {
+		svc.mu.Lock()
+		svc.spawnInProgress = false
+		svc.cancelToken = &cancelToken{}
+		svc.activePort = 0
+		svc.mu.Unlock()
+	})
+
+	origLook := binLookPathFn
+	origSpawn := spawnFn
+	origKill := killByPortFn
+	binLookPathFn = func(string) (string, error) { return "/nonexistent/cloudflared", nil }
+	killByPortFn = func(int) {}
+	t.Cleanup(func() {
+		binLookPathFn = origLook
+		spawnFn = origSpawn
+		killByPortFn = origKill
+	})
+
+	spawnEntered := make(chan struct{})
+	release := make(chan struct{})
+	var calls int
+	spawnFn = func(string, SpawnOptions) (*SpawnResult, error) {
+		calls++
+		if calls == 1 {
+			close(spawnEntered)
+			<-release
+			return nil, errors.New("tunnel: test release")
+		}
+		return nil, errors.New("tunnel: second spawn must not run while the first holds the guard")
+	}
+
+	done := make(chan error, 1)
+	go func() { _, err := Enable(context.Background(), Options{}); done <- err }()
+	select {
+	case <-spawnEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("spawnFn was never called by the first Enable")
+	}
+
+	if err := Disable(); err != nil {
+		t.Fatalf("Disable() during an in-flight Enable = %v, want nil", err)
+	}
+
+	// The in-flight Enable still holds the guard, so the retry hint holds.
+	if !IsReconnecting() {
+		t.Fatal("IsReconnecting() = false while the first Enable is still in flight: Disable released the spawn guard")
+	}
+	if _, err := Enable(context.Background(), Options{}); !errors.Is(err, ErrSpawnInProgress) {
+		t.Fatalf("second Enable after Disable = %v, want ErrSpawnInProgress", err)
+	}
+
+	// Let the first Enable unwind; the guard must clear with it.
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first Enable did not unwind after release")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for IsReconnecting() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if IsReconnecting() {
+		t.Fatal("IsReconnecting() still true after the blocked Enable unwound")
 	}
 }

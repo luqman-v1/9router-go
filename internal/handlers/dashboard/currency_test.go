@@ -121,8 +121,6 @@ func TestNormalizeDisplayCurrency(t *testing.T) {
 	}
 }
 
-// cappedRateKeys spells the codes a capped rate table keeps: three letters only,
-// already in the order the normalizer stores them.
 func cappedRateKeys(n int) []string {
 	keys := make([]string, 0, n)
 	for i := range n {
@@ -262,7 +260,6 @@ func TestHandleRefreshCurrencyRates(t *testing.T) {
 	}
 }
 
-// rateValue reads a stored rate back as the float64 a JSON body decodes to.
 func rateValue(t *testing.T, rates map[string]any, code string) float64 {
 	t.Helper()
 	value, ok := rates[code]
@@ -366,8 +363,6 @@ func TestMergeRefreshedRates(t *testing.T) {
 	}
 }
 
-// cappedRateTable serializes a full table of n synthetic codes, so a case can
-// tell the stored rates from the one an overlay would write.
 func cappedRateTable(t *testing.T, n int, value float64) string {
 	t.Helper()
 	rates := make(map[string]any, n)

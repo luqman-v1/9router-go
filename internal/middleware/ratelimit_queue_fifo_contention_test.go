@@ -67,9 +67,6 @@ func TestQueueFIFOUnderContention(t *testing.T) {
 	}
 }
 
-// waitForQueueLen blocks until the key's queue holds at least n waiters, or the
-// deadline passes. It makes the FIFO test's enqueue order deterministic without
-// relying on sleeps.
 func waitForQueueLen(t *testing.T, rl *RateLimiter, key string, n int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

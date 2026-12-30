@@ -19,6 +19,12 @@ endif
 ifeq ($(VERSION),)
 VERSION := 1.0.0
 endif
+# GO_VERSION is the pinned Go toolchain, single source: the `toolchain`
+# directive in go.mod, read by scripts/go-version.sh. Only the Docker targets
+# consume it; the native build resolves the same pin through GOTOOLCHAIN.
+# `docker compose up` without this env var set would build with an empty
+# GO_VERSION, so the `docker` target exports it itself.
+GO_VERSION ?= $(strip $(shell bash scripts/go-version.sh 2>/dev/null))
 # STABLE_VERSION is the release the documentation describes, which is not the
 # same thing as the build being developed. VERSION carries the experimental line
 # (1.9.15-exp.16); version.json carries the release `9router-go update`
@@ -66,7 +72,7 @@ GOAMD64 ?= v1
 export CGO_ENABLED
 export GOAMD64
 
-.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge
+.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check dep-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size sanitation
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
 #
@@ -170,13 +176,17 @@ test:
 test-short:
 	go test ./...
 
-# test-race runs the same command as CI's Race detector job. -race needs cgo,
-# so it stays out of `test` and `test-short`: a toolchain without a C compiler
-# would otherwise fail there with a confusing build error rather than a clear
-# "this target needs cgo". The live upstream tests are opt-in and stay skipped.
+# test-race runs the full ./... sweep — the push/nightly form of CI's Race
+# detector job (20m timeout to match the per-package ceiling CI uses there).
+# On a PR, CI races only the packages the PR changes, so this target is the
+# one to run when a change's blast radius is in doubt. -race needs cgo, so
+# it stays out of `test` and `test-short`: a toolchain without a C compiler
+# would otherwise fail there with a confusing build error rather than a
+# clear "this target needs cgo". The live upstream tests are opt-in and
+# stay skipped.
 ## test-race — run all unit tests under the race detector
 test-race:
-	go test -race -count=1 -timeout 10m ./...
+	go test -race -count=1 -timeout 20m ./...
 
 # Live upstream tests hit real providers with your own credentials from
 # ~/.9router/db/data.sqlite. They are skipped everywhere else on purpose: the
@@ -210,7 +220,7 @@ test-integration: web-build
 vet-integration: web-build
 	go vet -tags=integration ./internal/integration/...
 
-## vet — run go vet static analysis
+## vet — run go vet static analysis (local quick check; CI's lint job runs govet via golangci-lint, and the `test` job has no separate vet step)
 vet:
 	go vet ./...
 
@@ -229,7 +239,7 @@ bench-go:
 # Instead the per-target OS/ARCH go through `export`, which is a Make directive
 # and therefore identical under sh and cmd. The export is scoped to cross-one
 # so an empty GOARCH can never leak into the normal build target.
-CROSS_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64
+CROSS_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 android-arm64
 
 ifneq ($(filter cross-one cross-tray-one,$(MAKECMDGOALS)),)
 export GOOS := $(CROSS_OS)
@@ -264,19 +274,130 @@ cross-windows-amd64:
 	@$(MAKE) --no-print-directory cross-one CROSS_OS=windows CROSS_ARCH=amd64 OUT=$(CROSS_BIN)-windows-amd64.exe
 	@$(MAKE) --no-print-directory cross-tray-one CROSS_OS=windows CROSS_ARCH=amd64 OUT=$(CROSS_BIN)-tray-windows-amd64.exe
 
-CROSS_BUILD_TARGETS := cross-linux-amd64 cross-linux-amd64-noavx cross-linux-arm64 cross-darwin-amd64 cross-darwin-arm64 cross-windows-amd64
+# The Android build of the same binary, which the APK bundles as lib9router.so
+# and — this is why it is a release asset — what the app's in-place gateway
+# updater downloads when a new gateway must ship without a new APK.
+#
+# It is not a platform Go treats like the others: no os/user, no /etc lookups,
+# and no NDK here because the only ABI published is arm64, which needs no
+# external linker. The name has to stay `9router-go-android-arm64`; the app
+# matches the release asset by that exact string.
+#
+# WHAT AN ANDROID GATEWAY CANNOT DO ON ITS OWN: it cannot reach the network
+# without DNS. There is no /etc/resolv.conf on Android, so the pure Go resolver
+# falls back to [::1]:53 and every outbound call fails with "connection
+# refused" — which reads as a provider outage. The app therefore sets
+# DNS_SERVERS (from the active network's link properties) when it spawns this
+# binary. A gateway started any other way on Android will serve locally and
+# fail every upstream request.
+cross-android-arm64:
+	@$(MAKE) --no-print-directory cross-one CROSS_OS=android CROSS_ARCH=arm64 OUT=$(CROSS_BIN)-android-arm64
+
+CROSS_BUILD_TARGETS := cross-linux-amd64 cross-linux-amd64-noavx cross-linux-arm64 cross-darwin-amd64 cross-darwin-arm64 cross-windows-amd64 cross-android-arm64
+
+# How many release targets are built at once.
+#
+# `make -j` with no number means "as many as there are", which on a 4-core box
+# ran seven `go build` invocations, each spawning up to four compiler processes
+# — roughly 28 processes competing for 4 cores and 11 GB of RAM, with swap
+# pressure. Measured on the reference dev box from a cold build cache:
+# unbounded took 18m06s, `-j4` took 14m20s, `-j2` took 16m45s. The bound is
+# what makes the build faster, not slower.
+#
+# It can still be raised on a machine that has the cores: `make -j8 cross`.
+CROSS_JOBS ?= 4
 
 cross: web-build
-	@$(MAKE) -j $(CROSS_BUILD_TARGETS)
+	@$(MAKE) -j$(CROSS_JOBS) $(CROSS_BUILD_TARGETS)
 	@ls -lh $(CROSS_BIN)-*
 	@(sha256sum $(CROSS_BIN)-* || shasum -a 256 $(CROSS_BIN)-*) > SHA256SUMS.txt
 	@cat SHA256SUMS.txt
-.PHONY: cross-one cross-tray-one $(CROSS_BUILD_TARGETS)
+
+## cross-check — compile the WHOLE MODULE for every CROSS_TARGETS pair, cgo off
+#
+# This is the portability gate of §4.F condition 1: the guarantee is per
+# package, not per binary. `make cross` links only ./cmd/9router-go/, so a
+# package the release binary does not import (cmd/9router-tray, internal/tray,
+# internal/dbtest, tools/sitegen, ...) is never compiled for a foreign target
+# by it. `go build -o /dev/null ./...` compiles every package in the module for
+# that target and fails on the first one that does not compile.
+#
+# It needs web/dist to exist (`make web-build`), because web/embed.go is a
+# //go:embed all:dist directive.
+#
+# This is CI's job on every PR (the `portability` job, parallel with `cross`), not a local development step
+# (AGENTS.md §4.I): every distinct GOOS/GOARCH recompiles the 692-package
+# dependency closure from scratch, because Go's build cache is keyed per target.
+# Run it locally only when a go.mod change makes the portability answer change
+# what you write.
+cross-check: web-build
+	@for pair in $(CROSS_TARGETS); do \
+		os=$${pair%-*}; arch=$${pair#*-}; \
+		printf '%-16s' "$$os/$$arch"; \
+		if CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOAMD64=v1 \
+			go build -o /dev/null ./... ; then \
+			echo "OK"; \
+		else \
+			echo "FAIL"; exit 1; \
+		fi; \
+	done
+
+## dep-check — fast, compile-free portability pre-flight for a dependency change
+#
+# This is what you run locally when you change go.mod. It answers the one
+# question a new dependency can break, in seconds, without compiling a single
+# package:
+#
+#   Does every package of this module still resolve for every target?
+#
+# `go list` evaluates the build constraints per GOOS/GOARCH. A package with no
+# files for that target fails the check with "build constraints exclude all Go
+# files". That is the shape of both breakages a dependency can introduce:
+#
+#   - a package that only ships files for some platforms (x_linux.go only),
+#   - a package that needs cgo and has no `!cgo` stub — with CGO_ENABLED=0 a
+#     cgo-only package has no files for the target at all.
+#
+# A cgo package that DOES have a `!cgo` stub is portable by design and is
+# correctly not reported.
+#
+# The package list is built with CGO_ENABLED=1 on purpose: with cgo disabled,
+# `go list` itself drops a cgo-only package from the list, and the check
+# would never look at it.
+#
+# Because this is compile-free, it costs seconds instead of the 10-18 minutes
+# `make cross-check` spends recompiling the 692-package closure for every
+# target (AGENTS.md §4.I). What it does NOT prove is that the code compiles —
+# a type error or an incompatible API is invisible to it. That is what CI's
+# `cross` job proves, on the PR that introduces the change.
+#
+# It needs web/dist to exist (`make web-build`), because web/embed.go is a
+# //go:embed all:dist directive.
+dep-check: web-build
+	@set -e; \
+	pkgs=$$(CGO_ENABLED=1 go list -f '{{.Dir}}' ./... | sed "s|^$$(pwd)/|./|"); \
+	for pair in $(CROSS_TARGETS); do \
+		os=$${pair%-*}; arch=$${pair#*-}; \
+		printf '%-16s' "$$os/$$arch"; \
+		err=$$(CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOAMD64=v1 \
+			go list $$pkgs 2>&1 >/dev/null | grep -v '^#' | head -2); \
+		if [ -n "$$err" ]; then \
+			echo "FAIL"; echo "$$err"; exit 1; \
+		fi; \
+		echo "OK"; \
+	done
+
+.PHONY: cross-one cross-tray-one cross-check dep-check $(CROSS_BUILD_TARGETS)
 cross-one:
 	go build -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-go/
 
+TRAY_LDFLAGS := $(LDFLAGS)
+ifeq ($(CROSS_OS),windows)
+TRAY_LDFLAGS += -H=windowsgui
+endif
+
 cross-tray-one:
-	go build -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-tray/
+	go build -ldflags="$(TRAY_LDFLAGS)" -o $(OUT) ./cmd/9router-tray/
 ## mitm-enable — start MITM proxy
 mitm-enable: build
 	$(BINARY) mitm enable
@@ -291,11 +412,12 @@ mitm-status: build
 
 ## docker — docker compose up
 docker:
-	docker compose up -d
+	GO_VERSION=$(GO_VERSION) docker compose up -d
 
 ## docker-build — build Docker image only
 docker-build:
-	docker build -t $(BINARY_NAME) .
+	docker build --build-arg GO_VERSION=$(GO_VERSION) -t $(BINARY_NAME) .
+
 
 ## wiki-build — generate the project page + wiki into _site/
 ## Two versions are passed on purpose. -version is the build being developed
@@ -311,12 +433,18 @@ wiki-build:
 ## wiki-serve — generate and serve the site locally on :8000
 wiki-serve: wiki-build
 	cd _site && python -m http.server 8000
+## audit-file-size — report code files above THRESHOLD LOC (non-blocking review signal)
+audit-file-size:
+	@python3 scripts/audit-file-size.py --threshold $(or $(THRESHOLD),500) --exemptions .github/file-size-exemptions.txt
+
+## sanitation — enforce §10 Sanitation Law on the PR diff (poteto-mode + no-comments)
+sanitation:
+	@scripts/sanitation-check.sh
 
 ## clean — remove build artifacts
 clean:
 	rm -f $(BINARY_NAME) $(BINARY_NAME)-*
-	rm -rf web/dist
-	rm -rf _site
+	rm -rf web/dist _site dist/ipk dist/ipk-bin
 
 ## help — show targets
 help:
@@ -328,3 +456,4 @@ help:
 	@echo "  make run DATA_DIR=/path/to/data  # optional; default is per-platform"
 	@echo "  make run CAVEMAN=true PONYTAIL=true AUTO_UPDATE=true"
 	@echo "  make run RTK=false"
+	@echo "  make audit-file-size THRESHOLD=500  # non-blocking; >500 is review signal, not forced cut"

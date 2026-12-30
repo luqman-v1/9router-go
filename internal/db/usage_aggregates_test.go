@@ -5,14 +5,6 @@ import (
 	"time"
 )
 
-// The Details section's Top Model card and its cache-hit rate are aggregates
-// over the trailing week. They used to be folded in the process, which meant
-// every row of the window — and the JSON payload each row carries — was
-// shipped into memory to sum two numbers. They run in SQL now, and the tests
-// below pin the counting rules the SQL keeps: the cache-inclusive row, the
-// cache-exclusive row, the uncached row that stays out of the denominator
-// entirely, and the cache-only import that is not a hit at all.
-
 func seedUsageAggregateRow(t *testing.T, repo *Repo, age time.Duration, provider, model string, prompt int, tokens string) {
 	t.Helper()
 	ts := time.Now().UTC().Add(-age).Format(time.RFC3339)

@@ -68,25 +68,25 @@ func TestParseDailyDataPure(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
-		want func(map[string]any) bool
+		want func(*dailyUsageRow) bool
 	}{
 		{
 			"empty string", "",
-			func(m map[string]any) bool { return len(m) == 0 },
+			func(row *dailyUsageRow) bool { return row.Requests == 0 },
 		},
 		{
 			"valid JSON", `{"requests":5,"cost":1.5}`,
-			func(m map[string]any) bool {
-				return m["requests"].(float64) == 5 && m["cost"].(float64) == 1.5
+			func(row *dailyUsageRow) bool {
+				return row.Requests == 5 && row.Cost == 1.5
 			},
 		},
 		{
 			"malformed JSON", "not json",
-			func(m map[string]any) bool { return len(m) == 0 },
+			func(row *dailyUsageRow) bool { return row.Requests == 0 },
 		},
 		{
 			"JSON null", "null",
-			func(m map[string]any) bool { return len(m) == 0 },
+			func(row *dailyUsageRow) bool { return row.Requests == 0 },
 		},
 	}
 	for _, tt := range tests {
@@ -102,88 +102,6 @@ func TestParseDailyDataPure(t *testing.T) {
 	}
 }
 
-func TestGetJSONIntComprehensive(t *testing.T) {
-	m := map[string]any{
-		"count":   float64(42),
-		"invalid": "not a number",
-	}
-	tests := []struct {
-		name string
-		m    map[string]any
-		key  string
-		want int
-	}{
-		{"float64 stored", m, "count", 42},
-		{"missing key", m, "missing", 0},
-		{"non-numeric value", m, "invalid", 0},
-		{"nil map", nil, "key", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getJSONInt(tt.m, tt.key)
-			if got != tt.want {
-				t.Errorf("getJSONInt() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestGetJSONFloatComprehensive(t *testing.T) {
-	m := map[string]any{
-		"price":   float64(3.14),
-		"invalid": "not a float",
-	}
-	tests := []struct {
-		name string
-		m    map[string]any
-		key  string
-		want float64
-	}{
-		{"float64 stored", m, "price", 3.14},
-		{"missing key", m, "missing", 0},
-		{"non-numeric value", m, "invalid", 0},
-		{"nil map", nil, "key", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getJSONFloat(tt.m, tt.key)
-			if got != tt.want {
-				t.Errorf("getJSONFloat() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestGetJSONMapComprehensive(t *testing.T) {
-	nested := map[string]any{"foo": "bar"}
-	m := map[string]any{
-		"existing": nested,
-		"notamap":  "stringval",
-	}
-	tests := []struct {
-		name string
-		m    map[string]any
-		key  string
-	}{
-		{"existing map", m, "existing"},
-		{"missing key creates new map", m, "newKey"},
-		{"non-map value returns new map", m, "notamap"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getJSONMap(tt.m, tt.key)
-			if got == nil {
-				t.Fatal("getJSONMap() returned nil")
-			}
-			if tt.key == "existing" {
-				if got["foo"] != "bar" {
-					t.Errorf("getJSONMap() = %v, want nested map with foo=bar", got)
-				}
-			}
-		})
-	}
-}
-
 func TestExtractRequestMessages(t *testing.T) {
 	t.Run("valid messages", func(t *testing.T) {
 		body := buildRequestBody([]translator.OpenAIMessage{
@@ -194,11 +112,11 @@ func TestExtractRequestMessages(t *testing.T) {
 		if len(msgs) != 2 {
 			t.Fatalf("expected 2 messages, got %d", len(msgs))
 		}
-		if msgs[0]["role"] != "user" || msgs[0]["content"] != "hello" {
-			t.Errorf("first message mismatch: %v", msgs[0])
+		if msgs[0].Role != "user" || msgs[0].Content != "hello" {
+			t.Errorf("first message mismatch: %+v", msgs[0])
 		}
-		if msgs[1]["role"] != "assistant" || msgs[1]["content"] != "world" {
-			t.Errorf("second message mismatch: %v", msgs[1])
+		if msgs[1].Role != "assistant" || msgs[1].Content != "world" {
+			t.Errorf("second message mismatch: %+v", msgs[1])
 		}
 	})
 
@@ -212,9 +130,9 @@ func TestExtractRequestMessages(t *testing.T) {
 			t.Fatalf("expected 1 message, got %d", len(msgs))
 		}
 		expected := longContent[:constants.MaxMessageContentLen] + "..."
-		if msgs[0]["content"] != expected {
+		if msgs[0].Content != expected {
 			t.Errorf("content truncated: got %d chars, want %d",
-				len(msgs[0]["content"]), len(expected))
+				len(msgs[0].Content), len(expected))
 		}
 	})
 
@@ -239,7 +157,7 @@ func TestExtractRequestMessages(t *testing.T) {
 				if len(msgs) != 1 {
 					t.Fatalf("expected 1 message, got %d", len(msgs))
 				}
-				got := msgs[0]["content"]
+				got := msgs[0].Content
 				if !utf8.ValidString(got) {
 					t.Errorf("truncated content is not valid UTF-8: %q", got)
 				}
@@ -269,8 +187,8 @@ func TestExtractRequestMessages(t *testing.T) {
 			t.Fatalf("expected %d messages, got %d", constants.MaxLoggedMessages, len(result))
 		}
 		// Keep last MaxLoggedMessages
-		if result[0]["content"] != "msg" {
-			t.Errorf("expected last messages, got %v", result[0])
+		if result[0].Content != "msg" {
+			t.Errorf("expected last messages, got %+v", result[0])
 		}
 	})
 
@@ -317,9 +235,9 @@ func TestExtractRequestMessagesToolCallsPreserved(t *testing.T) {
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(msgs))
 	}
-	got := msgs[0]["tool_calls"]
+	got := msgs[0].ToolCalls
 	if got == "" {
-		t.Fatalf("expected tool_calls preserved, got empty: %v", msgs[0])
+		t.Fatalf("expected tool_calls preserved, got empty: %+v", msgs[0])
 	}
 	parts := strings.Split(got, ",")
 	if len(parts) != 2 {
@@ -340,8 +258,8 @@ func TestExtractRequestMessagesToolCallsPreserved(t *testing.T) {
 		t.Errorf("whitespace-only difference must not change the hash")
 	}
 	// Tool-result turn must not sprout a phantom tool_calls field.
-	if _, ok := msgs[1]["tool_calls"]; ok {
-		t.Errorf("tool role message must not carry tool_calls: %v", msgs[1])
+	if msgs[1].ToolCalls != "" {
+		t.Errorf("tool role message must not carry tool_calls: %+v", msgs[1])
 	}
 }
 
@@ -414,5 +332,114 @@ func BenchmarkTruncateDetailTextNoCut(b *testing.B) {
 		if got := truncateDetailText(content, constants.MaxMessageContentLen, "..."); !utf8.ValidString(got) {
 			b.Fatalf("invalid UTF-8: %q", got)
 		}
+	}
+}
+
+// A Claude tool turn used to be logged as an empty message: extractContent read
+// only a block's "text" key, which a tool_use and a tool_result do not have.
+func TestExtractContentKeepsClaudeToolBlocks(t *testing.T) {
+	got := extractContent([]any{
+		map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "ls"}},
+		map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "NEEDLE-RESULT"},
+		map[string]any{"type": "thinking", "thinking": "NEEDLE-THOUGHT"},
+	})
+	for _, want := range []string{"tool_use Bash", "NEEDLE-RESULT", "NEEDLE-THOUGHT"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("logged content dropped %q: %q", want, got)
+		}
+	}
+}
+
+// A plain text block must still log as its own text, unchanged.
+func TestExtractContentKeepsPlainText(t *testing.T) {
+	if got := extractContent([]any{map[string]any{"type": "text", "text": "hello"}}); got != "hello" {
+		t.Errorf("plain text changed: %q", got)
+	}
+	if got := extractContent("already a string"); got != "already a string" {
+		t.Errorf("string content changed: %q", got)
+	}
+}
+
+// A thinking block whose payload is null or not a string must not panic the
+// request the log only describes.
+func TestExtractContentThinkingPayloadIsChecked(t *testing.T) {
+	cases := []any{
+		map[string]any{"type": "thinking"},
+		map[string]any{"type": "thinking", "thinking": nil},
+		map[string]any{"type": "thinking", "thinking": 42},
+		map[string]any{"type": "thinking", "thinking": map[string]any{"a": 1}},
+	}
+	for _, c := range cases {
+		if got := extractContent([]any{c}); got == "" {
+			t.Errorf("thinking block produced nothing: %v", c)
+		}
+	}
+}
+
+// A turn carrying many blocks must not scale the preview with the block count:
+// the shared budget is the cap the caller applies anyway.
+func TestExtractContentBudgetIsShared(t *testing.T) {
+	blocks := make([]any, 200)
+	for i := range blocks {
+		blocks[i] = map[string]any{"type": "text", "text": strings.Repeat("x", 500)}
+	}
+	if got := len(extractContent(blocks)); got > constants.MaxMessageContentLen+100 {
+		t.Errorf("preview grew with the block count: %d bytes", got)
+	}
+	// A single oversized block is bounded the same way.
+	one := extractContent([]any{map[string]any{"type": "text", "text": strings.Repeat("x", 100000)}})
+	if len(one) > constants.MaxMessageContentLen+100 {
+		t.Errorf("single oversized block not bounded: %d bytes", len(one))
+	}
+}
+
+// A tool payload is never serialised: the arguments already travel as
+// name#hash8, and marshalling arbitrary input would allocate in proportion to
+// a body the preview discards.
+func TestExtractContentDoesNotMarshalToolInput(t *testing.T) {
+	huge := map[string]any{"command": strings.Repeat("A", 100000)}
+	got := extractContent([]any{map[string]any{"type": "tool_use", "id": "t", "name": "Bash", "input": huge}})
+	if len(got) > 200 {
+		t.Errorf("tool input leaked into the preview: %d bytes", len(got))
+	}
+	if !strings.Contains(got, "tool_use Bash") {
+		t.Errorf("tool name missing: %q", got)
+	}
+}
+
+// A tool result is logged from a string shape only. Anything else gets the
+// marker, so no recursion walks a payload the preview discards.
+func TestExtractContentDoesNotRecurseToolResult(t *testing.T) {
+	nested := []any{
+		map[string]any{"type": "text", "text": strings.Repeat("A", 200)},
+		map[string]any{"type": "text", "text": strings.Repeat("B", 200)},
+	}
+	got := extractContent([]any{map[string]any{"type": "tool_result", "tool_use_id": "t", "content": nested}})
+	if len(got) > 200 {
+		t.Errorf("nested tool result was traversed: %d bytes", len(got))
+	}
+	ok := extractContent([]any{map[string]any{"type": "tool_result", "tool_use_id": "t", "content": "NEEDLE-RESULT"}})
+	if !strings.Contains(ok, "NEEDLE-RESULT") {
+		t.Errorf("string tool result lost: %q", ok)
+	}
+}
+
+// The budget must hold when a nearly full preview is followed by a full-size
+// block: every append is cut before it copies.
+func TestExtractContentBudgetHoldsForLastBlock(t *testing.T) {
+	blocks := []any{
+		map[string]any{"type": "text", "text": strings.Repeat("A", constants.MaxMessageContentLen-10)},
+		map[string]any{"type": "text", "text": strings.Repeat("B", constants.MaxMessageContentLen)},
+	}
+	if got := len(extractContent(blocks)); got > constants.MaxMessageContentLen {
+		t.Errorf("budget exceeded: %d > %d", got, constants.MaxMessageContentLen)
+	}
+	// Same with a marker-heavy shape, whose brackets and prefixes also count.
+	tools := make([]any, 100)
+	for i := range tools {
+		tools[i] = map[string]any{"type": "tool_use", "name": strings.Repeat("n", 90)}
+	}
+	if got := len(extractContent(tools)); got > constants.MaxMessageContentLen+4 {
+		t.Errorf("budget exceeded by markers: %d", got)
 	}
 }

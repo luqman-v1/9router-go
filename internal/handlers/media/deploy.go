@@ -30,8 +30,6 @@ const (
 	denoPollAttempts = 30
 )
 
-// Relay function source code deployed to Vercel.
-// Forwards requests to target URL specified in x-relay-target header.
 const vercelRelayCode = `
 export const config = { runtime: "edge" };
 
@@ -70,7 +68,6 @@ export default async function handler(req) {
 }
 `
 
-// Relay worker source code deployed to Cloudflare.
 const cloudflareRelayCode = `
 export default {
   async fetch(request, env, ctx) {
@@ -85,19 +82,28 @@ export default {
     }
 
     const targetUrl = target.replace(/\/$/, "") + relayPath;
+    const DROP_HEADERS = new Set([
+      "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+      "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+      "content-length", "x-relay-target", "x-relay-path", "x-real-ip",
+    ]);
+    const headers = new Headers();
+    for (const [name, value] of request.headers) {
+      const lower = name.toLowerCase();
+      if (DROP_HEADERS.has(lower) || lower.startsWith("cf-") || lower.startsWith("x-forwarded-")) {
+        continue;
+      }
+      headers.set(name, value);
+    }
     const newRequestInit = {
       method: request.method,
-      headers: new Headers(request.headers),
+      headers,
     };
 
     if (request.method !== "GET" && request.method !== "HEAD") {
       newRequestInit.body = request.body;
       newRequestInit.duplex = "half";
     }
-
-    newRequestInit.headers.delete("x-relay-target");
-    newRequestInit.headers.delete("x-relay-path");
-    newRequestInit.headers.delete("host");
 
     try {
       const response = await fetch(targetUrl, newRequestInit);
@@ -115,7 +121,6 @@ export default {
 };
 `
 
-// Relay worker source code deployed to Deno.
 const denoRelayCode = `Deno.serve(async (request) => {
   const target = request.headers.get("x-relay-target");
   const relayPath = request.headers.get("x-relay-path") || "/";
@@ -157,7 +162,6 @@ const denoRelayCode = `Deno.serve(async (request) => {
   }
 });`
 
-// relayProjectName mirrors the Next routes' `body.projectName?.trim() || relay-<base36 millis>`.
 func relayProjectName(name string) string {
 	if n := strings.TrimSpace(name); n != "" {
 		return n
@@ -165,8 +169,6 @@ func relayProjectName(name string) string {
 	return "relay-" + strconv.FormatInt(time.Now().UnixMilli(), 36)
 }
 
-// platformRequest performs an authenticated JSON API request and returns the
-// status code and response body capped at maxBodyLen.
 func platformRequest(ctx context.Context, client *http.Client, method, url, token string, body []byte) (int, []byte, error) {
 	var reader io.Reader
 	if body != nil {
@@ -186,7 +188,7 @@ func platformRequest(ctx context.Context, client *http.Client, method, url, toke
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyLen))
 	if err != nil {
 		return resp.StatusCode, nil, err
@@ -194,9 +196,6 @@ func platformRequest(ctx context.Context, client *http.Client, method, url, toke
 	return resp.StatusCode, raw, nil
 }
 
-// pollDeployStatus polls a platform deployment status endpoint every interval
-// until check returns done=true or a non-nil error, or attempts are exhausted.
-// Returns the last parsed JSON body.
 func pollDeployStatus(ctx context.Context, client *http.Client, url, token string, interval time.Duration, attempts int, check func(map[string]any) (bool, error)) (map[string]any, error) {
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
@@ -248,9 +247,6 @@ func awaitDenoRevision(ctx context.Context, client *http.Client, revisionURL, to
 	return handlerutil.GetString(rev, "status"), nil
 }
 
-// isDenoTerminalStatus reports whether a revision has stopped moving, so the
-// caller must stop waiting. An empty status is not terminal: it means the
-// field was absent, and polling is the only way to learn the real outcome.
 func isDenoTerminalStatus(status string) bool {
 	switch status {
 	case "succeeded", "failed", "cancelled", "canceled", "error":
@@ -260,7 +256,6 @@ func isDenoTerminalStatus(status string) bool {
 	}
 }
 
-// POST /api/proxy-pools/vercel-deploy
 func (h *MediaHandler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -361,7 +356,6 @@ func (h *MediaHandler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request
 	handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"proxyPool": pool, "deployUrl": deployURL})
 }
 
-// POST /api/proxy-pools/deno-deploy
 func (h *MediaHandler) HandleDenoDeploy(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -469,11 +463,10 @@ func deleteDenoApp(ctx context.Context, client *http.Client, token, appID string
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 
-// POST /api/proxy-pools/cloudflare-deploy
 func (h *MediaHandler) HandleCloudflareDeploy(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

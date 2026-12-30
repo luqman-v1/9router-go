@@ -25,8 +25,13 @@ var directClineClient = &http.Client{
 	Timeout: 15 * time.Second,
 }
 
+var defaultClineClient = &http.Client{Timeout: 15 * time.Second}
+
 // RefreshCline refreshes tokens using Cline's extension JSON contract.
 func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
+	if p == nil {
+		return nil, fmt.Errorf("cline: params are required")
+	}
 	prov := p.Provider
 	if prov == "" {
 		prov = "cline"
@@ -65,7 +70,7 @@ func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
 
 	client := p.Client
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = defaultClineClient
 	}
 
 	resp, err := client.Do(req)
@@ -75,21 +80,27 @@ func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
 			errStr = strings.ToLower(err.Error())
 		}
 		if (errStr != "" && (strings.Contains(errStr, "forbidden") || strings.Contains(errStr, "proxy") || strings.Contains(errStr, "connect tunnel failed") || strings.Contains(errStr, "blocked-by-allowlist"))) || (resp != nil && resp.StatusCode == http.StatusForbidden) {
-			if resp != nil {
-				resp.Body.Close()
-			}
-			reqClone, _ := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(reqBody))
-			reqClone.Header = req.Header.Clone()
-			if directResp, dErr := directClineClient.Do(reqClone); dErr == nil {
-				resp = directResp
-				err = nil
+			if reqClone, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(reqBody)); reqErr == nil {
+				reqClone.Header = req.Header.Clone()
+				// Keep the prior response open until the direct attempt succeeds so
+				// a 403 payload still reaches the caller when fallback fails.
+				if directResp, dErr := directClineClient.Do(reqClone); dErr == nil {
+					if resp != nil {
+						_ = resp.Body.Close()
+					}
+					resp = directResp
+					err = nil
+				}
 			}
 		}
 	}
 	if err != nil {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		return nil, fmt.Errorf("%s: request failed: %w", prov, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -139,6 +150,11 @@ func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
 	}
 
 	expiresIn := 3600
+	if parsed.Data.ExpiresIn > 0 {
+		expiresIn = parsed.Data.ExpiresIn
+	} else if parsed.ExpiresIn > 0 {
+		expiresIn = parsed.ExpiresIn
+	}
 	expiresAtStr := parsed.Data.ExpiresAt
 	if expiresAtStr == "" {
 		expiresAtStr = parsed.ExpiresAt
@@ -150,10 +166,6 @@ func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
 				expiresIn = sec
 			}
 		}
-	} else if parsed.Data.ExpiresIn > 0 {
-		expiresIn = parsed.Data.ExpiresIn
-	} else if parsed.ExpiresIn > 0 {
-		expiresIn = parsed.ExpiresIn
 	}
 
 	return &TokenResult{

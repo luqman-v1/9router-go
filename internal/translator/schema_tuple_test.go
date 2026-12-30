@@ -201,8 +201,6 @@ func TestSanitizeOpenAITools_StripsAdditionalItems(t *testing.T) {
 	}
 }
 
-// schemaKeysEverywhere collects every object key at every depth of a decoded
-// schema, so a strip can be asserted anywhere rather than at one known path.
 func schemaKeysEverywhere(node any, out map[string]bool) {
 	switch v := node.(type) {
 	case map[string]any:
@@ -217,8 +215,6 @@ func schemaKeysEverywhere(node any, out map[string]bool) {
 	}
 }
 
-// schemaNode walks object keys down a schema and fails the test when a segment
-// is missing, so per-case assertions stay one line each.
 func schemaNode(t *testing.T, node any, path ...string) any {
 	t.Helper()
 	cur := node

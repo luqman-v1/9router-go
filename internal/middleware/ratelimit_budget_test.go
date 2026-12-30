@@ -13,7 +13,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// stubBudget is a budget.Reader with a fixed reading.
 type stubBudget struct {
 	spend budget.Spend
 	err   error
@@ -25,8 +24,6 @@ func (s *stubBudget) SpendForKeySince(_ context.Context, _, _ string) (budget.Sp
 	return s.spend, s.err
 }
 
-// budgetKey builds a key carrying the budget columns directly, which is the
-// shape limitsFor reads when no plan is assigned.
 func budgetKey(micros int64, tokens int64, period string, alertPct int, hardCutoff bool) *models.APIKey {
 	return &models.APIKey{
 		ID:           "budget",
@@ -44,7 +41,6 @@ func budgetRequest(key *models.APIKey) *http.Request {
 	return req.WithContext(withAPIKey(req, key))
 }
 
-// stubPlan is a policy.PlanSource answering one fixed plan.
 type stubPlan struct {
 	plan db.Plan
 }
@@ -56,8 +52,6 @@ func (s stubPlan) GetPlan(id string) (db.Plan, error) {
 	return db.Plan{}, nil
 }
 
-// planWithBudget builds a plan carrying only a budget, which is all the
-// precedence tests need.
 func planWithBudget(micros int64, period string) db.Plan {
 	return db.Plan{
 		ID:          "p1",

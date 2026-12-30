@@ -12,10 +12,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// openQuotaRepo builds a real sqlite-backed Repo so the quota path is exercised
-// against the actual schema and the actual usageHistory sum, not a stub. The
-// limiter only ever sees the TokenUsageReader interface, so a stub proves the
-// middleware logic but not that the sum queries the right rows; this does.
 func openQuotaRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "data.sqlite"))

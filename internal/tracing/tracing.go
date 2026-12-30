@@ -1,7 +1,3 @@
-// Package tracing provides lightweight in-process request tracing with
-// latency percentiles per provider+model, exported over an HTTP endpoint.
-// It is intentionally dependency-free (stdlib only) — swap for the full
-// OpenTelemetry SDK when an OTLP collector is needed.
 package tracing
 
 import (
@@ -102,7 +98,6 @@ func LatencyByKey() []LatencyStats {
 	return out
 }
 
-// percentile returns the p-th percentile of durations (0..100).
 func percentile(durs []int64, p float64) float64 {
 	if len(durs) == 0 {
 		return 0

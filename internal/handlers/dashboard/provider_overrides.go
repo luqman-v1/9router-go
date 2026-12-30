@@ -44,9 +44,6 @@ func (h *DashboardHandler) HandleGetProviderOverrides(w http.ResponseWriter, r *
 	})
 }
 
-// HandleSaveProviderOverrides handles PUT /api/providers/{id}/overrides with
-// body { headers: {name: value} }. An empty payload clears the override, which
-// is why there is no DELETE route: the payload already says "nothing".
 func (h *DashboardHandler) HandleSaveProviderOverrides(w http.ResponseWriter, r *http.Request) {
 	provider := overrideProviderParam(r)
 	if provider == "" {
@@ -92,9 +89,6 @@ func (h *DashboardHandler) HandleSaveProviderOverrides(w http.ResponseWriter, r 
 	})
 }
 
-// overrideProviderParam reads and unescapes the {id} path segment. An
-// OpenAI-compatible node id contains slashes and colons, so the raw segment
-// arrives percent-encoded from the dashboard.
 func overrideProviderParam(r *http.Request) string {
 	raw := getURLParam(r, "id")
 	if unescaped, err := url.PathUnescape(raw); err == nil && unescaped != "" {
@@ -103,8 +97,6 @@ func overrideProviderParam(r *http.Request) string {
 	return strings.TrimSpace(raw)
 }
 
-// builtinProviderHeaders returns the registry headers one provider sends, so
-// the UI's baseline is the registry rather than a second copy of it.
 func builtinProviderHeaders(canonical string) map[string]string {
 	cfg, ok := providers.KnownProviders[providers.ResolveAlias(canonical)]
 	if !ok {
@@ -117,8 +109,6 @@ func builtinProviderHeaders(canonical string) map[string]string {
 	return out
 }
 
-// blockedOverrideHeaderNames lists the headers an override may never carry, so
-// the UI can disable those fields and say why instead of answering 400.
 func blockedOverrideHeaderNames() []string {
 	return []string{
 		"authorization", "connection", "content-length", "content-type",

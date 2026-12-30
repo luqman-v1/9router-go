@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import {
     AlertCircle,
+    AlertTriangle,
     Check,
     Copy,
     Cpu,
@@ -14,11 +15,14 @@
     Wrench,
   } from 'lucide-svelte'
   import { copyToClipboard } from '../../lib/clipboard'
+  import PiModelsEditor from './PiModelsEditor.svelte'
   import {
     api,
     type APIKey,
     type CliToolSettingsApplyPayload,
+    type ModelRouteCheck,
   } from '../../api/client'
+  import { isClaudeCodeModelAlias, modelRouteWarning } from '../../lib/cliModelRoute'
 
   interface Props {
     toolId: string
@@ -56,7 +60,8 @@
   let customApiKey = $state('')
   let hasStoredApiKey = $state(false)
   let model = $state('')
-
+  let piModels = $state<any[]>([])
+  let piInitialEntries = $state<any[]>([])
   // Claude Code specific
   let tierSonnet = $state('')
   let tierOpus = $state('')
@@ -64,10 +69,17 @@
   let tierFable = $state('')
   let autoCompactWindow = $state('default')
   let customCompactWindow = $state('')
+  let compactModel = $state('')
 
   // Files info & available models
   let targetFiles = $state<Array<{ path: string; format: string; purpose: string }>>([])
   let availableModels = $state<string[]>([])
+
+  // Advisory route checks for the model fields: the suggestion list comes from
+  // the connected listing, and a typed id the gateway cannot route right now
+  // gets a warning next to the field instead of failing after Apply.
+  let routeVerdicts = $state<Record<string, ModelRouteCheck>>({})
+  const routeChecks = new Map<string, Promise<ModelRouteCheck>>()
 
   // SSR origin fallback
   let localOrigin = $state(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130')
@@ -85,6 +97,71 @@
       : selectedApiKey.trim()
   )
 
+  // The gateway refuses a compact model it cannot use, so the form refuses it
+  // first rather than applying and erroring (upstream isValidClaudeCompactModel).
+  let compactModelError = $derived.by(() => {
+    const value = compactModel.trim()
+    if (value === '') return ''
+    if (value.length > 512 || value.includes(',')) return 'too long or contains a comma'
+    if (!/^[\x20-\x7E]+$/.test(value)) return 'must be printable ASCII'
+    if (value.replace(/\[1m\]$/i, '').trim() === '') return 'needs a model id'
+    return ''
+  })
+
+  let routeFields = $derived.by(() => {
+    const fields =
+      toolId === 'claude'
+        ? [
+            { key: 'model', value: model },
+            { key: 'tierSonnet', value: tierSonnet },
+            { key: 'tierOpus', value: tierOpus },
+            { key: 'tierHaiku', value: tierHaiku },
+            { key: 'compactModel', value: compactModel },
+          ]
+        : [{ key: 'model', value: model }]
+    const out: Record<string, string> = {}
+    for (const field of fields) {
+      const value = field.value.trim()
+      if (value === '' || isClaudeCodeModelAlias(toolId, value)) continue
+      if (field.key === 'compactModel' && compactModelError !== '') continue
+      out[field.key] = value
+    }
+    return out
+  })
+
+  let routeWarnings = $derived.by(() => {
+    const out: Record<string, string> = {}
+    for (const [key, value] of Object.entries(routeFields)) {
+      const warning = modelRouteWarning(routeVerdicts[value])
+      if (warning) out[key] = warning
+    }
+    return out
+  })
+
+  $effect(() => {
+    const missing: string[] = []
+    for (const value of Object.values(routeFields)) {
+      if (routeVerdicts[value] === undefined && !routeChecks.has(value)) missing.push(value)
+    }
+    if (missing.length === 0) return
+    const timer = setTimeout(() => {
+      for (const value of missing) void loadRouteVerdict(value)
+    }, 250)
+    return () => clearTimeout(timer)
+  })
+
+  async function loadRouteVerdict(value: string) {
+    let pending = routeChecks.get(value)
+    if (!pending) {
+      // A failed check fails open: an unreachable endpoint must not warn on a
+      // field the gateway may still route.
+      pending = api.checkModelRoute(value).catch(() => ({ routable: true }) as ModelRouteCheck)
+      routeChecks.set(value, pending)
+    }
+    const verdict = await pending
+    routeVerdicts = { ...routeVerdicts, [value]: verdict }
+  }
+
   let manualApiKey = $derived(
     effectiveApiKey || (hasStoredApiKey ? 'stored-token' : apiKeys[0]?.key || 'your-9router-api-key')
   )
@@ -93,23 +170,17 @@
     loading = true
     message = null
     try {
-      // 1. Fetch available combos and custom models for auto-suggest
-      const [combosRes, modelsRes, settingsRes] = await Promise.allSettled([
-        api.getCombos(),
-        api.getCustomModels(),
+      // 1. Fetch the ids the gateway can route right now for auto-suggest, so
+      // an operator cannot pick a model whose provider has no active connection.
+      const [routableRes, settingsRes] = await Promise.allSettled([
+        api.getRoutableModels(),
         api.getCliToolSettings(toolId),
       ])
 
       const modelList = new Set<string>()
-      if (combosRes.status === 'fulfilled' && Array.isArray(combosRes.value)) {
-        for (const c of combosRes.value) {
-          if (c.name) modelList.add(c.name)
-          if (c.id && c.id !== c.name) modelList.add(c.id)
-        }
-      }
-      if (modelsRes.status === 'fulfilled' && modelsRes.value?.models) {
-        for (const m of modelsRes.value.models) {
-          if (m.id) modelList.add(m.id)
+      if (routableRes.status === 'fulfilled' && Array.isArray(routableRes.value?.models)) {
+        for (const id of routableRes.value.models) {
+          if (id) modelList.add(id)
         }
       }
       // Add common default aliases
@@ -148,6 +219,10 @@
         }
 
         model = cfg.model || ''
+        if (toolId === 'pi') {
+          const prov = (cfg as any)?.providers?.['9router'] || {}
+          piInitialEntries = Array.isArray(prov?.models) ? prov.models : []
+        }
         if (cfg.tiers) {
           tierSonnet = cfg.tiers.sonnet || ''
           tierOpus = cfg.tiers.opus || ''
@@ -166,6 +241,7 @@
         } else {
           autoCompactWindow = 'default'
         }
+        compactModel = cfg.compactModel || ''
       } else {
         baseUrl = localOrigin
         if (apiKeys[0]?.key) {
@@ -193,6 +269,9 @@
         baseUrl: url,
         model: model.trim(),
       }
+      if (toolId === 'pi' && piModels.length > 0) {
+        payload.models = piModels
+      }
       if (effectiveApiKey) {
         payload.apiKey = effectiveApiKey
       }
@@ -211,6 +290,10 @@
           payload.autoCompactWindow =
             autoCompactWindow === 'custom' ? customCompactWindow.trim() : autoCompactWindow
         }
+
+        // Always sent for Claude, so clearing the field removes the override
+        // instead of an absent field leaving the old one in place.
+        payload.compactModel = compactModel.trim()
       }
 
       const res = await api.applyCliToolSettings(toolId, payload)
@@ -264,6 +347,7 @@
         tierFable = ''
         autoCompactWindow = 'default'
         customCompactWindow = ''
+        compactModel = ''
         if (onStatusChange) onStatusChange()
       } else {
         message = { type: 'error', text: res.message || 'Failed to reset settings' }
@@ -289,6 +373,13 @@
     <option value={m}></option>
   {/each}
 </datalist>
+
+{#snippet routeWarning(text: string)}
+  <p class="flex items-start gap-1.5 text-[11px] text-warning" role="status">
+    <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+    <span>{text}</span>
+  </p>
+{/snippet}
 
 <div class="space-y-4">
   <!-- Tabs: Direct Config vs Manual -->
@@ -463,6 +554,9 @@
               placeholder="e.g. sonnet, opus, or custom combo/model ID"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.model}
+              {@render routeWarning(routeWarnings.model)}
+            {/if}
           </div>
 
           <!-- Sonnet Tier -->
@@ -481,6 +575,9 @@
               placeholder="e.g. claude-sonnet-5-5[1m], sonnet, or oc/deepseek-v4.1-flash-free"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.tierSonnet}
+              {@render routeWarning(routeWarnings.tierSonnet)}
+            {/if}
           </div>
 
           <!-- Opus Tier -->
@@ -499,6 +596,9 @@
               placeholder="e.g. claude-opus-5-5[1m], opus, or combo-opus"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.tierOpus}
+              {@render routeWarning(routeWarnings.tierOpus)}
+            {/if}
           </div>
 
           <!-- Haiku Tier -->
@@ -517,6 +617,39 @@
               placeholder="e.g. claude-haiku-5-5, haiku, or oc/deepseek-v4.1-flash-free"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.tierHaiku}
+              {@render routeWarning(routeWarnings.tierHaiku)}
+            {/if}
+          </div>
+
+          <!-- Compact Model (Claude Code's compaction turns) -->
+          <div class="pt-2 border-t border-border/60 space-y-1">
+            <div class="text-xs font-medium text-text-main flex items-center justify-between">
+              <span>Compact Model</span>
+              <span class="text-[10px] font-mono text-text-subtle">ANTHROPIC_CUSTOM_HEADERS</span>
+            </div>
+            <input
+              type="text"
+              list="cli-tool-models-datalist"
+              bind:value={compactModel}
+              aria-invalid={compactModelError !== ''}
+              placeholder="Default (same as chat)"
+              class="w-full px-3 py-1.5 rounded-lg bg-surface border {compactModelError
+                ? 'border-error'
+                : 'border-border'} text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+            />
+            {#if compactModelError !== ''}
+              <p class="text-[11px] text-error" role="alert">
+                Invalid compact model ({compactModelError}). Enter a model ID or combo name, or leave it empty for the default.
+              </p>
+            {:else if compactModel !== ''}
+              <p class="text-[11px] text-text-muted">
+                Claude Code sends conversation compaction to this model. Pick a trusted model with enough context; background precomputation is disabled while it is set.
+              </p>
+            {/if}
+            {#if routeWarnings.compactModel}
+              {@render routeWarning(routeWarnings.compactModel)}
+            {/if}
           </div>
 
           <!-- Auto-Compact Window Setting -->
@@ -583,10 +716,20 @@
             placeholder="e.g. codex-combo, gemini-2.5-pro, or gpt-4.5"
             class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
           />
+          {#if routeWarnings.model}
+            {@render routeWarning(routeWarnings.model)}
+          {/if}
           <p class="text-[11px] text-text-muted">
-            Select a combo or model ID configured in 9Router. Writes to the client's official config file.
+            Suggestions are the model IDs the gateway can route right now. Writes to the client's official config file.
           </p>
         </div>
+
+        {#if toolId === 'pi'}
+          <div class="p-3.5 rounded-xl bg-surface-2/70 border border-border/80 space-y-2">
+            <span class="text-xs font-bold text-text-main">Pi Models</span>
+            <PiModelsEditor initialEntries={piInitialEntries} onChange={(m) => (piModels = m)} />
+          </div>
+        {/if}
       {/if}
 
       <!-- Action Buttons -->
@@ -609,7 +752,7 @@
         <button
           type="button"
           onclick={handleApply}
-          disabled={applying || resetting}
+          disabled={applying || resetting || compactModelError !== ''}
           class="w-full sm:w-auto flex items-center justify-center gap-1.5 px-5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-md transition cursor-pointer disabled:opacity-50"
         >
           {#if applying}

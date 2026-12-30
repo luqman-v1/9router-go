@@ -1095,8 +1095,6 @@ func TestDeepSeekRetiredSessionsDrainOnTheFlush(t *testing.T) {
 	}
 }
 
-// --- helpers -------------------------------------------------------------
-
 // deepSeekTurnRequest builds a request aimed at the fake upstream, naming the
 // client conversation the turn belongs to.
 func deepSeekTurnRequest(server *httptest.Server, token, conversation string, body []byte) *Request {
@@ -1115,8 +1113,6 @@ func forwardTurn(t *testing.T, turn *Request) error {
 	return ForwardDeepSeekWeb(httptest.NewRecorder(), turn)
 }
 
-// retryAfterOf reads the wait an enforcement named, which is what the router's
-// cooldown path reads.
 func retryAfterOf(err error) string {
 	var upstreamErr *proxy.UpstreamError
 	if !errors.As(err, &upstreamErr) || upstreamErr.Header == nil {

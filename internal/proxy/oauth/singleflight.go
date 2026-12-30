@@ -4,25 +4,17 @@ import (
 	"sync"
 )
 
-// Single-flight refresh coordination.
-//
-// WHY THIS EXISTS
-// Refresh tokens are single-use at most providers: once a refresh token is
-// exchanged, the old one is invalidated. If two goroutines refresh the SAME
-// connection concurrently — e.g. a chat request and a "Test Connection" click
-// landing in the same second — both send the same refresh token, the loser gets
-// `refresh_token_reused` / `invalid_grant`, and a healthy account is bricked
-// until the user signs in again.
-//
-// This file provides a per-connection slot: a mutex that serialises the whole
-// read → refresh → persist sequence, plus a generation counter so a caller
-// that waited learns that someone else completed the work while it queued.
-//
-// The slot is per connection, not global: refreshing account A never blocks
-// account B.
+type refreshFlightCall struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
 type RefreshSlot struct {
-	Mu sync.Mutex
-	// Token is the access token a successful refresh produced.
+	Mu       sync.Mutex
+	flightMu sync.Mutex
+	inflight *refreshFlightCall
+	// Token is the access token the most recent refresh produced.
 	Token string
 	// Err is the outcome of the most recent attempt.
 	Err error
@@ -98,25 +90,40 @@ func RunRefresh(connectionID string, needsFn func() (bool, error), refreshFn fun
 	}
 
 	slot := SlotFor(connectionID)
-	slot.Mu.Lock()
-	defer slot.Mu.Unlock()
-	if slot.Token != "" || slot.Err != nil {
-		// Someone completed an attempt while we queued. On success hand back
-		// the fresh token; on failure hand back the error and let the caller
-		// keep its own credential.
-		return RefreshOutcome{Token: slot.Token, Err: slot.Err}
+	slot.flightMu.Lock()
+	if call := slot.inflight; call != nil {
+		slot.flightMu.Unlock()
+		<-call.done
+		return RefreshOutcome{Token: call.token, Err: call.err}
 	}
+	call := &refreshFlightCall{done: make(chan struct{})}
+	slot.inflight = call
+	slot.flightMu.Unlock()
+
+	slot.Mu.Lock()
+	var out RefreshOutcome
+	defer func() {
+		call.token = out.Token
+		call.err = out.Err
+		slot.Token = out.Token
+		slot.Err = out.Err
+		slot.flightMu.Lock()
+		if slot.inflight == call {
+			slot.inflight = nil
+		}
+		slot.flightMu.Unlock()
+		slot.Mu.Unlock()
+		close(call.done)
+	}()
+
 	needs, err := needsFn()
 	if err != nil || !needs {
-		// Token is already fresh (winner refreshed while we queued) or this
-		// caller arrived with a valid credential. Return the slot token if
-		// present; otherwise the caller keeps its own credential.
-		return RefreshOutcome{Token: slot.Token, Err: err, Led: true}
+		out = RefreshOutcome{Err: err, Led: true}
+		return out
 	}
 	token, rerr := refreshFn()
-	slot.Token = token
-	slot.Err = rerr
-	return RefreshOutcome{Token: token, Err: rerr, Led: true}
+	out = RefreshOutcome{Token: token, Err: rerr, Led: true}
+	return out
 }
 
 // ResetRefreshSlots clears the per-connection refresh slots. Test-only.

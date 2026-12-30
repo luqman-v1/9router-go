@@ -76,28 +76,22 @@ func museModel(body []byte) string {
 	return stripOpenCodePrefix(reqObj.Model, "muse")
 }
 
-// museBaseURL resolves the https://api.meta.ai/v1 prefix of the request's base
-// URL: the registry default or a connection override.
 func museBaseURL(cfg *providers.ProviderConfig) string {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	base = strings.TrimSuffix(base, museChatPath)
 	return strings.TrimSuffix(base, museResponsesPath)
 }
 
-// museConfig copies the provider config and points it at the chosen lane. The
-// registry header map is shared by every request, so the copy is what carries
-// the lane's protocol version header.
 func museConfig(req *Request, lanePath string) providers.ProviderConfig {
 	cfg := *req.Config
 	cfg.BaseURL = museBaseURL(&cfg) + lanePath
 	cfg.StaticHeaders = copyHeaders(cfg.StaticHeaders)
-	if cfg.StaticHeaders == nil {
-		cfg.StaticHeaders = map[string]string{"x-api-version": museAPIVersion}
+	if _, ok := cfg.StaticHeaders["x-api-version"]; !ok {
+		cfg.StaticHeaders["x-api-version"] = museAPIVersion
 	}
 	return cfg
 }
 
-// forwardMuseChat serves the /v1/chat/completions lane.
 func forwardMuseChat(w http.ResponseWriter, req *Request) error {
 	body := req.Body
 	if clientFormatFor(reqCtx(req)) == providers.FormatOpenAIResponses {
@@ -128,9 +122,6 @@ func forwardMuseChat(w http.ResponseWriter, req *Request) error {
 	return jsonResponse(req.Ctx, w, bytes.NewReader(data), req.TranslateResp, req.ResponseBuf)
 }
 
-// forwardMuseResponses serves the /v1/responses lane every Muse Spark model
-// pins. A Responses client is forwarded untouched; a Chat Completions caller is
-// converted, because the Responses endpoint has no other entry point.
 func forwardMuseResponses(w http.ResponseWriter, req *Request, cleanModel string) error {
 	body := req.Body
 	if clientFormatFor(reqCtx(req)) != providers.FormatOpenAIResponses {

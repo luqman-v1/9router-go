@@ -15,11 +15,8 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// maxGuardrailLogLimit bounds the audit page so a query cannot ask for every
-// row ever written.
 const maxGuardrailLogLimit = 500
 
-// HandleCreateGuardrailPolicy handles POST /api/guardrails/policies.
 func (h *DashboardHandler) HandleCreateGuardrailPolicy(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.guardrailPolicyFromBody(w, r, nil)
 	if !ok {
@@ -42,7 +39,6 @@ func (h *DashboardHandler) HandleCreateGuardrailPolicy(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, p)
 }
 
-// HandleUpdateGuardrailPolicy handles PUT /api/guardrails/policies/{id}.
 func (h *DashboardHandler) HandleUpdateGuardrailPolicy(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -67,16 +63,16 @@ func (h *DashboardHandler) HandleUpdateGuardrailPolicy(w http.ResponseWriter, r 
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, p)
+	// Re-read the row so the response carries the stored timestamps and
+	// tenant id, not the (timestamp-less) request body.
+	updated, err := h.Repo.GetGuardrailPolicy(id)
+	if err != nil || updated == nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "policy updated but could not be read back")
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, updated)
 }
 
-// HandleGetGuardrailPolicies handles GET /api/guardrails/policies.
-//
-// scope is required. With no scopeId parameter the whole scope is listed,
-// including policies bound to one provider/model/chain/key, which is what the
-// dashboard needs: those rows live under their own scope id and a scope-wide
-// read would hide them. An explicit scopeId (including an empty one) keeps the
-// exact-match behaviour the resolver uses.
 func (h *DashboardHandler) HandleGetGuardrailPolicies(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	scope := strings.TrimSpace(query.Get("scope"))
@@ -105,7 +101,6 @@ func (h *DashboardHandler) HandleGetGuardrailPolicies(w http.ResponseWriter, r *
 	handlerutil.WriteJSON(w, http.StatusOK, policies)
 }
 
-// HandleDeleteGuardrailPolicy handles DELETE /api/guardrails/policies/{id}.
 func (h *DashboardHandler) HandleDeleteGuardrailPolicy(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -119,7 +114,6 @@ func (h *DashboardHandler) HandleDeleteGuardrailPolicy(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
 
-// HandleListGuardrailLogs handles GET /api/guardrails/logs.
 func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *http.Request) {
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -141,7 +135,23 @@ func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *htt
 	handlerutil.WriteJSON(w, http.StatusOK, logs)
 }
 
-// guardrailPolicyFromBody parses and validates a policy payload.
+const defaultGuardrailStatsDays = 14
+
+func (h *DashboardHandler) HandleGuardrailStats(w http.ResponseWriter, r *http.Request) {
+	days := defaultGuardrailStatsDays
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			days = n
+		}
+	}
+	stats, err := h.Repo.GetGuardrailStats(r.Context(), days)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, stats)
+}
+
 func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *http.Request, id *string) (*db.GuardrailPolicy, bool) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -200,8 +210,6 @@ func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *htt
 	return p, true
 }
 
-// validateGuardrailConfig rejects a config the engine could not act on, so an
-// operator never saves a policy that silently does nothing.
 func validateGuardrailConfig(raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return errEmptyGuardrailConfig
@@ -219,7 +227,7 @@ func validateGuardrailConfig(raw string) error {
 		return errGuardrailNoDetectors
 	}
 	for _, d := range probe.Detectors {
-		if d != "pii" && d != "injection" && d != "custom" {
+		if d != "pii" && d != "injection" && d != "secrets" && d != "custom" {
 			return errGuardrailUnknownDetector
 		}
 	}
@@ -257,7 +265,7 @@ const (
 	errGuardrailConfigJSON                = guardrailConfigError("config must be a JSON object")
 	errGuardrailNoDetectors               = guardrailConfigError("config.detectors must list at least one detector or customPatterns must be provided")
 	errGuardrailUnknownAction             = guardrailConfigError("config.action must be one of allow, log_only, warn, mask, block")
-	errGuardrailUnknownDetector           = guardrailConfigError("config.detectors may only contain pii, injection, and custom")
+	errGuardrailUnknownDetector           = guardrailConfigError("config.detectors may only contain pii, injection, secrets, and custom")
 	errGuardrailCustomPatternEmptyRegex   = guardrailConfigError("custom pattern regex cannot be empty")
 	errGuardrailCustomPatternInvalidRegex = guardrailConfigError("custom pattern regex is invalid")
 )

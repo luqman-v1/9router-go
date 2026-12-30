@@ -47,12 +47,8 @@ var (
 	displayNameRE = regexp.MustCompile(`(?m)^display_name:[ \t]*["']?([^"'\r\n]+)["']?`)
 )
 
-// apiKeyEnvPlaceholder is written verbatim into config.yaml: Hermes expands
-// ${OPENAI_API_KEY} from the profile's .env at load time, so the secret never
-// lands in the YAML.
 const apiKeyEnvPlaceholder = "${OPENAI_API_KEY}"
 
-// hermesModelBlock is the parsed top-level "model:" mapping.
 type hermesModelBlock struct {
 	Default  *string `json:"default"`
 	Provider *string `json:"provider"`
@@ -60,9 +56,6 @@ type hermesModelBlock struct {
 	APIKey   *string `json:"api_key"`
 }
 
-// The block accessors below are nil-safe: a missing block and a block missing
-// one field must read the same as an absent value, because the caller asks
-// "is this ours?" and an unparsed block is not.
 func (b *hermesModelBlock) defaultModel() *string {
 	if b == nil {
 		return nil
@@ -98,14 +91,12 @@ func (b *hermesDelegationBlock) baseURL() *string {
 	return b.BaseURL
 }
 
-// hermesDelegationBlock is the parsed "delegation:" block.
 type hermesDelegationBlock struct {
 	Model    *string `json:"model"`
 	BaseURL  *string `json:"base_url"`
 	Provider *string `json:"provider"`
 }
 
-// hermesAuxRole is one role under "auxiliary:".
 type hermesAuxRole struct {
 	Model    *string `json:"model"`
 	BaseURL  *string `json:"base_url"`
@@ -127,8 +118,6 @@ func buildAuxRoleBlock(role, model, baseURL string) string {
 		role, model, baseURL, apiKeyEnvPlaceholder)
 }
 
-// yamlField pulls an indented `key: value` out of a block body. Quotes are
-// stripped and the value trimmed, matching the reference's best-effort parse.
 func yamlField(body, key string) *string {
 	re := regexp.MustCompile(`(?m)^[ \t]+` + regexp.QuoteMeta(key) + `:[ \t]*["']?([^"'\r\n]+)["']?`)
 	m := re.FindStringSubmatch(body)
@@ -138,8 +127,6 @@ func yamlField(body, key string) *string {
 	return new(strings.TrimSpace(m[1]))
 }
 
-// parseHermesModelBlock returns the current model block, or nil when there is
-// no mapping block — unset, or the `model: ""` sentinel.
 func parseHermesModelBlock(yaml string) *hermesModelBlock {
 	m := modelBlockRE.FindStringSubmatch(yaml)
 	if m == nil {
@@ -154,7 +141,6 @@ func parseHermesModelBlock(yaml string) *hermesModelBlock {
 	}
 }
 
-// parseHermesDelegationBlock returns the delegation block, or nil when absent.
 func parseHermesDelegationBlock(yaml string) *hermesDelegationBlock {
 	m := delegationBlockRE.FindStringSubmatch(yaml)
 	if m == nil {
@@ -168,7 +154,6 @@ func parseHermesDelegationBlock(yaml string) *hermesDelegationBlock {
 	}
 }
 
-// parseHermesAuxRoles returns every role under "auxiliary:", keyed by role id.
 func parseHermesAuxRoles(yaml string) map[string]hermesAuxRole {
 	roles := map[string]hermesAuxRole{}
 	m := auxBlockRE.FindStringSubmatch(yaml)
@@ -186,10 +171,6 @@ func parseHermesAuxRoles(yaml string) map[string]hermesAuxRole {
 	return roles
 }
 
-// upsertModelBlock replaces the model block, or appends it. The scalar sentinel
-// is replaced too: leaving `model: ""` behind would produce a duplicate
-// `model:` key, and most YAML loaders take the last one — silently ignoring
-// the block we just wrote.
 func upsertModelBlock(yaml, block string) string {
 	if modelBlockRE.MatchString(yaml) {
 		return modelBlockRE.ReplaceAllString(yaml, block)
@@ -217,13 +198,10 @@ func removeDelegationBlock(yaml string) string {
 	return delegationBlockRE.ReplaceAllString(yaml, "")
 }
 
-// auxRoleRE builds the matcher for one role key inside the auxiliary body.
 func auxRoleRE(role string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(role) + `:[ \t]*\r?\n(?:(?:[ \t]{4,}.*\r?\n?)|(?:[ \t]*\r?\n))*`)
 }
 
-// upsertHermesAuxRole replaces one role block under "auxiliary:", creating the
-// whole section when it is missing.
 func upsertHermesAuxRole(yaml, role, roleBlock string) string {
 	re := auxRoleRE(role)
 	m := auxBlockRE.FindStringSubmatch(yaml)
@@ -243,8 +221,6 @@ func upsertHermesAuxRole(yaml, role, roleBlock string) string {
 	return auxBlockRE.ReplaceAllString(yaml, "auxiliary:\n"+body)
 }
 
-// removeHermesAuxRole drops one role from "auxiliary:", and drops the whole
-// section when it was the last role.
 func removeHermesAuxRole(yaml, role string) string {
 	m := auxBlockRE.FindStringSubmatch(yaml)
 	if m == nil {
@@ -257,7 +233,6 @@ func removeHermesAuxRole(yaml, role string) string {
 	return auxBlockRE.ReplaceAllString(yaml, "auxiliary:\n"+body)
 }
 
-// removeModelBlock removes either the mapping block or the scalar sentinel.
 func removeModelBlock(yaml string) string {
 	out := yaml
 	if modelBlockRE.MatchString(out) {
@@ -268,7 +243,6 @@ func removeModelBlock(yaml string) string {
 	return strings.TrimLeft(out, "\n")
 }
 
-// upsertEnvVar sets a single KEY=VALUE line, replacing an existing one.
 func upsertEnvVar(envText, key, value string) string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `=.*$`)
 	line := key + "=" + value
@@ -281,13 +255,11 @@ func upsertEnvVar(envText, key, value string) string {
 	return envText + line + "\n"
 }
 
-// removeEnvVar deletes a single KEY=VALUE line.
 func removeEnvVar(envText, key string) string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `=.*\r?\n?`)
 	return re.ReplaceAllString(envText, "")
 }
 
-// hermesLocalEndpointRE matches the loopback hosts 9router itself binds.
 var hermesLocalEndpointRE = regexp.MustCompile(`localhost|127\.0\.0\.1|0\.0\.0\.0`)
 
 // has9RouterConfig reports a block pointing at a local 9router endpoint.
@@ -300,13 +272,10 @@ func has9RouterConfig(provider, baseURL *string) bool {
 	return provider != nil && *provider == "custom" && hermesLocalEndpointRE.MatchString(*baseURL)
 }
 
-// isCustomBlock reports a block 9router wrote (provider "custom") regardless of
-// endpoint — covers tunnel URLs, so reset and bulk-apply can still find them.
 func isCustomBlock(provider *string) bool {
 	return provider != nil && *provider == "custom"
 }
 
-// parseHermesDisplayName reads display_name out of a profile.yaml body.
 func parseHermesDisplayName(yaml string) *string {
 	m := displayNameRE.FindStringSubmatch(yaml)
 	if m == nil {

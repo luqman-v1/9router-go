@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"net/http"
 	"strings"
 	"testing"
@@ -10,15 +12,11 @@ import (
 	json "encoding/json/v2"
 )
 
-// addMCodeConnection stores a minimax-code connection aimed at the fake
-// gateway. The base URL ends in /messages so getProviderConfig passes it
-// through untouched (it only completes a URL that names no route), which is
-// how the mavis endpoint is reached in a test.
 func addMCodeConnection(t *testing.T, env *Env, id string, up *Upstream) {
 	t.Helper()
 	priority := 1
 	data := `{"apiKey":"mcode-access","baseUrl":"` + up.URL + `/mavis/api/v1/llm/v1/messages"}`
-	if err := env.Repo.CreateProviderConnectionFull(id, "minimax-code", "oauth", "MiniMax Code", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), id, "minimax-code", "oauth", "MiniMax Code", &priority, data); err != nil {
 		t.Fatalf("create connection %s: %v", id, err)
 	}
 	stored, err := env.Repo.GetProviderConnectionByID(id)
@@ -30,8 +28,6 @@ func addMCodeConnection(t *testing.T, env *Env, id string, up *Upstream) {
 	}
 }
 
-// claudeMessagesResponseJSON is a well-formed Anthropic Messages reply, so a
-// passing case exercises the real translation path rather than an error path.
 const claudeMessagesResponseJSON = `{
   "id": "msg_integration",
   "type": "message",
@@ -185,7 +181,7 @@ func TestMiniMaxCodeGlobalSiteIsRoutable(t *testing.T) {
 
 	priority := 1
 	data := `{"apiKey":"mcode-access","baseUrl":"` + upstream.URL + `/mavis/api/v1/llm/v1/messages"}`
-	if err := env.Repo.CreateProviderConnectionFull("conn-mcode-global", "minimax-code-global", "oauth", "MiniMax Code Global", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), "conn-mcode-global", "minimax-code-global", "oauth", "MiniMax Code Global", &priority, data); err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
 

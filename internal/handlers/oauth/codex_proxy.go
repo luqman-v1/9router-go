@@ -36,16 +36,8 @@ const (
 	codexShutdownTimeout  = 5 * time.Second
 )
 
-// codexSessionTTL bounds how long an abandoned login lingers in the session
-// registry. Terminal sessions are dropped on read, but a login nobody
-// finishes (closed tab, dead browser) would otherwise sit in "pending"
-// forever — and a stale "pending" entry also keeps stopIfIdle from ever
-// retiring the listener.
 const codexSessionTTL = 30 * time.Minute
 
-// codexSession is one in-flight login, keyed by the OAuth state the authorize
-// step minted. It carries the PKCE verifier across the round trip so the
-// loopback server can finish the exchange without the browser.
 type codexSession struct {
 	codeVerifier string
 	redirectURI  string
@@ -55,13 +47,18 @@ type codexSession struct {
 	email        string
 	errMsg       string
 	createdAt    time.Time
+	// nonce binds the returned id_token to this attempt (chatgpt SIWC).
+	nonce string
+	// state is the OAuth state this session is keyed by; the re-authorize
+	// retry keeps it so the modal keeps polling the same login.
+	state string
+	// clientID is the OpenAI-issued SIWC client id the callback redirect
+	// carried; the token exchange must send it back.
+	clientID string
+	// retried marks the single invalid_grant re-authorization SIWC allows.
+	retried bool
 }
 
-// codexProxy is the process-wide loopback listener for Codex logins. One
-// listener serves one login at a time: the port is fixed by the redirect URI
-// registered with OpenAI, so a second concurrent Codex login cannot bind
-// anyway. port is a field rather than a constant so tests can bind an
-// ephemeral one and still exercise the real listener.
 type codexProxy struct {
 	mu       sync.Mutex
 	port     int
@@ -73,13 +70,20 @@ type codexProxy struct {
 	idle     *time.Timer
 	// exchange completes a login; wired by the start handler because it needs
 	// the OAuthHandler's repository to persist the connection.
-	exchange func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error)
+	exchange func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError)
+	// reauthorize mints a fresh authorize URL for the same login, renewing
+	// only the verifier and nonce (chatgpt SIWC's single invalid_grant
+	// retry). Nil for providers without that retry.
+	reauthorize func(sess *codexSession) (string, error)
 }
 
 var codexLoopback = &codexProxy{port: codexProxyPort, sessions: map[string]*codexSession{}}
 
-// register records a pending login so the loopback listener can complete it.
 func (p *codexProxy) register(state, codeVerifier, redirectURI, name string) {
+	p.registerNonce(state, codeVerifier, redirectURI, name, "")
+}
+
+func (p *codexProxy) registerNonce(state, codeVerifier, redirectURI, name, nonce string) {
 	if state == "" || codeVerifier == "" {
 		return
 	}
@@ -92,11 +96,11 @@ func (p *codexProxy) register(state, codeVerifier, redirectURI, name string) {
 		name:         name,
 		status:       "pending",
 		createdAt:    time.Now(),
+		nonce:        nonce,
+		state:        state,
 	}
 }
 
-// sweepStaleSessions drops sessions older than codexSessionTTL, whether they
-// are abandoned pendings or terminal results nobody ever read.
 func (p *codexProxy) sweepStaleSessions() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -108,8 +112,6 @@ func (p *codexProxy) sweepStaleSessions() {
 	}
 }
 
-// lookup returns a copy of the session so callers never observe a torn read
-// while the loopback handler is writing the result fields.
 func (p *codexProxy) lookup(state string) (codexSession, bool) {
 	if state == "" {
 		return codexSession{}, false
@@ -148,11 +150,7 @@ func (p *codexProxy) clear(state string) {
 	delete(p.sessions, state)
 }
 
-// start binds the fixed loopback port and arms the idle timer. A port that is
-// already taken is reported as such rather than retried elsewhere: the
-// redirect URI registered with OpenAI names port 1455, so listening anywhere
-// else would be a silent dead end for the browser.
-func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, string, *codexSession) (pkceExchangeResult, error)) error {
+func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, string, *codexSession) (pkceExchangeResult, *exchangeError), reauthFn func(*codexSession) (string, error)) error {
 	p.mu.Lock()
 	if p.listener != nil {
 		p.mu.Unlock()
@@ -173,6 +171,7 @@ func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, stri
 	p.addr = ln.Addr().String()
 	p.appPort = appPort
 	p.exchange = exchangeFn
+	p.reauthorize = reauthFn
 	srv := &http.Server{
 		Handler:           p,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -192,11 +191,6 @@ func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, stri
 	return nil
 }
 
-// stop tears the listener down. A login that is still in flight is failed,
-// not left pending: the loopback port is gone and nothing can rebind it
-// mid-flow, so leaving the session "pending" would make the dashboard poll
-// forever. The poller already turns a missing session into "unknown" with a
-// clear message, and a failed session into the error text below.
 func (p *codexProxy) stop() {
 	p.mu.Lock()
 	srv, idle := p.srv, p.idle
@@ -225,17 +219,10 @@ func (p *codexProxy) stop() {
 	}
 }
 
-// stopAsync retires the listener from inside a request handler. Shutdown waits
-// for active requests to complete, so calling it on the handler's own goroutine
-// would wait on the response it is about to write.
 func (p *codexProxy) stopAsync() {
 	go p.stop()
 }
 
-// stopIfIdle retires the listener only once no login is still waiting on it.
-// A stray callback — a leftover popup, a second browser, a real codex CLI on
-// the same machine — must not tear down someone else's in-flight login; the
-// port is fixed, so a dead listener means a dead login with no way back.
 func (p *codexProxy) stopIfIdle() {
 	p.mu.Lock()
 	pending := false
@@ -251,9 +238,6 @@ func (p *codexProxy) stopIfIdle() {
 	}
 }
 
-// ServeHTTP handles the loopback redirect. It is deliberately not mounted on
-// the main router: OpenAI redirects the browser here by port, so it has to be
-// reachable without the dashboard session.
 func (p *codexProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/auth/callback" && r.URL.Path != "/callback" {
 		http.NotFound(w, r)
@@ -295,6 +279,18 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 		p.stopIfIdle()
 		return
 	}
+	// SIWC: the callback carries the client id OpenAI issued for this host's
+	// registration. It is kept even when the exchange below fails, because
+	// the next sign-in must reuse this registration rather than mint a new
+	// one, and the token exchange itself has to send it back.
+	if issued := chatgptIssuedClientID(q.Get("client_id")); issued != "" {
+		sess.clientID = issued
+		p.mu.Lock()
+		if live, ok := p.sessions[state]; ok {
+			live.clientID = issued
+		}
+		p.mu.Unlock()
+	}
 
 	// Detach from the request context: closing the popup must not abort a token
 	// exchange that is already in flight, or the account would be left
@@ -302,10 +298,22 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), codexExchangeTimeout)
 	defer cancel()
 
-	res, err := p.runExchange(ctx, code, &sess)
-	if err != nil {
-		p.fail(state, err)
-		p.writeResultPage(w, false, err.Error())
+	res, fail := p.runExchange(ctx, code, &sess)
+	if fail != nil {
+		// OpenAI's own SDK repeats the authorization once when a code was
+		// already spent, reusing the registration, so a single retry with
+		// a fresh verifier and nonce keeps the login alive instead of
+		// failing it.
+		if fail.code == "invalid_grant" && !sess.retried && sess.clientID != "" {
+			if authURL, ok := p.reauthorizeLogin(state, &sess); ok {
+				w.Header().Set("Location", authURL)
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+		}
+		p.fail(state, errors.New(fail.message))
+		p.writeResultPage(w, false, fail.message)
 	} else {
 		p.complete(state, res.ConnectionID, res.Email)
 		p.writeResultPage(w, true, fmt.Sprintf("Connected as %s. You can close this window.", res.Name))
@@ -313,12 +321,35 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 	p.stopIfIdle()
 }
 
-func (p *codexProxy) runExchange(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
+func (p *codexProxy) reauthorizeLogin(state string, sess *codexSession) (string, bool) {
+	p.mu.Lock()
+	reauthorize := p.reauthorize
+	live, ok := p.sessions[state]
+	if ok {
+		live.retried = true
+	}
+	p.mu.Unlock()
+	if !ok || reauthorize == nil {
+		return "", false
+	}
+	authURL, err := reauthorize(live)
+	if err != nil {
+		p.mu.Lock()
+		if live, ok := p.sessions[state]; ok {
+			live.retried = false
+		}
+		p.mu.Unlock()
+		return "", false
+	}
+	return authURL, true
+}
+
+func (p *codexProxy) runExchange(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 	p.mu.Lock()
 	exchange := p.exchange
 	p.mu.Unlock()
 	if exchange == nil {
-		return pkceExchangeResult{}, fmt.Errorf("loopback proxy has no exchange handler")
+		return pkceExchangeResult{}, exchangeFail(http.StatusInternalServerError, "loopback proxy has no exchange handler")
 	}
 	return exchange(ctx, code, sess)
 }
@@ -340,7 +371,6 @@ func (p *codexProxy) redirectToDashboard(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusFound)
 }
 
-// writeResultPage renders the outcome in the popup the user is looking at.
 func (p *codexProxy) writeResultPage(w http.ResponseWriter, ok bool, message string) {
 	title, icon, color := "Login failed", "&#10007;", "#b3261e"
 	if ok {
@@ -358,9 +388,6 @@ func (p *codexProxy) writeResultPage(w http.ResponseWriter, ok bool, message str
 	_, _ = w.Write([]byte(page))
 }
 
-// HandleCodexStartProxy starts the fixed-port loopback listener and registers
-// the pending login.
-// GET /api/oauth/codex/start-proxy?app_port=&state=&code_verifier=&redirect_uri=
 func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	appPort := q.Get("app_port")
@@ -382,7 +409,7 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	err := codexLoopback.start(appPort, func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
+	err := codexLoopback.start(appPort, func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 		ex := &pkceExchange{
 			cfg:          pkceProviders["codex"],
 			provider:     "codex",
@@ -396,10 +423,10 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		}
 		res, fail := h.completePKCEExchange(ctx, ex)
 		if fail != nil {
-			return pkceExchangeResult{}, fmt.Errorf("codex exchange: %s", fail.message)
+			return pkceExchangeResult{}, fail
 		}
 		return res, nil
-	})
+	}, nil)
 	if err != nil {
 		reason := "start_failed"
 		if isAddrInUse(err) {
@@ -412,10 +439,6 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "serverSide": true, "port": codexProxyPort})
 }
 
-// HandleCodexPollStatus reports how the pending login is progressing. A
-// finished or failed session is dropped on read, so a reload never resurrects
-// a stale result.
-// GET /api/oauth/codex/poll-status?state=
 func (h *OAuthHandler) HandleCodexPollStatus(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	if state == "" {
@@ -440,16 +463,11 @@ func (h *OAuthHandler) HandleCodexPollStatus(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleCodexStopProxy tears the loopback listener down when the user closes
-// the OAuth modal before completing the login.
-// GET /api/oauth/codex/stop-proxy
 func (h *OAuthHandler) HandleCodexStopProxy(w http.ResponseWriter, r *http.Request) {
 	codexLoopback.stop()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// isAddrInUse reports whether binding failed because the port is taken, which
-// is the one failure the user can actually act on.
 func isAddrInUse(err error) bool {
 	return errors.Is(err, syscall.EADDRINUSE)
 }

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -123,7 +124,7 @@ func TestNestedComboExpansion_AndCyclePrevention(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	info, err := h.ResolveModel("root-combo")
+	info, err := h.ResolveModel(context.Background(), "root-combo")
 	if err != nil {
 		t.Fatalf("failed to resolve root-combo: %v", err)
 	}
@@ -136,7 +137,7 @@ func TestNestedComboExpansion_AndCyclePrevention(t *testing.T) {
 	database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES ('ca', 'comboA', 'fallback', ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`, string(mA))
 	database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES ('cb', 'comboB', 'fallback', ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`, string(mB))
 
-	_, err = h.ResolveModel("comboA")
+	_, err = h.ResolveModel(context.Background(), "comboA")
 	if err == nil {
 		t.Error("expected error or failure on cyclic combo reference, got nil")
 	}

@@ -6,7 +6,7 @@
   "priority": 90,
   "match": {
     "outputTypes": ["test-jest"],
-    "commands": ["^(?:jest|npm\\s+(?:run\\s+)?test)\\b"],
+    "commands": ["^(?:jest|npm\\s+(?:run\\s+)?test|pnpm\\s+(?:run\\s+)?test)\\b"],
     "patterns": ["Test Suites:\\s+\\d+", "Tests:\\s+\\d+", "^PASS\\s+", "^FAIL\\s+"]
   },
   "rules": {

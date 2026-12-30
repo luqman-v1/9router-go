@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,15 +12,15 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// modelsListResponse is the wire shape of GET /v1/models including the new
-// mode/connections metadata.
 type modelsListResponse struct {
 	Object      string `json:"object"`
 	Mode        string `json:"mode"`
 	Connections int    `json:"connections"`
 	Data        []struct {
-		ID      string `json:"id"`
-		OwnedBy string `json:"owned_by"`
+		ID             string   `json:"id"`
+		OwnedBy        string   `json:"owned_by"`
+		ThinkingLevels []string `json:"thinking_levels"`
+		ContextLength  int      `json:"context_length"`
 	} `json:"data"`
 	Models []struct {
 		ID string `json:"id"`
@@ -257,7 +258,6 @@ func TestHandleModels_ConnectedModeConnectionOwnsItsCatalog(t *testing.T) {
 	}
 }
 
-// hasPrefixID reports whether any published id starts with prefix.
 func hasPrefixID(ids map[string]bool, prefix string) bool {
 	for id := range ids {
 		if strings.HasPrefix(id, prefix) {
@@ -423,11 +423,31 @@ func TestIsUsableProvider(t *testing.T) {
 	}
 }
 
-// firstLines trims a long joined id dump so failure output stays readable.
 func firstLines(s string, n int) string {
 	lines := strings.Split(s, "\n")
 	if len(lines) <= n {
 		return s
 	}
 	return strings.Join(lines[:n], "\n") + "\n... (truncated)"
+}
+
+func TestCodexAstraCatalog(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	catalog := fetchModels(t, NewChatHandler(db.NewRepo(database)), "?all=1")
+	ids := catalog.idSet()
+	if !ids["cx/gpt-6.3-astra"] || !ids["cx/gpt-6.3-astra[1m]"] || ids["cx/gpt-daybreak-blue-latest"] {
+		t.Fatal("expected both Codex Astra 6.3 variants and no Daybreak")
+	}
+	windows := map[string]int{"cx/gpt-6.3-astra": 272000, "cx/gpt-6.3-astra[1m]": 872000}
+	for _, m := range catalog.Data {
+		if want, ok := windows[m.ID]; ok {
+			if m.ContextLength != want {
+				t.Errorf("%s: context length %d, want %d", m.ID, m.ContextLength, want)
+			}
+			if !slices.Equal(m.ThinkingLevels, []string{"low", "medium", "high", "xhigh", "max", "persistent"}) {
+				t.Errorf("%s: unexpected thinking levels %v", m.ID, m.ThinkingLevels)
+			}
+		}
+	}
 }

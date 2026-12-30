@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// kiroToolSpecs digs the tool catalogue out of the final user turn of a Kiro
-// conversationState payload.
 func kiroToolSpecs(t *testing.T, payload map[string]any) []any {
 	t.Helper()
 	cs, _ := payload["conversationState"].(map[string]any)

@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,7 +86,16 @@ func TestHandleWebFetch_RejectsMissingURL(t *testing.T) {
 // pre-flight check must not override it. The two host shapes — a literal IP and
 // a name that resolves to the same address — must answer alike, which is what
 // the loopback row checks twice.
+//
+// Names are answered from a fixed table, so the verdict does not depend on what
+// the host's DNS returns for them.
 func TestTargetPrivate_RespectsAllowPrivateNetworking(t *testing.T) {
+	stubLookupTargetIP(t, map[string]string{
+		"example.com":      "93.184.216.34",
+		"localhost":        "127.0.0.1",
+		"internal.example": "10.0.0.5",
+	})
+
 	tests := []struct {
 		name  string
 		allow string
@@ -107,6 +117,7 @@ func TestTargetPrivate_RespectsAllowPrivateNetworking(t *testing.T) {
 		{"blocked: ipv6 loopback literal", "false", "::1", true},
 		{"blocked: metadata literal", "false", "169.254.169.254", true},
 		{"blocked: loopback name", "false", "localhost", true},
+		{"blocked: private name", "false", "internal.example", true},
 		{"blocked: empty host", "false", "", true},
 	}
 	for _, tt := range tests {
@@ -117,5 +128,19 @@ func TestTargetPrivate_RespectsAllowPrivateNetworking(t *testing.T) {
 					tt.host, tt.allow, got, tt.want)
 			}
 		})
+	}
+}
+
+func stubLookupTargetIP(t *testing.T, answers map[string]string) {
+	t.Helper()
+	original := lookupTargetIP
+	t.Cleanup(func() { lookupTargetIP = original })
+	lookupTargetIP = func(_ context.Context, host string) ([]net.IP, error) {
+		addr, ok := answers[host]
+		if !ok {
+			t.Errorf("unexpected lookup of %q", host)
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		return []net.IP{net.ParseIP(addr)}, nil
 	}
 }

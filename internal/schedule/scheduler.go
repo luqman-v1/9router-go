@@ -30,16 +30,14 @@ type Scheduler struct {
 	Source   ConfigSource
 	Ping     PingFunc
 	Now      func() time.Time
+	Reactive ReactiveDeps
 
-	mu      sync.Mutex
-	fired   map[string]time.Time
-	running bool
+	mu       sync.Mutex
+	fired    map[string]time.Time
+	reactive map[string]ReactiveState
+	running  bool
 }
 
-// firedTTL is how long a slot key is remembered. A slot is only reachable
-// from the three-day window DueSlot walks, so two days of history is more than
-// enough; keeping it bounded stops the map from growing for the life of the
-// process on a long-running gateway.
 const firedTTL = 48 * time.Hour
 
 // NewScheduler builds a scheduler with the production tick interval.
@@ -53,14 +51,8 @@ func NewScheduler(source ConfigSource, ping PingFunc) *Scheduler {
 	}
 }
 
-// Tick runs one pass: for every configured connection whose next-due slot has
-// not fired yet, call Ping once and mark that slot.
-//
-// A ping error is reported and the slot stays marked: retrying a failed ping
-// on every tick for the whole grace window would hammer a provider that just
-// refused, and the operator sees the log line.
 func (s *Scheduler) Tick(ctx context.Context) []error {
-	if s == nil || s.Source == nil {
+	if s == nil || s.Source == nil || s.Reactive == nil && s.Ping == nil {
 		return nil
 	}
 	now := s.now()
@@ -99,10 +91,10 @@ func (s *Scheduler) Tick(ctx context.Context) []error {
 			}
 		}
 	}
+	errs = append(errs, s.reactiveTick(ctx)...)
 	return errs
 }
 
-// claim reports whether the key already fired, marking it when it had not.
 func (s *Scheduler) claim(key string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,9 +105,6 @@ func (s *Scheduler) claim(key string, now time.Time) bool {
 	return false
 }
 
-// purgeFiredLocked drops expired entries. It runs once at the top of Tick
-// rather than inside claim: claim is called per connection, so purging there
-// made one tick's bookkeeping quadratic in the number of connections.
 func (s *Scheduler) purgeFiredLocked(now time.Time) {
 	for k, at := range s.fired {
 		if now.Sub(at) > firedTTL {
@@ -124,8 +113,6 @@ func (s *Scheduler) purgeFiredLocked(now time.Time) {
 	}
 }
 
-// Run ticks until ctx is cancelled. The first tick runs immediately so a
-// process that starts inside a grace window fires the slot it missed.
 func (s *Scheduler) Run(ctx context.Context) {
 	interval := s.Interval
 	if interval <= 0 {

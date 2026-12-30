@@ -100,9 +100,6 @@ func LocalTimezone() string {
 	return "UTC"
 }
 
-// timezoneFromEnv reads the TZ environment variable. It is the first answer on
-// every platform because a container image sets it deliberately, and it
-// overrides the system's own idea of the zone.
 func timezoneFromEnv() string {
 	tz := strings.TrimSpace(os.Getenv("TZ"))
 	if tz == "" {
@@ -128,8 +125,6 @@ func timezoneFromEnv() string {
 	return ""
 }
 
-// timezoneFromLocaltimeSymlink reads /etc/localtime's symlink target, which
-// is where Debian, Alpine and macOS put the zone name.
 func timezoneFromLocaltimeSymlink() string {
 	target, err := os.Readlink("/etc/localtime")
 	if err != nil {
@@ -138,13 +133,6 @@ func timezoneFromLocaltimeSymlink() string {
 	return timezoneFromLocaltimePath(target)
 }
 
-// timezoneFromLocaltimePath extracts the zone name from a /etc/localtime
-// symlink target.
-//
-// The target looks like "/usr/share/zoneinfo/Asia/Ho_Chi_Minh"; the zone
-// name is everything after the zoneinfo directory. The path is a parameter so
-// the parsing can be tested on any host — this repo's CI runs on Windows too,
-// where /etc/localtime does not exist.
 func timezoneFromLocaltimePath(target string) string {
 	const marker = "zoneinfo/"
 	idx := strings.LastIndex(target, marker)
@@ -161,17 +149,6 @@ func timezoneFromLocaltimePath(target string) string {
 	return ""
 }
 
-// timezoneFromRegistry reads the Windows time zone name from the registry.
-//
-// The registry records a Windows zone name ("SE Asia Standard Time"), not an
-// IANA one, so the name is translated through CLDR's windowsZones.xml before
-// it can be used. Without that translation the lookup answered nothing on
-// every Windows install — time.LoadLocation refuses a Windows name — and the
-// schedule fell back to "UTC", which put the slots a whole offset away from
-// the wall clock the operator set them on.
-//
-// Go's x/sys/windows package is already a direct dependency of this repo — no
-// new dependency is added for it.
 func timezoneFromRegistry() string {
 	if runtime.GOOS != "windows" {
 		return ""
@@ -347,7 +324,6 @@ func formatClock(hour, minute int) string {
 	return fmt.Sprintf("%02d:%02d", hour, minute)
 }
 
-// anchorClock is the parsed anchor of an already-normalized schedule.
 func (s *Schedule) anchorClock() (hour, minute int) {
 	h, m, ok := ParseAnchor(s.Anchor)
 	if !ok {
@@ -356,8 +332,6 @@ func (s *Schedule) anchorClock() (hour, minute int) {
 	return h, m
 }
 
-// slotsForAnchorDay builds every slot belonging to the anchor day that contains
-// day.
 func (s *Schedule) slotsForAnchorDay(day time.Time) []Slot {
 	loc, ok := LoadLocation(s.Timezone)
 	if !ok {
@@ -396,9 +370,6 @@ func (s *Schedule) slotsForAnchorDay(day time.Time) []Slot {
 	return slots
 }
 
-// Slots returns the slots of yesterday, today and tomorrow, sorted by time.
-// A day's slots never span more than 24h from its anchor, so that window covers
-// everything that can already be due or next.
 func (s *Schedule) Slots(now time.Time) []Slot {
 	if s == nil {
 		return nil
@@ -414,7 +385,6 @@ func (s *Schedule) Slots(now time.Time) []Slot {
 	return out
 }
 
-// DueSlot is the most recent slot that is due and still inside grace, or nil.
 func (s *Schedule) DueSlot(now time.Time) *Slot {
 	var due *Slot
 	for _, slot := range s.Slots(now) {
@@ -429,7 +399,6 @@ func (s *Schedule) DueSlot(now time.Time) *Slot {
 	return due
 }
 
-// NextSlot is the first slot in the future, or nil.
 func (s *Schedule) NextSlot(now time.Time) *Slot {
 	for _, slot := range s.Slots(now) {
 		if slot.At.After(now) {
@@ -440,7 +409,6 @@ func (s *Schedule) NextSlot(now time.Time) *Slot {
 	return nil
 }
 
-// SlotLabels is the "09:30 → 14:30 → 19:30" preview the schedule editor shows.
 func (s *Schedule) SlotLabels() []string {
 	if s == nil {
 		return nil

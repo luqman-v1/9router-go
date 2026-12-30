@@ -11,9 +11,6 @@ var (
 	done  = make(chan struct{})
 )
 
-// requested is closed by RequestStop. Unlike Done — which also fires on ^C and
-// from the Fx OnStop hook — it means an operator asked this process to exit, so
-// main can stop blocking on a signal that will never arrive.
 var requested = make(chan struct{})
 
 // Done returns a channel that is closed when shutdown begins.
@@ -32,7 +29,6 @@ func Fired() bool {
 	return fired
 }
 
-// ctxMu guards ctx (recreated on TestReset).
 var (
 	ctxMu        sync.Mutex
 	ctx, ctxStop = context.WithCancel(context.Background())
@@ -82,10 +78,6 @@ func TestReset() {
 	ctxMu.Unlock()
 }
 
-// afterStop holds the restart hook. A replacement process may only be spawned
-// once the listener is closed, otherwise it races the old process for the
-// port (Windows cannot rebind a port held by a live listener at all), so main
-// runs the hook after fxApp.Stop rather than the requester spawning eagerly.
 var (
 	afterMu   sync.Mutex
 	afterStop func()

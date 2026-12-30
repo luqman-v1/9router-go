@@ -1,0 +1,30 @@
+name: Set up pinned Go
+description: >-
+  Installs the exact Go toolchain pinned by the `toolchain` directive in
+  go.mod — the single source of truth for the Go version. Bump that one
+  line and every job here moves with it; no other workflow file needs an
+  edit, and nothing can drift to a different patch version.
+
+inputs:
+  cache:
+    description: Forwarded to actions/setup-go.
+    default: "true"
+
+outputs:
+  go-version:
+    description: The pinned Go version that was installed (e.g. 1.27.5).
+    value: ${{ steps.resolve.outputs.go-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve pinned Go version from go.mod
+      id: resolve
+      shell: bash
+      run: echo "go-version=$(bash scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ steps.resolve.outputs.go-version }}
+        cache: ${{ inputs.cache }}

@@ -108,8 +108,6 @@ func KnownEffort(level string) bool {
 	return false
 }
 
-// effortRank orders the levels from the lowest to the highest, so a level can
-// be mapped onto the closest one a model advertises.
 func effortRank(level string) int {
 	for i, l := range EffortLevels {
 		if l == level {

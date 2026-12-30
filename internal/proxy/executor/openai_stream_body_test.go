@@ -242,7 +242,6 @@ func TestForwardOpenAI_MislabelledSSEClosesUpstreamBody(t *testing.T) {
 	}
 }
 
-// recordingTransport marks the response body when it is closed.
 type recordingTransport struct {
 	base   http.RoundTripper
 	closed *atomic.Bool

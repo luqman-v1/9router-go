@@ -6,13 +6,6 @@ import (
 	"testing"
 )
 
-// The OpenAI to Claude conversion passes the client content arrays through
-// unchanged, so a turn the client left empty used to reach a Claude-shaped
-// lane as an empty content array and the provider 400ed the whole request.
-// The cleanup these tests pin is the same one SanitizeClaudePassthrough runs
-// on the Claude-client path (translator.DropNonContentfulClaudeMessages), so
-// both paths answer the same way to the same conversation.
-
 type claudeTurnView struct {
 	Role    string `json:"role"`
 	Content any    `json:"content"`
@@ -29,9 +22,6 @@ func decodeClaudeTurns(t *testing.T, body []byte) []claudeTurnView {
 	return decoded.Messages
 }
 
-// everyTurnCarriesContent is the invariant all of these cases share: whatever
-// the cleanup keeps must be a turn Anthropic accepts, so no forwarded message
-// may hold an empty-array or blank-string content.
 func everyTurnCarriesContent(t *testing.T, turns []claudeTurnView) {
 	t.Helper()
 	for i, turn := range turns {

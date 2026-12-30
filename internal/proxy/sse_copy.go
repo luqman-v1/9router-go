@@ -16,9 +16,21 @@ const (
 	// ([DONE] received) but never closed with finish_reason. DONE is an
 	// intentional end, so the turn completed: "stop".
 	sseStopTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	// sseToolCallsTerminal is sseStopTerminal for a turn that streamed
+	// tool-call deltas: a client that dispatches tools off finish_reason
+	// must see "tool_calls", not "stop".
+	sseToolCallsTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
 	// sseTruncatedTerminal marks a stream that died mid-turn (EOF or read
 	// error before [DONE]): the turn did not complete.
 	sseTruncatedTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"network_error\"}]}\n\n"
+)
+
+// SSETruncatedTerminal and SSEDoneFrame are the closing frames the chat
+// passthrough relay synthesizes when an upstream it relays ends without them —
+// the same frames sseCopier writes on the executor lanes (issue #2914).
+const (
+	SSETruncatedTerminal = sseTruncatedTerminal
+	SSEDoneFrame         = sseDoneFrame
 )
 
 const (
@@ -52,12 +64,18 @@ const (
 // locked out of rotation. Detection is inline per line — no holdback, so the
 // first content byte still reaches the client as fast as before.
 func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, onChunk func([]byte), patchers ...func([]byte) []byte) error {
+	return SSECopyFormat(w, upstream, flusher, SSEFormatOpenAI, onChunk, patchers...)
+}
+
+// SSECopyFormat is SSECopy for a lane whose terminal frame is not OpenAI-shaped:
+// the native Gemini lane needs the bare Google RPC error envelope.
+func SSECopyFormat(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, format SSEClientFormat, onChunk func([]byte), patchers ...func([]byte) []byte) error {
 	// Allocate a local buffer instead of using the shared pool. The buffer is
 	// alive for the entire read loop, so there is no safe point to return it
 	// to the pool, and the pool would add a race window between ReleaseByteSlice
 	// and the next iteration's write/flush completing.
 	buf := make([]byte, 4096)
-	c := &sseCopier{w: w, flusher: flusher, trailingNL: 2, toolFill: NewStreamToolCallIDFill(), patchers: patchers}
+	c := &sseCopier{w: w, flusher: flusher, trailingNL: 2, toolFill: NewStreamToolCallIDFill(), patchers: patchers, format: format}
 	for {
 		n, err := upstream.Read(buf)
 		if n > 0 {
@@ -92,23 +110,21 @@ func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, on
 	}
 }
 
-// sseCopier forwards raw SSE bytes while tracking line boundaries. It exists
-// because the previous blind passthrough had two defects: it honored [DONE]
-// as a raw substring (so "[DONE]" inside content cut the stream early), and
-// it forwarded a bare [DONE] with no terminal frame, which strict clients
-// (Oh My Pi) reject with "stream closed before a finish_reason was received".
-// Line tracking honors the sentinel only as a real event line, so a terminal
-// frame can be injected ahead of it.
 type sseCopier struct {
 	w           http.ResponseWriter
 	flusher     http.Flusher
 	pending     []byte // unterminated trailing line fragment
+	scratch     []byte // pending-join reuse: consumed synchronously in feed
+	winScratch  []byte // terminal-scan window reuse: consumed synchronously in observe
 	tail        [sseTailSize]byte
 	tailLen     int
 	trailingNL  int // trailing '\n' count of everything written, capped at 2
 	hasTerminal bool
 	hasDone     bool
 	seenSSE     bool
+	// sawToolCall records a relayed delta carrying a non-empty tool_calls
+	// array, so the injected terminal can report "tool_calls".
+	sawToolCall bool
 	// toolFill mints ids for tool-call fragments that open a new index
 	// without one; nil when the relay carries no chat chunks worth patching.
 	toolFill *StreamToolCallIDFill
@@ -121,19 +137,34 @@ type sseCopier struct {
 	seenInbandError bool
 	inbandCode      int
 	inbandMsg       string
+	// relayedOutput marks that client-visible content was already relayed,
+	// which makes a later billing-quota frame post-output: the turn is
+	// committed and final (issue #1774).
+	relayedOutput bool
+	// preOutputQuota records a first-frame structured billing-quota error:
+	// the frame is swallowed with no gateway error frame standing in for it,
+	// and the reported failure is the reversible one the combo rotates on.
+	preOutputQuota     bool
+	preOutputQuotaCode string
+	// committedQuota records a billing-quota frame that arrived after output
+	// was relayed: the committed stream keeps the error frame and the chain
+	// stops, because a committed turn is never retried on another account.
+	committedQuota bool
+	// format is the client wire format for a terminal frame this copier
+	// synthesizes; the Gemini lane needs the bare Google RPC envelope.
+	format SSEClientFormat
 }
 
-// feed observes a raw read, forwards complete lines, and holds back the
-// trailing unterminated fragment for the next read.
 func (c *sseCopier) feed(chunk []byte) error {
 	c.observe(chunk)
 	data := chunk
 	if len(c.pending) > 0 {
-		combined := make([]byte, 0, len(c.pending)+len(chunk))
-		combined = append(combined, c.pending...)
-		combined = append(combined, chunk...)
+		// The join is consumed synchronously inside this call, so one
+		// reusable buffer serves every read instead of a fresh alloc each.
+		c.scratch = append(c.scratch[:0], c.pending...)
+		c.scratch = append(c.scratch, chunk...)
 		c.pending = c.pending[:0]
-		data = combined
+		data = c.scratch
 	}
 	if idx := bytes.LastIndexByte(data, '\n'); idx >= 0 {
 		if err := c.writeEvents(data[:idx+1]); err != nil {
@@ -147,9 +178,6 @@ func (c *sseCopier) feed(chunk []byte) error {
 	return c.hold(data)
 }
 
-// hold retains an unterminated line fragment. Over-long fragments stream
-// their head through: a real sentinel line is short, so an over-long
-// fragment is mid-line content by construction.
 func (c *sseCopier) hold(frag []byte) error {
 	if len(frag) == 0 {
 		return nil
@@ -164,15 +192,6 @@ func (c *sseCopier) hold(frag []byte) error {
 	return nil
 }
 
-// writeEvents forwards lines that all end with '\n'. The first real [DONE]
-// sentinel line ends the stream: when no terminal frame preceded it, a
-// `finish_reason: "stop"` frame is injected first. Bytes after the sentinel
-// are dropped — nothing valid follows [DONE].
-//
-// Provider-injected error lines are swallowed, not relayed, so a dead
-// downstream never masquerades as content. Forwarding stays line-at-a-time:
-// segStart only ever trails already-written bytes, so the first content byte
-// is flushed exactly as fast as before (no holdback).
 func (c *sseCopier) writeEvents(complete []byte) error {
 	start, segStart := 0, 0
 	for start < len(complete) {
@@ -182,7 +201,7 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 			if err := c.writeRaw(complete[segStart:start]); err != nil {
 				return err
 			}
-			return c.writeDoneLine(line)
+			return c.writeDoneLine()
 		}
 		if c.swallowInbandError(line) {
 			if err := c.writeRaw(complete[segStart:start]); err != nil {
@@ -191,6 +210,11 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 			segStart = eol + 1
 			start = eol + 1
 			continue
+		}
+		// The same predicate the peeker commits on: a line carrying
+		// client-visible content means the turn is no longer reversible.
+		if HasSSEContent(line) {
+			c.relayedOutput = true
 		}
 		if patched, ok := c.patchLine(line); ok {
 			if err := c.writeRaw(complete[segStart:start]); err != nil {
@@ -206,10 +230,6 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 	return c.writeRaw(complete[segStart:])
 }
 
-// patchLine repairs one complete data line (including its terminator): the
-// configured patchers rewrite the payload first (e.g. the reasoning-alias
-// lift), then the tool-call id fill runs on the result. Returns the rebuilt
-// line when anything changed.
 func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 	trimmed := bytes.TrimLeft(line, " \t")
 	if !bytes.HasPrefix(trimmed, []byte("data:")) {
@@ -239,7 +259,7 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 	if bytes.HasSuffix(line, []byte("\r\n")) {
 		term = []byte("\r\n")
 	}
-	out := make([]byte, 0, len("data: ")+len(payload)+len(term))
+	out := make([]byte, 0, int64(len("data: "))+int64(len(payload))+int64(len(term)))
 	out = append(out, []byte("data: ")...)
 	out = append(out, payload...)
 	out = append(out, term...)
@@ -249,20 +269,41 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 // writeDoneLine closes the stream on the [DONE] sentinel. An error-only
 // stream (provider error, no completion) closes with the gateway's own error
 // frame instead of a fabricated successful terminal.
-func (c *sseCopier) writeDoneLine(line []byte) error {
+// Exactly one sentinel reaches the client: the frame is the canonical
+// "data: [DONE]\n\n" (upstream sentinels arrive as `\r\n`, unterminated, or
+// without the space) and hasDone makes finish() skip the tail (upstream
+// 9ae6e147, #5592).
+func (c *sseCopier) writeDoneLine() error {
 	if c.seenInbandError && !c.hasTerminal {
+		if c.preOutputQuota {
+			// The swallowed billing-quota frame closes the stream with
+			// nothing: no gateway error frame may stand in for it, or the
+			// client would see the very frame that must never arrive.
+			c.hasDone = true
+			return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+		}
 		return c.writeErrorClose()
 	}
+	// The sentinel must be its own SSE event. Some providers emit the terminal
+	// chunk and the following `data: [DONE]` back-to-back, with no blank line
+	// between them; without a separator OpenAI clients join both data lines
+	// into one payload and fail with `JSONDecodeError: Extra data` instead of
+	// closing the stream. ensureBlank is a no-op when the previous event is
+	// already blank-line terminated (including an empty stream).
+	if err := c.ensureBlank(); err != nil {
+		return err
+	}
 	if !c.hasTerminal {
-		if err := c.ensureBlank(); err != nil {
-			return err
+		terminal := sseStopTerminal
+		if c.sawToolCall {
+			terminal = sseToolCallsTerminal
 		}
-		if err := c.writeRaw([]byte(sseStopTerminal)); err != nil {
+		if err := c.writeRaw([]byte(terminal)); err != nil {
 			return err
 		}
 		c.hasTerminal = true
 	}
-	if err := c.writeRaw(line); err != nil {
+	if err := c.writeRaw([]byte(sseDoneFrame)); err != nil {
 		return err
 	}
 	c.hasDone = true
@@ -285,6 +326,18 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	if !ok {
 		return false
 	}
+	// A structured billing-quota frame splits on reversibility: before any
+	// output it is credential-scoped and the stream was never committed, so
+	// the account can be swapped; after output the turn is final and the
+	// chain must stop instead of retrying a committed stream (issue #1774).
+	if quota := InbandBillingQuotaCode(line); quota != "" {
+		if c.relayedOutput {
+			c.committedQuota = true
+		} else {
+			c.preOutputQuota = true
+			c.preOutputQuotaCode = quota
+		}
+	}
 	if !c.seenInbandError {
 		c.seenInbandError = true
 		c.inbandCode, c.inbandMsg = code, msg
@@ -292,10 +345,6 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	return true
 }
 
-// inbandFailure converts a recorded provider error into the turn failure the
-// fallback layer locks on — but only when the stream carried no completion.
-// A nil return keeps every healthy stream (and every completed turn) exactly
-// as successful as before.
 func (c *sseCopier) inbandFailure() error {
 	if c.seenInbandError && !c.hasTerminal {
 		return UpstreamFailure(c.inbandCode, c.inbandMsg)
@@ -311,13 +360,19 @@ func (c *sseCopier) writeErrorClose() error {
 	if err := c.ensureBlank(); err != nil {
 		return err
 	}
-	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, SSEFormatOpenAI)); err != nil {
+	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, c.format)); err != nil {
 		return err
 	}
 	// Build the failure before marking the stream closed: inbandFailure only
 	// fires while no completion was recorded, and the flags below would
 	// disarm it.
 	failure := UpstreamFailure(c.inbandCode, c.inbandMsg)
+	if c.committedQuota {
+		// Committed output plus a billing-quota frame is a final turn:
+		// the frame above was relayed, so report the in-band stop and the
+		// chain does not retry the committed stream on the next account.
+		failure = &inbandFinishError{msg: c.inbandMsg}
+	}
 	c.hasTerminal = true
 	c.hasDone = true
 	return failure
@@ -327,41 +382,51 @@ func (c *sseCopier) writeErrorClose() error {
 // same way the old EOF path did (PR #4079): blank-line separation, then
 // `finish_reason: "network_error"` unless a terminal frame was seen, then
 // [DONE]. A held `data: [DONE]` without trailing newline is a deliberate end
-// and gains the "stop" terminal instead.
+// and gains the "stop" terminal instead — but only when no sentinel has
+// already been written, so a stream carrying [DONE] never gains a second one
+// (upstream 9ae6e147, #5592).
 //
 // An error-only stream (provider error, no completion) closes with the
 // gateway's error frame and reports the failure, so the turn is locked out
 // of rotation instead of being logged as a served success.
 func (c *sseCopier) finish() error {
+	if c.hasDone {
+		return nil
+	}
 	if len(c.pending) > 0 {
 		frag := c.pending
 		c.pending = nil
 		if ssePayloadIsDone(frag) {
-			if c.seenInbandError && !c.hasTerminal {
-				return c.writeErrorClose()
-			}
-			if !c.hasTerminal {
-				_ = c.ensureBlank()
-				_ = c.writeRaw([]byte(sseStopTerminal))
-				c.hasTerminal = true
-			}
-			_ = c.writeRaw([]byte(sseDoneFrame))
-			c.hasDone = true
-			return nil
+			return c.writeDoneLine()
 		}
 		if !c.swallowInbandError(frag) {
-			_ = c.writeRaw(frag)
+			if err := c.writeRaw(frag); err != nil {
+				return err
+			}
 		}
 	}
-	if c.seenSSE && !c.hasDone {
+	if c.seenSSE {
 		if c.seenInbandError && !c.hasTerminal {
+			if c.preOutputQuota {
+				// Nothing was relayed and the swallowed frame must not be
+				// replaced by the gateway's own: close empty and report the
+				// reversible failure the combo rotates on (issue #1774).
+				c.hasDone = true
+				return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+			}
 			return c.writeErrorClose()
 		}
-		_ = c.ensureBlank()
-		if !c.hasTerminal {
-			_ = c.writeRaw([]byte(sseTruncatedTerminal))
+		if err := c.ensureBlank(); err != nil {
+			return err
 		}
-		_ = c.writeRaw([]byte(sseDoneFrame))
+		if !c.hasTerminal {
+			if err := c.writeRaw([]byte(sseTruncatedTerminal)); err != nil {
+				return err
+			}
+		}
+		if err := c.writeRaw([]byte(sseDoneFrame)); err != nil {
+			return err
+		}
 		c.hasDone = true
 	}
 	return c.inbandFailure()
@@ -384,17 +449,19 @@ func (c *sseCopier) abort(cause error) {
 	}
 	code, message := ClassifyStreamAbort(cause)
 	_ = c.ensureBlank()
-	// OpenAI shape only: SSECopy only ever serves OpenAI-format clients. The
-	// Claude-named path terminates in the executor that already owns that
-	// translation, and sends its own event: error frame.
-	_ = c.writeRaw(BuildStreamErrorBytes(code, message, SSEFormatOpenAI))
+	// The copier's own client format: OpenAI for every OpenAI lane, the bare
+	// Google RPC envelope for the native Gemini lane. The Claude-named path
+	// terminates in the executor that already owns that translation, and sends
+	// its own event: error frame.
+	_ = c.writeRaw(BuildStreamErrorBytes(code, message, c.format))
 	c.hasTerminal = true
 	c.hasDone = true
 }
 
-// observe records terminal tokens from raw bytes, including tokens split
-// across two reads via the rolling tail window.
 func (c *sseCopier) observe(chunk []byte) {
+	if !c.sawToolCall && sseCarriesToolCall(chunk) {
+		c.sawToolCall = true
+	}
 	if !c.hasTerminal {
 		if sseHasTerminalToken(chunk) {
 			c.hasTerminal = true
@@ -403,10 +470,11 @@ func (c *sseCopier) observe(chunk []byte) {
 			if len(head) > 32 {
 				head = head[:32]
 			}
-			win := make([]byte, 0, c.tailLen+len(head))
-			win = append(win, c.tail[:c.tailLen]...)
-			win = append(win, head...)
-			if sseHasTerminalToken(win) {
+			// Same synchronous window as the pending-join: reused buffer,
+			// scanned before the next read touches it.
+			c.winScratch = append(c.winScratch[:0], c.tail[:c.tailLen]...)
+			c.winScratch = append(c.winScratch, head...)
+			if sseHasTerminalToken(c.winScratch) {
 				c.hasTerminal = true
 			}
 		}
@@ -431,11 +499,12 @@ func (c *sseCopier) observe(chunk []byte) {
 	c.tailLen += len(chunk)
 }
 
-// writeRaw writes bytes and flushes, tracking trailing newlines for event
-// separation.
 func (c *sseCopier) writeRaw(p []byte) error {
 	if len(p) == 0 {
 		return nil
+	}
+	if c.w.Header().Get("Content-Type") == "" {
+		c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	if _, err := c.w.Write(p); err != nil {
 		return err
@@ -447,8 +516,6 @@ func (c *sseCopier) writeRaw(p []byte) error {
 	return nil
 }
 
-// ensureBlank emits the newlines needed so the next frame starts a fresh SSE
-// event instead of merging with the prior line.
 func (c *sseCopier) ensureBlank() error {
 	switch c.trailingNL {
 	case 0:
@@ -479,74 +546,4 @@ func (c *sseCopier) noteWritten(p []byte) {
 		return
 	}
 	c.trailingNL = trail
-}
-
-// ssePayloadIsDone reports whether a single SSE line is the [DONE] sentinel:
-// either a bare "[DONE]" line or a `data:` line whose payload is "[DONE]".
-// A "[DONE]" substring inside JSON content is not a sentinel.
-func ssePayloadIsDone(line []byte) bool {
-	trimmed := bytes.TrimSpace(line)
-	if bytes.Equal(trimmed, []byte("[DONE]")) {
-		return true
-	}
-	if !bytes.HasPrefix(trimmed, []byte("data:")) {
-		return false
-	}
-	payload := bytes.TrimSpace(trimmed[len("data:"):])
-	return bytes.Equal(payload, []byte("[DONE]"))
-}
-
-// sseHasTerminalToken reports whether bytes carry a non-null terminal token:
-// a real finish_reason, a Claude stop_reason, or message_stop. Explicit null
-// values do not count.
-func sseHasTerminalToken(p []byte) bool {
-	if bytes.Contains(p, []byte(`"message_stop"`)) {
-		return true
-	}
-	if sseHasResponsesTerminal(p) {
-		return true
-	}
-	return sseHasNonNullValue(p, `"stop_reason"`) || sseHasNonNullValue(p, `"finish_reason"`)
-}
-
-// sseHasResponsesTerminal reports a Responses API turn-end event (#1073).
-func sseHasResponsesTerminal(p []byte) bool {
-	return bytes.Contains(p, []byte(`"type":"response.completed"`)) ||
-		bytes.Contains(p, []byte(`"type":"response.done"`)) ||
-		bytes.Contains(p, []byte(`"type":"response.incomplete"`))
-}
-
-// sseHasNonNullValue reports whether key (with quotes, e.g. `"finish_reason"`)
-// appears with a value other than null. The needle is key + ":", not
-// key + `":` — key already ends in the closing quote, so the latter searched
-// for `"finish_reason":` (two quotes before the colon), which no JSON
-// contains. hasTerminal was therefore always false, and every stream the
-// upstream had already terminated correctly gained a second injected
-// terminal before its [DONE].
-//
-// Content that quotes the field back needs no extra guard: inside a JSON
-// string every quote is escaped, so it arrives as \"finish_reason\": and the
-// unescaped needle cannot match it.
-func sseHasNonNullValue(p []byte, key string) bool {
-	needle := []byte(key + ":")
-	for len(p) > 0 {
-		idx := bytes.Index(p, needle)
-		if idx < 0 {
-			return false
-		}
-		rest := p[idx+len(needle):]
-		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
-			rest = rest[1:]
-		}
-		if len(rest) == 0 {
-			// Value split across a read boundary; the joined tail window
-			// check in observe resolves it.
-			return false
-		}
-		if rest[0] != 'n' {
-			return true
-		}
-		p = rest
-	}
-	return false
 }

@@ -78,6 +78,16 @@ func TestEmptyUpstreamError(t *testing.T) {
 			wantFail: false,
 		},
 		{
+			name:     "reasoning_details is an answer",
+			body:     `{"choices":[{"message":{"content":"","reasoning_details":[{"type":"reasoning.text","text":"step"}]}}]}`,
+			wantFail: false,
+		},
+		{
+			name:     "empty reasoning_details is not an answer",
+			body:     `{"choices":[{"message":{"content":"","reasoning_details":[]}}]}`,
+			wantFail: true,
+		},
+		{
 			name:     "refusal is an answer",
 			body:     `{"choices":[{"message":{"content":"","refusal":"cannot help"}}]}`,
 			wantFail: false,
@@ -93,6 +103,11 @@ func TestEmptyUpstreamError(t *testing.T) {
 			wantFail: false,
 		},
 		{
+			name:     "content_filter finish with no text is an answer",
+			body:     `{"choices":[{"message":{"content":""},"finish_reason":"content_filter"}]}`,
+			wantFail: false,
+		},
+		{
 			name:     "claude cut off by max_tokens with no blocks is an answer",
 			body:     `{"content":[],"stop_reason":"max_tokens"}`,
 			wantFail: false,
@@ -103,8 +118,11 @@ func TestEmptyUpstreamError(t *testing.T) {
 			wantFail: true,
 		},
 		{
+			// content_filter was removed from the gap list (issue #2940: an
+			// upstream block verdict is a terminal answer, not a missing one);
+			// other non-terminal finishes with no content remain a gap.
 			name:     "other finish reasons with no content are still a gap",
-			body:     `{"choices":[{"message":{"content":null},"finish_reason":"content_filter"}]}`,
+			body:     `{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}`,
 			wantFail: true,
 		},
 		{

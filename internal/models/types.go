@@ -35,6 +35,18 @@ type ProviderConnection struct {
 	ConsecutiveUseCount *int    `json:"consecutiveUseCount,omitempty"`
 	CreatedAt           string  `json:"createdAt"`
 	UpdatedAt           string  `json:"updatedAt"`
+
+	// Credential expiration registry (issue #2679). expiresAt is the tracked
+	// expiry date (RFC3339) or unset when nothing is tracked — the unknown
+	// status, never a faked date. AlertDays is how far ahead the summary
+	// flags the row (the column defaults to 7; nil reads as the default).
+	// LastChecked is the last verification stamp (a probe run or the write
+	// that changed expiry state), Note is operator-facing free text.
+	ExpiresAt   *string `json:"expiresAt,omitempty"`
+	ExpiryType  string  `json:"expiryType,omitempty"`
+	AlertDays   *int    `json:"alertDays,omitempty"`
+	LastChecked *string `json:"lastChecked,omitempty"`
+	Note        *string `json:"note,omitempty"`
 }
 
 // ProviderNode represents a deployment node / executor config.
@@ -47,9 +59,6 @@ type ProviderNode struct {
 	UpdatedAt string  `json:"updatedAt"`
 }
 
-// IsMediaActive reports whether the connection is active and eligible for media routing.
-// When serviceKind is provided, it also checks against disabledKinds.
-// Defaults to true when unspecified for backward compatibility.
 func (c *ProviderConnection) IsMediaActive(serviceKind ...string) bool {
 	if c == nil || c.IsActive != 1 {
 		return false
@@ -57,8 +66,6 @@ func (c *ProviderConnection) IsMediaActive(serviceKind ...string) bool {
 	return IsConnectionMediaActive(c.Data, serviceKind...)
 }
 
-// IsMediaActive reports whether the provider node is eligible for media routing.
-// Defaults to true when unspecified for backward compatibility.
 func (n *ProviderNode) IsMediaActive(serviceKind ...string) bool {
 	if n == nil {
 		return false
@@ -191,6 +198,13 @@ type APIKey struct {
 	RateLimitRPM         *int `json:"rateLimitRpm,omitempty"`
 	RateLimitTPM         *int `json:"rateLimitTpm,omitempty"`
 	RateLimitConcurrency *int `json:"rateLimitConcurrency,omitempty"`
+	// RateLimitRPH and RateLimitRPD bound requests per hour and per day.
+	// RPM alone cannot express a reseller's "10k a day" tier without also
+	// capping the minute, and a daily ceiling is the axis abuse actually
+	// trips: a key can sit far under 60 rpm all day and still be the one
+	// draining the upstream account. 0 means unlimited, like RPM.
+	RateLimitRPH *int `json:"rateLimitRph,omitempty"`
+	RateLimitRPD *int `json:"rateLimitRpd,omitempty"`
 	// F-1b Budget & queue. TokenQuota caps the key's cumulative
 	// prompt+completion tokens across its lifetime (0 = unlimited).
 	// QueueTimeoutMs is how long a request waits for a free concurrency slot
@@ -210,6 +224,9 @@ type APIKey struct {
 	LastUsedAt *string `json:"lastUsedAt,omitempty"`
 	UsedCount  *int    `json:"usedCount,omitempty"`
 	Metadata   *string `json:"metadata,omitempty"`
+	// Operator-facing free-text note on a key (issue #2318): whose key it is,
+	// what consumes it. Echoed in /api/keys, never reaches the wire.
+	Note *string `json:"note,omitempty"`
 	// F-3 Plans: id of the reusable policy template this key inherits from.
 	// Empty means no plan; plan values are defaults the key can override.
 	PlanID *string `json:"planId,omitempty"`
@@ -224,6 +241,27 @@ type APIKey struct {
 	BudgetPeriod string `json:"budgetPeriod,omitempty"`
 	AlertPct     int    `json:"alertPct,omitempty"`
 	HardCutoff   bool   `json:"hardCutoff,omitempty"`
+	// #2716 Tag-based spend budgets: the tag every request on this key
+	// inherits when the request names none of its own (LiteLLM's virtual-key
+	// tags). Empty means no inheritance; the tag budget gate reads it.
+	DefaultTag string `json:"defaultTag,omitempty"`
+	// #2721 Per-session budget and iteration caps (LiteLLM's
+	// max_budget_per_session / max_iterations): what one agent session on
+	// this key may spend (USD micros) and how many calls it may make, so a
+	// runaway agent loop stops at the gateway. RequireSessionID refuses a
+	// request that carries no session id (LiteLLM's require_trace_id).
+	// 0/false mean off, which is every key written before the feature.
+	MaxBudgetPerSession int64 `json:"maxBudgetPerSession,omitempty"`
+	MaxIterations       int   `json:"maxIterations,omitempty"`
+	RequireSessionID    bool  `json:"requireSessionID,omitempty"`
+	// #2723 Temporary budget top-up (LiteLLM's temp_budget_increase /
+	// temp_budget_expiry): a bounded one-off raise to the period cap while
+	// now < TempBudgetExpiry (RFC3339). The base LimitMicros is never
+	// edited; the raise replaces (never stacks) on a re-send and reverts at
+	// read time after the expiry, so no reset job runs. 0/"" mean no raise,
+	// which is every key written before the feature.
+	TempBudgetIncreaseMicros int64  `json:"tempBudgetIncreaseMicros,omitempty"`
+	TempBudgetExpiry         string `json:"tempBudgetExpiry,omitempty"`
 }
 
 // Combo represents a multi-model routing combinated alias.
@@ -232,7 +270,7 @@ type Combo struct {
 	Name      string  `json:"name"`
 	Kind      *string `json:"kind,omitempty"`
 	Models    string  `json:"models"`   // JSON string representing model selection details
-	Strategy  string  `json:"strategy"` // routing strategy: "fallback", "round-robin", "capacity", "fusion"
+	Strategy  string  `json:"strategy"` // routing strategy: "fallback", "round-robin", "sticky", "capacity", "fusion", "smart", "cascade", "lkgp", "least-used", "usage-based", "random", "strict-random"
 	CreatedAt string  `json:"createdAt"`
 	UpdatedAt string  `json:"updatedAt"`
 	// MatchRules is the raw JSON of the combo's smart rules. Empty means the

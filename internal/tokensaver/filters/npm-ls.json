@@ -1,0 +1,22 @@
+{
+  "id": "npm-ls",
+  "label": "Package List",
+  "description": "Keep the shallow tree, problem markers and error lines of npm/pnpm/yarn/bun ls|list|why, eliding deep healthy subtrees.",
+  "category": "package",
+  "priority": 64,
+  "match": {
+    "outputTypes": ["npm-ls"],
+    "commands": ["^(?:npm|pnpm|yarn|bun)\\s+(?:ls|list|why)\\b"],
+    "patterns": []
+  },
+  "rules": {
+    "includePatterns": [],
+    "dropPatterns": [],
+    "collapsePatterns": [],
+    "deduplicate": false
+  },
+  "preserve": {
+    "errorPatterns": ["ERR!", "ERR_", "unmet", "invalid", "extraneous", "missing", "deduped"],
+    "summaryPatterns": []
+  }
+}

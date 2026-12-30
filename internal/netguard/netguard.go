@@ -1,16 +1,3 @@
-// Package netguard classifies addresses that must never be reached by an
-// outbound request the gateway did not explicitly choose.
-//
-// The predicate lives in its own package so that every layer which has to
-// answer "is this address internal?" can answer it the same way, and does so
-// without an import cycle: internal/proxy already imports internal/translator,
-// so the two cannot share a copy that lives in either one.
-//
-// One predicate, one place to fix it. The copy that lived in internal/proxy
-// checked only net.IP's stdlib predicates and so missed 100.64.0.0/10, which
-// puts Alibaba Cloud's metadata endpoint (100.100.100.200) inside a range the
-// guard called public. The ranges net.IP's own methods do not cover are listed
-// here; the stdlib predicates answer the rest.
 package netguard
 
 import (
@@ -34,10 +21,6 @@ func ParseIP(host string) net.IP {
 	return net.ParseIP(host)
 }
 
-// cidrBlocks are the ranges net.IP's own methods do not cover. They are
-// separate from the built-in predicates because Go's IsPrivate() answers only
-// RFC1918, IsLoopback only 127/8 and ::1, and neither knows about the
-// addresses clouds and carriers actually use for internal services.
 var cidrBlocks = func() []*net.IPNet {
 	specs := []string{
 		"100.64.0.0/10",   // RFC6598 carrier-grade NAT; 100.100.100.200 is Alibaba's metadata service

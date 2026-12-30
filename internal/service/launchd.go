@@ -10,7 +10,6 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// launchdLabel is the agent label and plist file name.
 const launchdLabel = "com.9router.gateway"
 
 func launchdPlistPath() string {
@@ -21,8 +20,6 @@ func launchdPlistPath() string {
 	return filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
 }
 
-// renderLaunchdPlist renders the agent plist: ProgramArguments carries the
-// executable and flags as separate elements, so no shell quoting applies.
 func renderLaunchdPlist(exe string, args []string) string {
 	programArgs := append([]string{exe}, args...)
 	var b strings.Builder

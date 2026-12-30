@@ -10,13 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The tests here pin the three ways the first pass at G26 fell short of its own
-// discovery doc: a hydrate failure stopped the pruner, the disk TTL was the
-// one-hour memory TTL, and the table had no size ceiling.
-
-// flakyPersister wraps a real repo and can be told to fail the boot hydrate.
-// It also records whether a prune ever ran, which is the whole point of the
-// first test.
 type flakyPersister struct {
 	inner     *db.Repo
 	failLoad  error

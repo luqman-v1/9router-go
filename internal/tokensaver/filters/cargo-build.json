@@ -1,0 +1,47 @@
+{
+  "id": "cargo-build",
+  "label": "Cargo Build",
+  "description": "Keep cargo/rustc compiler diagnostics and their code spans while dropping compile progress.",
+  "category": "build",
+  "priority": 85,
+  "match": {
+    "outputTypes": ["cargo-build"],
+    "commands": ["^cargo\\s+(?:build|check|clippy|fix)\\b", "^rustc\\b"],
+    "patterns": ["^error(?:\\[E\\d+\\])?:", "^warning(?:\\[[\\w:]+\\])?:"]
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [
+      "^error(?:\\[E\\d+\\])?:",
+      "^warning(?:\\[[\\w:]+\\])?:",
+      "^\\s*-->",
+      "^\\d+ \\|",
+      "^\\s*\\|",
+      "^\\s*= (?:help|note):",
+      "^\\s*For more information",
+      "^error: could not compile",
+      "^error: aborting due to",
+      "^\\s*Finished"
+    ],
+    "dropPatterns": [
+      "^\\s*Compiling\\s",
+      "^\\s*Downloading\\s",
+      "^\\s*Updating\\s",
+      "^\\s*Adding\\s",
+      "^\\s*Removing\\s",
+      "^\\s*Blocking\\s",
+      "^\\s*Locking\\s",
+      "^\\s*$"
+    ],
+    "collapsePatterns": ["^\\s*$"],
+    "deduplicate": false,
+    "maxLines": 200,
+    "headLines": 30,
+    "tailLines": 80,
+    "onEmpty": "cargo: ok"
+  },
+  "preserve": {
+    "errorPatterns": ["^error", "^warning", "^\\s*-->", "^\\d+ \\|"],
+    "summaryPatterns": ["^error: could not compile", "^\\s*Finished"]
+  }
+}

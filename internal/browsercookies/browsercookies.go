@@ -1,18 +1,3 @@
-// Package browsercookies reads a Google session out of a browser's own cookie
-// database.
-//
-// A Google session is a set of cookies, and a browser keeps them in a SQLite
-// database it encrypts with a key it holds elsewhere: in the login keyring on
-// Linux, in the Keychain on macOS, wrapped by DPAPI in the profile's own
-// "Local State" file on Windows. Reading a session out of a browser that is
-// already signed in means opening that database and unwrapping that key.
-//
-// The shape of the work comes from azrinaldi/gemini-stealth-bridge
-// internal/cookies/chrome_sqlite.go, which is the reference implementation of
-// the same job. What this package does differently is stated where it differs.
-//
-// The database is copied before it is read. A browser writes to it while it
-// runs, and reading a live SQLite file can see a half-written page.
 package browsercookies
 
 import (
@@ -40,17 +25,10 @@ var ErrNoDatabase = errors.New("no browser cookie database was found")
 // and later on Windows) and a machine where the keyring was never unlocked.
 var ErrNoKey = errors.New("the browser's cookie encryption key could not be read")
 
-// knownBrowsers are the Chromium forks whose cookie databases are read.
 var knownBrowsers = []string{"chrome", "chromium", "brave", "edge", "vivaldi", "arc"}
 
-// keyringApps are the application names the Linux keyring is asked under.
 var keyringApps = []string{"chrome", "brave", "chromium", "microsoft-edge", "vivaldi", "opera", "arc"}
 
-// macSafeStorageServices maps a browser to the macOS Keychain service that
-// holds its cookie-encryption secret.
-//
-// Every Chromium fork stores the key under "<Product> Safe Storage", and
-// reading it makes macOS ask the user to approve the item once.
 var macSafeStorageServices = map[string]string{
 	"chrome":   "Chrome Safe Storage",
 	"chromium": "Chromium Safe Storage",
@@ -147,13 +125,6 @@ func ReadDomain(ctx context.Context, dbPath, domain string) (*Result, error) {
 	return result, nil
 }
 
-// buildDomainHeader renders the session cookies of one domain as a Cookie
-// header.
-//
-// Each site names its own session cookies, and a profile holds the cookies
-// of every site the operator uses. Reading a site's cookie jar and handing
-// every cookie in it to the router would put other sites' credentials in
-// the process, so only the names the site itself uses are taken.
 func buildDomainHeader(cookies []Cookie, domain string) string {
 	switch domain {
 	case "google":
@@ -178,21 +149,14 @@ func buildDomainHeader(cookies []Cookie, domain string) string {
 	}
 }
 
-// chromiumEpochOffsetSec is the difference between the Chromium epoch
-// (1601-01-01) and the Unix epoch, in seconds.
 const chromiumEpochOffsetSec int64 = 11644473600
 
-// localStateFile is the part of a profile's "Local State" file that matters.
 type localStateFile struct {
 	OSCrypt struct {
 		EncryptedKey string `json:"encrypted_key"`
 	} `json:"os_crypt"`
 }
 
-// readLocalStateMasterKey reads the master key out of a "Local State" file.
-//
-// On Windows the file holds the key wrapped by DPAPI, and unwrapping it is
-// the user's own privilege — the same one that protects their profile.
 func readLocalStateMasterKey(path string) ([]byte, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -219,7 +183,6 @@ func readLocalStateMasterKey(path string) ([]byte, bool) {
 	return key, true
 }
 
-// findLocalStatePaths lists the "Local State" files that may hold the key.
 func findLocalStatePaths(dbPath string) []string {
 	var out []string
 	seen := make(map[string]bool)
@@ -251,10 +214,6 @@ func findLocalStatePaths(dbPath string) []string {
 	return out
 }
 
-// browserFromDBPath infers which browser owns a cookie database from its path.
-//
-// It is used to pick the one Keychain service to ask on macOS, so the user is
-// prompted for one item rather than one per browser on the machine.
 func browserFromDBPath(dbPath string) string {
 	s := strings.ReplaceAll(strings.ToLower(dbPath), `\`, "/")
 	s = "/" + strings.TrimPrefix(s, "/")
@@ -278,7 +237,6 @@ func browserFromDBPath(dbPath string) string {
 	return ""
 }
 
-// copyFile copies a file, creating the destination if it is not there.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {

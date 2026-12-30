@@ -48,9 +48,6 @@ func SanitizeGeminiFunctionResponsePayload(value any) any {
 	}
 }
 
-// sanitizeGeminiResponseObject builds the renamed copy of one object and
-// reports whether anything actually moved, so an untouched payload keeps its
-// original reference.
 func sanitizeGeminiResponseObject(in map[string]any) any {
 	out := make(map[string]any, len(in))
 	changed := false
@@ -71,10 +68,6 @@ func sanitizeGeminiResponseObject(in map[string]any) any {
 	return out
 }
 
-// sameJSONValue compares two decoded tool-result values structurally. A result
-// holds plain maps and slices, but a payload may also carry a jsontext.Value
-// (a verbatim JSON byte slice), which is not comparable with ==, so anything
-// that is neither map nor slice falls back to a deep comparison.
 func sameJSONValue(a, b any) bool {
 	switch left := a.(type) {
 	case map[string]any:
@@ -105,9 +98,6 @@ func sameJSONValue(a, b any) bool {
 	}
 }
 
-// sanitizeGeminiFunctionResponsePart returns the part with its tool-result
-// payload sanitized. A part without a functionResponse, or with a scalar
-// result, is returned untouched.
 func sanitizeGeminiFunctionResponsePart(part GeminiPart) GeminiPart {
 	if part.FunctionResponse == nil || part.FunctionResponse.Response == nil {
 		return part
@@ -128,10 +118,6 @@ func sanitizeGeminiFunctionResponsePart(part GeminiPart) GeminiPart {
 	return out
 }
 
-// sanitizeGeminiRawJSON renames reserved keys in a tool result that was kept
-// as verbatim JSON bytes rather than decoded into a map. The bytes are decoded,
-// sanitized and re-encoded only when a reserved key was actually present, so a
-// result with none keeps its original bytes.
 func sanitizeGeminiRawJSON(raw jsontext.Value) any {
 	if !raw.IsValid() || len(raw) == 0 {
 		return raw

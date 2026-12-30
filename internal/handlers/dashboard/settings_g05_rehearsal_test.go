@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/auth"
 )
 
-// g05FixturePayload is the migration rehearsal corpus: every access state the
-// spec distinguishes, a malformed row that must be skipped rather than abort
-// the import, alias/combo grants, a proxy binding and an over-limit header.
 func g05FixturePayload() map[string]any {
 	return map[string]any{
 		"settings": map[string]any{

@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// buildToolBody assembles a request body carrying one compressible tool result.
-// The body is marshaled rather than concatenated: filler contains real newlines,
-// and a literal newline inside a JSON string is invalid, so a hand-written body
-// would fail to unmarshal and fail open before any compression decision — which
-// would make these tests pass for the wrong reason.
 func buildToolBody(t *testing.T, name, filler string) []byte {
 	t.Helper()
 	body := map[string]any{
@@ -32,8 +27,6 @@ func buildToolBody(t *testing.T, name, filler string) []byte {
 	return out
 }
 
-// buildNativeBody assembles a Responses-shaped body whose compressible text
-// lives outside the messages array, in function_call_output outputs.
 func buildNativeBody(t *testing.T) []byte {
 	t.Helper()
 	body := map[string]any{
@@ -291,7 +284,6 @@ func TestBuiltinEngineOutputIsStable(t *testing.T) {
 	}
 }
 
-// jsonEqual compares two decoded JSON values by shape, ignoring map key order.
 func jsonEqual(a, b any) bool {
 	switch av := a.(type) {
 	case map[string]any:
@@ -322,9 +314,6 @@ func jsonEqual(a, b any) bool {
 	}
 }
 
-// sessionTurn builds one turn of a conversation: an assistant tool call plus its
-// foldable tool result, tagged with the given call id so successive turns carry
-// distinct ids (a real agent conversation appends new ids every turn).
 func sessionTurn(callID, filler string) []any {
 	return []any{
 		map[string]any{"role": "assistant", "content": "", "tool_calls": []any{

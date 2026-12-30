@@ -12,9 +12,6 @@ import (
 // OpenAPI document hit that constantly (#625df74d), so the key is renamed on
 // the way out while every other field stays byte-identical.
 
-// geminiResponsePayload returns the tool-result payload the translator emitted
-// for the first functionResponse part, so a case can assert on the sanitized
-// structure rather than on the surrounding envelope.
 func geminiResponsePayload(t *testing.T, body []byte) any {
 	t.Helper()
 	var req GeminiRequest

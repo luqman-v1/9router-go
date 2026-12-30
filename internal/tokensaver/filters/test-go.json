@@ -5,9 +5,16 @@
   "category": "test",
   "priority": 90,
   "match": {
-    "outputTypes": ["test-go"],
-    "commands": ["^go\\s+test\\b"],
-    "patterns": ["^--- FAIL:", "^(?:ok|FAIL)\\s+"]
+    "outputTypes": [
+      "test-go"
+    ],
+    "commands": [
+      "^go\\s+test\\b"
+    ],
+    "patterns": [
+      "^--- FAIL:",
+      "^(?:ok|FAIL)\\s+"
+    ]
   },
   "rules": {
     "stripAnsi": true,
@@ -17,18 +24,31 @@
       "^ok\\s+",
       "^panic:",
       "^\\s+.*_test\\.go:\\d+",
-      "^\\s*Error"
+      "^\\s*Error",
+      "^\\s+(?:expected|got|actual|diff|Diff):",
+      "^\\s+\\.{3}"
     ],
-    "dropPatterns": ["^\\s*$"],
-    "collapsePatterns": ["^=== RUN"],
+    "dropPatterns": [
+      "^\\s*$"
+    ],
+    "collapsePatterns": [
+      "^=== RUN"
+    ],
     "deduplicate": true,
     "maxLines": 160,
     "headLines": 35,
     "tailLines": 60
   },
   "preserve": {
-    "errorPatterns": ["^--- FAIL:", "^panic:", "^FAIL"],
-    "summaryPatterns": ["^ok\\s+", "^FAIL\\s+"]
+    "errorPatterns": [
+      "^--- FAIL:",
+      "^panic:",
+      "^FAIL"
+    ],
+    "summaryPatterns": [
+      "^ok\\s+",
+      "^FAIL\\s+"
+    ]
   },
   "tests": [
     {

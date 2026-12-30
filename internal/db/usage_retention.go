@@ -29,23 +29,8 @@ const (
 	DefaultRequestDetailRetention = 30 * 24 * time.Hour
 )
 
-// retentionChunkSize bounds a single DELETE. The statement holds a write lock
-// for its whole run, and a half-million-row delete would block the request path
-// long enough to stall live traffic. Every pass chunks, so none of them ever
-// holds the lock for the length of a full-table delete.
-//
-// It is a variable rather than a constant so the chunk loops can be exercised
-// against a few hundred rows instead of five thousand (see the ledger tests).
 var retentionChunkSize = 5000
 
-// retentionMaxRows is the hard ceiling on retained rows. A gateway under heavy
-// load can produce far more than a month of rows in a month, so age alone would
-// leave the table growing without limit. Rows beyond this are dropped
-// oldest-first regardless of age, which is the end of the table the Details tab
-// pages newest-first through and would never show.
-//
-// It is a variable rather than a constant so the size pass can be tested
-// without seeding half a million rows.
 var retentionMaxRows = 5000
 
 // PruneResult reports what one retention pass removed.
@@ -54,19 +39,8 @@ type PruneResult struct {
 	BySize int
 }
 
-// Total is how many rows the pass dropped.
 func (p PruneResult) Total() int { return p.ByAge + p.BySize }
 
-// PruneRequestDetails removes requestDetails rows older than retention, then
-// enforces the row ceiling.
-//
-// It is deliberately not exposed as a user setting. The tab it feeds cannot
-// page further back than the retained window, and an operator lowering the
-// ceiling to a day would lose diagnostics without being able to see which
-// setting did it.
-// PruneRequestDetails removes requestDetails rows older than retention, then
-// enforces the row ceiling. If maxRows is provided and > 0, it overrides the
-// configured or default row ceiling.
 func (r *Repo) PruneRequestDetails(ctx context.Context, retention time.Duration, maxRows ...int) (PruneResult, error) {
 	var result PruneResult
 	if retention <= 0 {
@@ -116,8 +90,8 @@ func (r *Repo) pruneRequestDetailsByAge(ctx context.Context, retention time.Dura
 			return fmt.Errorf("prune requestDetails by age: %w", err)
 		}
 		res, err := r.db.ExecContext(ctx,
-			`DELETE FROM requestDetails WHERE rowid IN (
-				SELECT rowid FROM requestDetails WHERE timestamp < ? LIMIT ?
+			`DELETE FROM requestDetails WHERE id IN (
+				SELECT id FROM requestDetails WHERE timestamp < ? LIMIT ?
 			)`, cutoff, retentionChunkSize)
 		if err != nil {
 			return fmt.Errorf("delete stale requestDetails: %w", err)
@@ -158,8 +132,8 @@ func (r *Repo) pruneRequestDetailsBySize(ctx context.Context, maxRows int, resul
 		}
 		limit := min(retentionChunkSize, overflow-removed)
 		res, err := r.db.ExecContext(ctx,
-			`DELETE FROM requestDetails WHERE rowid IN (
-				SELECT rowid FROM requestDetails ORDER BY timestamp ASC LIMIT ?
+			`DELETE FROM requestDetails WHERE id IN (
+				SELECT id FROM requestDetails ORDER BY timestamp ASC LIMIT ?
 			)`, limit)
 		if err != nil {
 			return fmt.Errorf("delete excess requestDetails: %w", err)
@@ -195,27 +169,29 @@ type DatabaseStats struct {
 	UsageHistoryNewestTimestamp string `json:"usageHistoryNewestTimestamp"`
 }
 
-// GetDatabaseStats queries SQLite page counts and table row counts to measure
-// disk consumption and reclaimable space.
 func (r *Repo) GetDatabaseStats(ctx context.Context) (DatabaseStats, error) {
 	var stats DatabaseStats
 	if r == nil || r.db == nil {
 		return stats, fmt.Errorf("repo or db is nil")
 	}
 
-	var pageCount, pageSize, freelistCount int64
-	if err := r.db.QueryRowContext(ctx, "PRAGMA page_count;").Scan(&pageCount); err != nil {
-		return stats, fmt.Errorf("read page_count: %w", err)
+	// Size stats are SQLite-specific (page/file metrics). Postgres exposes
+	// size via pg_database_size; until that path exists, skip the sizing block
+	// and report only row counts.
+	if engineOf(r.db) == EngineSQLite {
+		var pageCount, pageSize, freelistCount int64
+		if err := r.db.QueryRowContext(ctx, "PRAGMA page_count;").Scan(&pageCount); err != nil {
+			return stats, fmt.Errorf("read page_count: %w", err)
+		}
+		if err := r.db.QueryRowContext(ctx, "PRAGMA page_size;").Scan(&pageSize); err != nil {
+			return stats, fmt.Errorf("read page_size: %w", err)
+		}
+		if err := r.db.QueryRowContext(ctx, "PRAGMA freelist_count;").Scan(&freelistCount); err != nil {
+			return stats, fmt.Errorf("read freelist_count: %w", err)
+		}
+		stats.DatabaseSizeBytes = pageCount * pageSize
+		stats.ReclaimableBytes = freelistCount * pageSize
 	}
-	if err := r.db.QueryRowContext(ctx, "PRAGMA page_size;").Scan(&pageSize); err != nil {
-		return stats, fmt.Errorf("read page_size: %w", err)
-	}
-	if err := r.db.QueryRowContext(ctx, "PRAGMA freelist_count;").Scan(&freelistCount); err != nil {
-		return stats, fmt.Errorf("read freelist_count: %w", err)
-	}
-
-	stats.DatabaseSizeBytes = pageCount * pageSize
-	stats.ReclaimableBytes = freelistCount * pageSize
 
 	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM requestDetails;").Scan(&stats.RequestDetailsCount); err != nil {
 		return stats, fmt.Errorf("count requestDetails: %w", err)
@@ -232,8 +208,6 @@ func (r *Repo) GetDatabaseStats(ctx context.Context) (DatabaseStats, error) {
 	return stats, nil
 }
 
-// VacuumDatabase executes SQLite VACUUM with a bounded timeout to reclaim free
-// pages and return allocated storage to the operating system.
 func (r *Repo) VacuumDatabase(ctx context.Context) error {
 	if r == nil || r.db == nil {
 		return fmt.Errorf("repo or db is nil")

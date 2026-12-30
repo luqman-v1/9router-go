@@ -1,15 +1,10 @@
 package executor
 
 import (
-	"bufio"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -17,8 +12,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-
-	"9router/proxy/internal/proxy"
 )
 
 // Qoder model-queue handling — port of open-sse/shared/qoder/queue.js,
@@ -74,11 +67,10 @@ func QoderDeriveMachineID(seed string) string {
 const QoderModelQueueMaxWaitEnv = "QODER_MODEL_QUEUE_MAX_WAIT_MS"
 
 const (
-	// qoderQueueMaxWaitDefault: the queue clears in ~30s windows, so 10
-	// minutes covers several of them and still returns a retryable error
-	// instead of hanging (qodercli itself caps at 1h, far too long for a
-	// gateway holding a client request).
-	qoderQueueMaxWaitDefault = 600_000
+	// qoderQueueMaxWaitDefault: stay below the 180s client timeout so a busy
+	// p4/RESOURCE_LIMIT lane returns a retryable 503 instead of hanging until
+	// the caller disconnects (logs showed 499 at 5m with the old 10m budget).
+	qoderQueueMaxWaitDefault = 120_000
 	qoderQueueRetryDefault   = 30_000
 	// A sub-second floor came from qodercli, but Qoder's queue now answers
 	// retryAfterSeconds:2 while still refusing the request. Replaying that
@@ -91,8 +83,6 @@ const (
 	qoderQueueStatusHintFloor = 30_000
 )
 
-// qoderQueueInfo is a normalized queue descriptor parsed out of an inference
-// refusal.
 type qoderQueueInfo struct {
 	Code             string
 	SubCode          string
@@ -105,7 +95,6 @@ type qoderQueueInfo struct {
 	WaitTime         *float64
 }
 
-// qoderQueueNestedKeys are the envelope keys the queue object hides behind.
 var qoderQueueNestedKeys = []string{"error", "data", "body", "message", "cause", "result", "payload"}
 
 var qoderNumberShape = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
@@ -122,10 +111,6 @@ func qoderTryParse(value string) any {
 	return parsed
 }
 
-// qoderWalkObjects walks nested objects and JSON-encoded string fields
-// breadth-first, returning every plain object reachable from root. Parsed
-// JSON is acyclic by construction, so the walk terminates on its own; the
-// object cap only bounds the work a pathological payload could force.
 func qoderWalkObjects(root any) []map[string]any {
 	const maxObjects = 512
 	var out []map[string]any
@@ -272,14 +257,6 @@ func ParseQoderQueueInfo(input any) *qoderQueueInfo {
 	return info
 }
 
-// computeQoderQueueDelayMs picks the delay before the next attempt. Two
-// sources feed this and they are not equally trustworthy: the inference
-// refusal carries waitTime/retryAfterSeconds for the queue the request
-// actually sits in, so its hint is honoured; the queue-status endpoint has
-// been observed answering isQueued:false, retryAfterSeconds:2 while the
-// inference call is still refused, so a status-derived delay never drops
-// below qoderQueueStatusHintFloor. Both are clamped into
-// qoderQueueRetryMin..qoderQueueRetryMax.
 func computeQoderQueueDelayMs(info *qoderQueueInfo, fromStatus bool) int {
 	hint := info.RetryAfterSec
 	if hint == nil {
@@ -295,8 +272,6 @@ func computeQoderQueueDelayMs(info *qoderQueueInfo, fromStatus bool) int {
 	return int(min(qoderQueueRetryMax, max(qoderQueueRetryMin, ms)))
 }
 
-// qoderQueueMaxWaitMs is the total budget for holding a request open while
-// its model is queued.
 func qoderQueueMaxWaitMs() int {
 	if raw, err := strconv.Atoi(strings.TrimSpace(os.Getenv(QoderModelQueueMaxWaitEnv))); err == nil && raw > 0 {
 		return raw
@@ -304,8 +279,6 @@ func qoderQueueMaxWaitMs() int {
 	return qoderQueueMaxWaitDefault
 }
 
-// qoderQueueStatusURL is the queue-status endpoint qodercli polls. All three
-// parameters are required — omitting one answers HTTP 400.
 func qoderQueueStatusURL(baseURL, requestSetID, modelKey, queueType string) string {
 	params := url.Values{}
 	if requestSetID != "" {
@@ -320,7 +293,6 @@ func qoderQueueStatusURL(baseURL, requestSetID, modelKey, queueType string) stri
 	return fmt.Sprintf("%s/algo/api/v2/service/ask/queue/status?%s", strings.TrimRight(baseURL, "/"), params.Encode())
 }
 
-// qoderQueueStatus is a parsed queue-status response.
 type qoderQueueStatus struct {
 	IsQueued         *bool
 	ServiceAvailable *bool
@@ -331,9 +303,6 @@ type qoderQueueStatus struct {
 	WaitTime         *float64
 }
 
-// parseQoderQueueStatus parses the queue-status response. Returns nil when
-// the body is not the expected shape, which the caller treats as "status
-// endpoint unusable" and falls back to timed replays.
 func parseQoderQueueStatus(input any) *qoderQueueStatus {
 	root := input
 	if s, ok := input.(string); ok {
@@ -356,117 +325,4 @@ func parseQoderQueueStatus(input any) *qoderQueueStatus {
 		RetryAfterSec:    qoderInfoNumber(obj, "retryAfterSeconds", nil),
 		WaitTime:         qoderInfoNumber(obj, "waitTime", nil),
 	}
-}
-
-// qoderEnvelopeFirstFrame parses one SSE data payload as a Qoder envelope.
-func qoderEnvelopeFirstFrame(payload []byte) (qoderEnvelope, bool) {
-	var envelope qoderEnvelope
-	if err := json.Unmarshal(payload, &envelope); err != nil {
-		return envelope, false
-	}
-	return envelope, true
-}
-
-// qoderQueueInfoFromEnvelope extracts the queue signal from an envelope body
-// (a JSON string inside the envelope's body field).
-func qoderQueueInfoFromEnvelope(body jsontext.Value) *qoderQueueInfo {
-	inner := qoderEnvelopeBody(body)
-	if inner == "" {
-		return nil
-	}
-	return ParseQoderQueueInfo(inner)
-}
-
-// qoderPeekResult is the first frame of an inference response, read without
-// consuming the stream: a queued model announces itself there, and reading to
-// completion would lose the ability to hand the same response back when it
-// turns out to be a normal completion.
-type qoderPeekResult struct {
-	envelope qoderEnvelope
-	parsed   bool
-	consumed []byte // every byte read so far, for the hand-back
-	reader   io.Reader
-}
-
-// qoderPeekFirstFrame reads upstream until the first complete SSE data frame
-// and parses it as a Qoder envelope. The returned reader continues from where
-// the peek stopped (buffered bytes included), so the caller can replay the
-// consumed head plus the remainder as one intact stream.
-func qoderPeekFirstFrame(r io.Reader) (qoderPeekResult, error) {
-	br := bufio.NewReaderSize(r, 64*1024)
-	out := qoderPeekResult{reader: br}
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			out.consumed = append(out.consumed, line...)
-			trimmed := strings.TrimSpace(string(line))
-			if strings.HasPrefix(trimmed, "data:") {
-				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-				if payload != "" && payload != "[DONE]" {
-					if envelope, ok := qoderEnvelopeFirstFrame([]byte(payload)); ok {
-						out.envelope = envelope
-						out.parsed = true
-					}
-					return out, nil
-				}
-			}
-		}
-		if err != nil {
-			if err == io.EOF {
-				return out, nil
-			}
-			return out, fmt.Errorf("qoder stream peek: %w", err)
-		}
-	}
-}
-
-// qoderQueueStatusQuery carries the correlation ids the status poll needs;
-// qodercli correlates the poll with the original inference request.
-type qoderQueueStatusQuery struct {
-	ModelKey     string
-	QueueType    string
-	RequestSetID string
-	RequestID    string
-	SessionID    string
-}
-
-// qoderFetchQueueStatus polls the model-queue status endpoint. The bool is
-// false when the endpoint is missing, erroring, or answering an unknown
-// shape, which the caller treats as "fall back to timed replays".
-func qoderFetchQueueStatus(ctx context.Context, client *http.Client, chatTargetURL string, creds QoderCosyCreds, q qoderQueueStatusQuery) (*qoderQueueStatus, bool) {
-	base, err := url.Parse(chatTargetURL)
-	if err != nil || base.Scheme == "" || base.Host == "" {
-		return nil, false
-	}
-	statusURL := qoderQueueStatusURL(base.Scheme+"://"+base.Host, q.RequestSetID, q.ModelKey, q.QueueType)
-
-	headers, err := buildQoderCosyHeaders(nil, statusURL, creds)
-	if err != nil {
-		return nil, false
-	}
-	headers["Accept"] = "application/json"
-	// gzip triggers signature validation on Qoder's CDN; force identity.
-	headers["Accept-Encoding"] = "identity"
-	headers["X-Request-ID"] = q.RequestID
-	headers["X-Session-ID"] = q.SessionID
-
-	pollCtx, cancel := context.WithTimeout(ctx, qoderCatalogTimeout)
-	defer cancel()
-	resp, err := proxy.DoRequest(pollCtx, client, http.MethodGet, statusURL, headers, nil)
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, qoderMaxCatalogBytes))
-	if err != nil {
-		return nil, false
-	}
-	info := parseQoderQueueStatus(string(body))
-	if info == nil {
-		return nil, false
-	}
-	return info, true
 }

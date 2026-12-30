@@ -6,19 +6,6 @@ import (
 	"strings"
 )
 
-// classify.go decides what a failure means, not how long to back off. The
-// verdict is a Classification (Kind + Scope), left for the caller to act on:
-// a context-window overflow wants the next model with a bigger window, a
-// content-filter rejection wants a provider with a different policy, and a
-// dead credential wants the account out of rotation. A cooldown duration
-// belongs to the rotation layer, which keeps its own classifier
-// (providers.ClassifyError); this package deliberately stops at "what is it".
-
-// statusFromCodeAndStatus resolves a usable HTTP status when the frame carries
-// no numeric code but a Google-style status string. Different providers
-// disagree on the carrier — Gemini sends "status":"RESOURCE_EXHAUSTED", the
-// gRPC-derived envelopes send the same strings under a Status field — and a
-// wrapper 5xx frequently hides a 429 that the code would otherwise miss.
 func statusFromCodeAndStatus(code int, status string) int {
 	if code != 0 {
 		return code
@@ -43,11 +30,6 @@ func statusFromCodeAndStatus(code int, status string) int {
 	}
 }
 
-// classifyType runs first because it is the most precise signal: the provider
-// names its own failure ("overloaded_error", "rate_limit_error"), so no body
-// prose has to be interpreted and no status has to be guessed. The third
-// result is the status to fall back to when the frame carried none — an
-// overloaded_error reads as 529, a plain api_error as 500.
 func classifyType(lowerType string) (Kind, Scope, int, bool) {
 	switch lowerType {
 	case "overloaded_error":
@@ -74,7 +56,20 @@ func classifyType(lowerType string) (Kind, Scope, int, bool) {
 // deliberately scoped to a small vocabulary, and the model-gone check only
 // fires when both halves ("model" + not found/unavailable) are present so a
 // stray "model" in an unrelated message cannot misfire.
-func classifyMessage(lowerMsg string) (Kind, Scope, bool) {
+//
+// creditCodeAdmitted reports whether the structured credit code admitted this
+// reading (creditsExhaustedForStatus); when it did, the code alone carries the
+// verdict. The prose is not consulted in that case: a spent balance phrased in a
+// language the phrase table does not read still says nothing a request-scoped
+// 400 could contradict, and the code is the upstream's own verdict.
+//
+// Without an admitted code the prose must hit the phrase table: quotaReadsAsExhausted
+// is false for a 400 whose only credit evidence is the message, because a 400 is
+// how an upstream rejects the caller's input and many quote that input back — a
+// credit phrase inside such an echo is request text, not a billing verdict
+// (creditsExhaustedForStatus). A message-only verdict at that status is therefore
+// skipped, and the numeric status decides instead.
+func classifyMessage(lowerMsg string, quotaReadsAsExhausted, creditCodeAdmitted bool) (Kind, Scope, bool) {
 	switch {
 	case LooksLikeContextWindow(lowerMsg):
 		return KindContextWindow, ScopeModel, true
@@ -88,11 +83,22 @@ func classifyMessage(lowerMsg string) (Kind, Scope, bool) {
 		// the status map and lands in the upstream/retry bucket, rotating a dead
 		// key back in instead of retiring it.
 		return KindAuth, ScopeAccount, true
+	case creditCodeAdmitted || (quotaReadsAsExhausted && LooksLikeCreditsExhausted(lowerMsg)):
+		// A spent balance, not a throttle: waiting does not help, only a top-up
+		// does, so this is quota exhaustion rather than a rate limit.
+		return KindQuotaExhausted, ScopeAccount, true
 	case containsAny(lowerMsg, []string{
 		"rate limit", "rate_limit", "tokens per min", "too many requests",
-		"resource exhausted", "quota exceeded",
+		"resource exhausted",
 	}):
 		return KindRateLimit, ScopeAccount, true
+	case containsAny(lowerMsg, []string{
+		"quota exceeded", "insufficient quota", "exceeded your current quota",
+	}):
+		// Quota wording whose credit reading was not admitted at this status
+		// (a 400 whose only evidence is this prose): it is request text, so
+		// leave the verdict to the numeric status.
+		return "", "", false
 	case containsAny(lowerMsg, []string{
 		"at capacity", "overloaded", "server_is_overloaded", "model_at_capacity",
 	}):
@@ -102,15 +108,17 @@ func classifyMessage(lowerMsg string) (Kind, Scope, bool) {
 		"not supported", "not available", "not found", "does not exist",
 	}):
 		return KindModelUnavailable, ScopeModel, true
+	case strings.Contains(lowerMsg, "degraded"):
+		// NVIDIA NIM answers 400 with "degraded" when the cluster behind one
+		// model is unhealthy (upstream decolua@2275bc0d). The credential
+		// serves every other model, so the verdict is about that model
+		// alone: model-scoped, never an account lock.
+		return KindModelUnavailable, ScopeModel, true
 	default:
 		return "", "", false
 	}
 }
 
-// classifyStatus is the numeric fallback for a frame whose type and message
-// said nothing usable. The code maps follow the semantics the statuses have
-// across providers: a 402 is a spent balance, a 404 names a missing model,
-// and any other 4xx is about the request, not the credential.
 func classifyStatus(code int) (Kind, Scope) {
 	switch {
 	case code == 429:
@@ -152,7 +160,12 @@ func ClassifyDetail(errType string, code int, status, message string) Classifica
 		}
 		return c
 	}
-	if kind, scope, ok := classifyMessage(strings.ToLower(message)); ok {
+	// On a 400 a structured credit code is the only admitted verdict: the code is
+	// the upstream's own word, while prose alone is a request rejection whose text
+	// can be the caller's echo (creditsExhaustedForStatus).
+	codeAdmitted := LooksLikeCreditErrorCodeString(message) ||
+		creditsExhaustedForStatus(c.StatusCode, message, nil)
+	if kind, scope, ok := classifyMessage(strings.ToLower(message), codeAdmitted, codeAdmitted); ok {
 		c.Kind, c.Scope = kind, scope
 		return c
 	}
@@ -160,13 +173,6 @@ func ClassifyDetail(errType string, code int, status, message string) Classifica
 	return c
 }
 
-// streamErrorEnvelope matches the error frames providers emit inside an HTTP
-// 200 SSE stream:
-//
-//	OpenAI:    {"error":{"message":"...","type":"...","code":"..."}}
-//	Anthropic: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
-//	Gemini:    {"error":{"code":429,"message":"...","status":"RESOURCE_EXHAUSTED"}}
-//	Generic:   {"error":"string message"}
 type streamErrorEnvelope struct {
 	Type  string          `json:"type"`
 	Error json.RawMessage `json:"error"`

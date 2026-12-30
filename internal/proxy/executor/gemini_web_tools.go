@@ -8,22 +8,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Tool calling on Gemini Web.
-//
-// The site has no tool channel of its own: a tool declaration reaches the
-// model as prompt text, and the model answers with a JSON object that this
-// file reads back. That is the same contract deepseek-web uses, and the same
-// parser recovers the calls, so the two web providers read a client's tool
-// list the same way rather than each inventing a rendering.
-//
-// What this file adds over the shared renderer is the tool_choice. The
-// shared one renders a list of tools and says the model may use them; a client
-// that asked for a *specific* tool, or required one, needs the prompt to say
-// so — otherwise the model may answer in prose and the client never gets the
-// call it asked for.
-//
-// Reference: azrinaldi/gemini-stealth-bridge internal/toolbridge/contract.go
-// (BuildToolInstructions), which appends the same two rules.
 func geminiWebRenderTools(tools []deepSeekToolSpec, toolChoice jsontext.Value) string {
 	// "none" means the client declared tools it does not want called. The
 	// declarations are not rendered at all: telling the model about a tool
@@ -45,7 +29,6 @@ func geminiWebRenderTools(tools []deepSeekToolSpec, toolChoice jsontext.Value) s
 	return b.String()
 }
 
-// geminiWebToolChoiceMode is what the client asked the model to do.
 type geminiWebToolChoiceMode int
 
 const (
@@ -59,12 +42,6 @@ const (
 	geminiWebToolChoiceNamed
 )
 
-// geminiWebToolChoice reads the client's tool_choice.
-//
-// Three spellings exist: the plain string ("none", "auto", "required"), the
-// OpenAI object ({"type":"function","function":{"name":"x"}}), and the
-// Responses spelling ({"type":"function","name":"x"}). Anything else is
-// "auto" — an unknown choice is not a reason to refuse the request.
 func geminiWebToolChoice(toolChoice jsontext.Value) geminiWebToolChoiceMode {
 	if len(toolChoice) == 0 {
 		return geminiWebToolChoiceAuto
@@ -102,7 +79,6 @@ func geminiWebToolChoice(toolChoice jsontext.Value) geminiWebToolChoiceMode {
 	return geminiWebToolChoiceAuto
 }
 
-// geminiWebToolChoiceName reads the tool a named choice points at.
 func geminiWebToolChoiceName(toolChoice jsontext.Value) string {
 	var asObject struct {
 		Name     string `json:"name"`
@@ -119,23 +95,6 @@ func geminiWebToolChoiceName(toolChoice jsontext.Value) string {
 	return asObject.Name
 }
 
-// geminiWebValidToolArguments checks a recovered call's arguments against
-// the schema the client declared.
-//
-// The site has no tool channel, so the model writes the call as text and
-// this file reads it back. A model that writes its arguments as a string
-// instead of an object, or that leaves out a required property, produces a
-// call the client cannot run — and the client only finds out when it tries.
-// A call that violates its own schema is dropped instead, so the answer the
-// client sees is the model's prose rather than a broken call.
-//
-// The check is the part of the JSON Schema that bites in practice: the
-// arguments have to be an object, and the required properties have to be
-// there. A schema that says nothing about either is not enforced.
-//
-// Reference: azrinaldi/gemini-stealth-bridge internal/toolbridge/schema.go
-// (CheckSchema) — the shape of the check, narrowed to what a tool call
-// actually needs.
 func geminiWebValidToolArguments(tools []deepSeekToolSpec, name string, arguments string) bool {
 	schema := geminiWebToolSchema(tools, name)
 	if len(schema) == 0 {
@@ -166,7 +125,6 @@ func geminiWebValidToolArguments(tools []deepSeekToolSpec, name string, argument
 	return true
 }
 
-// geminiWebToolSchema reads the schema a declared tool carries.
 func geminiWebToolSchema(tools []deepSeekToolSpec, name string) jsontext.Value {
 	for _, tool := range tools {
 		if tool.Function.Name == name {

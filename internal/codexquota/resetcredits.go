@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-// Reset-credit support ports the contract of OmniRoute's
-// src/lib/usage/codexResetCredits.ts. The behaviour is preserved — endpoints,
-// payload shapes, the availability filter, the expiry ordering and the typed
-// error codes — but the implementation is native Go, not a transliteration.
-
 // ResetCreditsURL lists the credits on an account. Settable so tests can point
 // it at an httptest server.
 var ResetCreditsURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
@@ -41,9 +36,6 @@ type ResetCreditList struct {
 	AvailableCount int
 }
 
-// normalizeOutcome folds an outcome token to lower-case alphanumerics so
-// "already_redeemed", "alreadyRedeemed" and "ALREADY REDEEMED" all compare
-// equal, matching OmniRoute's normalizeOutcome.
 func normalizeOutcome(value string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(value)) {
@@ -54,8 +46,6 @@ func normalizeOutcome(value string) string {
 	return b.String()
 }
 
-// extractOutcome reads the outcome from a payload: either the payload is
-// itself a bare token, or it carries one under a known key.
 func extractOutcome(payload any) string {
 	if s, ok := payload.(string); ok {
 		if n := normalizeOutcome(s); n != "" {
@@ -76,7 +66,6 @@ func extractOutcome(payload any) string {
 	return ""
 }
 
-// stringField returns the first key holding a non-empty string.
 func stringField(record map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if v, ok := record[key].(string); ok && strings.TrimSpace(v) != "" {
@@ -100,21 +89,15 @@ func (e *ResetCreditError) Error() string {
 	return fmt.Sprintf("codexquota: %s (%s)", e.Message, e.Code)
 }
 
-// resetError builds a ResetCreditError.
 func resetError(status int, code, message string) *ResetCreditError {
 	return &ResetCreditError{Status: status, Code: code, Message: message}
 }
 
-// unavailableResetStatuses are the states that make a credit unusable
-// regardless of its expiry date.
 var unavailableResetStatuses = map[string]bool{
 	"consumed": true, "redeeming": true, "redeemed": true,
 	"used": true, "expired": true, "unavailable": true,
 }
 
-// isUnavailableResetCredit reports whether a credit must be hidden from the
-// chooser. OmniRoute hides the same set, which is why the dashboard must not
-// offer a credit the server will then refuse to redeem.
 func isUnavailableResetCredit(record map[string]any) bool {
 	status := normalizeOutcome(stringField(record, "status", "state", "outcome", "result", "code"))
 	if status != "" && unavailableResetStatuses[status] {
@@ -132,8 +115,6 @@ func isUnavailableResetCredit(record map[string]any) bool {
 	return false
 }
 
-// parseResetCredit converts one raw credit. now decides expiry, so a test can
-// pin the clock instead of depending on the wall clock.
 func parseResetCredit(value any, now time.Time) (ResetCredit, bool) {
 	record, ok := value.(map[string]any)
 	if !ok || len(record) == 0 || isUnavailableResetCredit(record) {
@@ -160,8 +141,6 @@ func parseResetCredit(value any, now time.Time) (ResetCredit, bool) {
 	return credit, true
 }
 
-// optionalTimestamp distinguishes "key absent" from "key present but null",
-// so an explicit null expiry is not mistaken for a missing one.
 func optionalTimestamp(record map[string]any, keys ...string) (string, bool) {
 	for _, key := range keys {
 		value, present := record[key]
@@ -178,9 +157,6 @@ func optionalTimestamp(record map[string]any, keys ...string) (string, bool) {
 	return "", false
 }
 
-// resetCreditCandidates finds the credit array in a list payload. Codex has
-// returned both a bare array and several wrapped shapes, so all of them are
-// accepted rather than pinned to one.
 func resetCreditCandidates(payload any) []any {
 	if list, ok := payload.([]any); ok {
 		return list
@@ -227,8 +203,6 @@ func ParseAvailableResetCredits(payload any, now time.Time) (ResetCreditList, bo
 	return ResetCreditList{Credits: credits, AvailableCount: count}, true
 }
 
-// expirySortValue orders a credit, treating a missing or unparseable expiry as
-// infinitely far away.
 func expirySortValue(credit ResetCredit) time.Time {
 	if credit.ExpiresAt == "" {
 		return time.Unix(1<<62, 0)
@@ -240,7 +214,6 @@ func expirySortValue(credit ResetCredit) time.Time {
 	return parsed
 }
 
-// numericField reads a count that may arrive as a JSON number or a string.
 func numericField(record map[string]any, keys ...string) (float64, bool) {
 	for _, key := range keys {
 		switch v := record[key].(type) {

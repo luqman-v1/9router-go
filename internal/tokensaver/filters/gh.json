@@ -14,7 +14,7 @@
       "Created pull request",
       "Created issue",
       "✓\\s+Logged in",
-      "X\\s+\\S+",
+      "^(?:[ \\t]|\\x1b\\[[0-9;]*m)*(?-i:X)(?:\\x1b\\[[0-9;]*m)*[ \\t]+\\S+",
       "GraphQL error",
       "HTTP \\d{3}:"
     ]

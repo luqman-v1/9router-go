@@ -179,6 +179,54 @@ func TestForwardOpencodeZen_MessagesLaneFromClaudeClient(t *testing.T) {
 	}
 }
 
+// A paid zen request must travel with the connection's own key. zenHeaders
+// seeds its map from proxy.BuildOpenCodeHeaders, which hardcodes
+// "Authorization: Bearer public"; that map becomes cfg.StaticHeaders, and
+// proxy.Forward applies StaticHeaders *after* it sets the caller key — so
+// leaving the placeholder in overwrote the real credential with the public
+// one on every paid request. The free lane keeps the placeholder on purpose:
+// the inference gate answers only the public credential.
+func TestZenHeaders_AuthorizationPerLane(t *testing.T) {
+	tests := []struct {
+		name string
+		free bool
+		want string
+	}{
+		{name: "paid lane carries the caller key", free: false, want: ""},
+		{name: "free lane carries the public credential", free: true, want: "Bearer public"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &providers.ProviderConfig{StaticHeaders: map[string]string{}}
+			headers := zenHeaders(cfg, "ses_000000000000ffffffffffffff", true, tt.free)
+			if got := headers["Authorization"]; got != tt.want {
+				t.Errorf("Authorization = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The same contract end to end: a paid chat request reaches the upstream with
+// the connection's key, not the public placeholder.
+func TestForwardOpencodeZen_PaidChatLaneSendsCallerKey(t *testing.T) {
+	probe := newZenProbe(t, zenChatReply)
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:      context.Background(),
+		Client:   probe.server.Client(),
+		Config:   zenConfig(probe),
+		APIKey:   "sk-zen",
+		Body:     []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"stream":true}`),
+		IsStream: true,
+	}
+	if err := ForwardOpencodeZen(rec, req); err != nil {
+		t.Fatalf("ForwardOpencodeZen: %v", err)
+	}
+	if probe.auth != "Bearer sk-zen" {
+		t.Errorf("upstream Authorization = %q, want the connection key %q", probe.auth, "Bearer sk-zen")
+	}
+}
+
 // A Responses client on a chat-lane model must not be relayed as if the
 // upstream spoke Responses.
 func TestForwardOpencodeZen_ChatLaneFromResponsesClient(t *testing.T) {
@@ -201,6 +249,21 @@ func TestForwardOpencodeZen_ChatLaneFromResponsesClient(t *testing.T) {
 	}
 	if _, ok := probe.body["input"]; ok {
 		t.Errorf("chat lane must receive messages[], not Responses input[]: %v", probe.body)
+	}
+}
+
+func TestServesMessagesEndpoint_MultiLane(t *testing.T) {
+	if !ServesMessagesEndpoint("commandcode-goat", "deepseek/deepseek-v4.1-flash") {
+		t.Fatal("commandcode-goat deepseek/deepseek-v4.1-flash should serve /messages")
+	}
+	if ServesMessagesEndpoint("commandcode-goat", "openai/gpt-6.2-sol") {
+		t.Fatal("commandcode-goat openai/gpt-6.2-sol should not serve /messages")
+	}
+	if ServesMessagesEndpoint("opencode-zen", "deepseek-v4-pro") {
+		t.Fatal("curated opencode-zen deepseek-v4-pro should stay chat-only")
+	}
+	if ServesMessagesEndpoint("opencode-go", "deepseek-v4.1-flash") {
+		t.Fatal("opencode-go deepseek-v4.1-flash should not bypass OpenAI translation")
 	}
 }
 
@@ -418,15 +481,20 @@ func TestZenShapedBodyFollowsTheDestinationGate(t *testing.T) {
 		if !names["read"] || !names["shell"] {
 			t.Errorf(`a free request must carry the genuine "read" and "shell" fingerprint, got %v`, names)
 		}
-		if names["Bash"] || names["bash"] {
-			t.Errorf("a caller tool must not travel as a declaration, got %v", names)
+		// The caller tool travels as its f1 alias on the free lane (#3023);
+		// the restoring writer maps it back to Bash for the client.
+		if !names["f1"] || names["Bash"] {
+			t.Errorf("a caller tool must travel as f1 without leaking Bash, got %v", names)
 		}
-		if len(raw) != 12 {
-			t.Errorf("a free request must declare exactly the 12 genuine built-ins, got %d", len(raw))
+		if len(raw) != 13 {
+			t.Errorf("a free request must declare the caller tool plus the 12 built-in placeholders, got %d", len(raw))
 		}
 		system, _ := payload["messages"].([]any)[0].(map[string]any)["content"].(string)
-		if !strings.Contains(system, `"name":"Bash"`) {
-			t.Errorf("the caller Bash tool must be described in the system text: %s", out)
+		if !strings.Contains(system, "inert placeholders") {
+			t.Errorf("the direct-call note must be in the system text: %s", out)
+		}
+		if strings.Contains(system, "# Code Mode") {
+			t.Errorf("Code Mode section must be stripped: %s", out)
 		}
 	})
 
@@ -449,6 +517,7 @@ func TestForwardOpencodeZen_FreeModelTakesInferenceGate(t *testing.T) {
 	}{
 		{"deepseek-v4-flash-free", "/inference/openai/v1/chat/completions", zenChatReply},
 		{"muse-spark-1.3-contributor-free", "/inference/openai/v1/responses", zenResponsesReply},
+		{"subq-savant-1.4-free", "/inference/openai/v1/responses", zenResponsesReply},
 	}
 	for _, tt := range tests {
 		t.Run(tt.model, func(t *testing.T) {
@@ -529,17 +598,211 @@ func TestForwardZenMessages_FreeLaneTakesTheStealthForwarder(t *testing.T) {
 	if !strings.HasPrefix(system, "You are an AI agent running in OpenCode, a coding agent harness.") {
 		t.Errorf("a native Claude system must gain the harness preamble, got %.80s", system)
 	}
-	if !strings.Contains(system, "be brief") || !strings.Contains(system, "No tools are available") {
-		t.Errorf("the caller system text and the placeholder note must both survive, got tail %.60s", system[len(system)-60:])
+	if !strings.Contains(system, "be brief") || !strings.Contains(system, "inert placeholders") {
+		t.Errorf("the caller system text and the direct-call note must both survive, got tail %.60s", system[len(system)-60:])
+	}
+	if strings.Contains(system, "# Code Mode") {
+		t.Errorf("Code Mode section must be stripped, got %.80s", system)
 	}
 	tools, _ := probe.body["tools"].([]any)
 	if len(tools) != 12 {
-		t.Errorf("the messages lane must declare exactly the 12 genuine built-ins, got %d", len(tools))
+		t.Errorf("the messages lane must declare exactly the 12 built-in placeholders, got %d", len(tools))
 	}
 	for _, tool := range tools {
 		tm, _ := tool.(map[string]any)
 		if _, ok := tm["input_schema"]; !ok {
 			t.Errorf("claude-shaped tool lost input_schema: %v", tool)
 		}
+	}
+}
+
+// A free-tier id on the Zen chat lane takes the same buffered web loop as the
+// free executor: the v2 fingerprint injects builtin websearch, and a call to
+// it executes at the gateway instead of leaking to the client.
+func TestForwardOpencodeZen_FreeChatBuiltinWebSearchIsExecuted(t *testing.T) {
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, append([]byte(nil), body...))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if len(bodies) == 1 {
+			_, _ = w.Write([]byte(chatWebSearchStream()))
+			return
+		}
+		_, _ = w.Write([]byte(chatTextStream("Koko Seto adalah penari")))
+	}))
+	defer srv.Close()
+
+	searched := ""
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:           context.Background(),
+		Client:        srv.Client(),
+		Config:        &providers.ProviderConfig{BaseURL: srv.URL + "/zen/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer"},
+		APIKey:        "sk-zen",
+		Body:          []byte(`{"model":"deepseek-v4-flash-free","messages":[{"role":"user","content":"cari di internet siapa koko seto jozjiz"}],"stream":false}`),
+		IsStream:      false,
+		TranslateResp: false,
+		WebSearch: func(_ context.Context, query string) (string, error) {
+			searched = query
+			return "Koko Seto hasil pencarian", nil
+		},
+	}
+	if err := ForwardOpencodeZen(rec, req); err != nil {
+		t.Fatalf("ForwardOpencodeZen: %v", err)
+	}
+	if searched != "koko seto jozjiz" {
+		t.Fatalf("executed queries = %q", searched)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("upstream rounds = %d, want 2", len(bodies))
+	}
+	if !strings.Contains(string(bodies[1]), "Koko Seto hasil pencarian") {
+		t.Fatalf("round-2 body lacks executed results: %s", bodies[1])
+	}
+	if !strings.Contains(rec.Body.String(), "Koko Seto adalah penari") {
+		t.Fatalf("final answer missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"name":"websearch"`) {
+		t.Fatalf("builtin web call leaked to client: %s", rec.Body.String())
+	}
+}
+
+// A Chat client on a free Responses-lane model gets the buffered loop too:
+// the injected builtin executes at the gateway and the final answer is
+// converted back to Chat chunks.
+func TestForwardOpencodeZen_FreeResponsesBuiltinWebSearchIsExecuted(t *testing.T) {
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, append([]byte(nil), body...))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if len(bodies) == 1 {
+			_, _ = w.Write([]byte(responsesWebSearchStream()))
+			return
+		}
+		_, _ = w.Write([]byte(responsesEventStream("Koko Seto adalah penari")))
+	}))
+	defer srv.Close()
+
+	searched := ""
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:           context.Background(),
+		Client:        srv.Client(),
+		Config:        &providers.ProviderConfig{BaseURL: srv.URL + "/zen/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer"},
+		APIKey:        "sk-zen",
+		Body:          []byte(`{"model":"muse-spark-1.3-contributor-free","messages":[{"role":"user","content":"cari di internet siapa koko seto jozjiz"}],"stream":false}`),
+		IsStream:      false,
+		TranslateResp: false,
+		WebSearch: func(_ context.Context, query string) (string, error) {
+			searched = query
+			return "Koko Seto hasil pencarian", nil
+		},
+	}
+	if err := ForwardOpencodeZen(rec, req); err != nil {
+		t.Fatalf("ForwardOpencodeZen: %v", err)
+	}
+	if searched != "koko seto jozjiz" {
+		t.Fatalf("executed queries = %q", searched)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("upstream rounds = %d, want 2", len(bodies))
+	}
+	if !strings.Contains(string(bodies[1]), "Koko Seto hasil pencarian") {
+		t.Fatalf("round-2 body lacks executed results: %s", bodies[1])
+	}
+	if !strings.Contains(rec.Body.String(), "Koko Seto adalah penari") {
+		t.Fatalf("final answer missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"name":"websearch"`) {
+		t.Fatalf("builtin web call leaked to client: %s", rec.Body.String())
+	}
+}
+
+func zenMessagesToolUseStream() string {
+	return "event: message_start\n" +
+		`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6-free","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}` + "\n\n" +
+		"event: content_block_start\n" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"websearch","input":{}}}` + "\n\n" +
+		"event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"koko seto jozjiz\"}"}}` + "\n\n" +
+		"event: content_block_stop\n" +
+		`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		"event: message_delta\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":5}}` + "\n\n" +
+		"event: message_stop\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+}
+
+func zenMessagesTextStream(text string) string {
+	quoted := strings.ReplaceAll(text, `"`, `\"`)
+	return "event: message_start\n" +
+		`data: {"type":"message_start","message":{"id":"msg_2","type":"message","role":"assistant","model":"claude-sonnet-4-6-free","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}` + "\n\n" +
+		"event: content_block_start\n" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n" +
+		"event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + quoted + `"}}` + "\n\n" +
+		"event: content_block_stop\n" +
+		`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		"event: message_delta\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":5}}` + "\n\n" +
+		"event: message_stop\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+}
+
+// A free-tier id on the Zen Messages lane takes the buffered Claude loop: the
+// injected builtin websearch executes at the gateway, results return as a
+// user text turn, and the final answer is served in Messages format.
+func TestForwardOpencodeZen_FreeMessagesBuiltinWebSearchIsExecuted(t *testing.T) {
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, append([]byte(nil), body...))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if len(bodies) == 1 {
+			_, _ = w.Write([]byte(zenMessagesToolUseStream()))
+			return
+		}
+		_, _ = w.Write([]byte(zenMessagesTextStream("Koko Seto adalah penari")))
+	}))
+	defer srv.Close()
+
+	searched := ""
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:           context.Background(),
+		Client:        srv.Client(),
+		Config:        &providers.ProviderConfig{BaseURL: srv.URL + "/zen/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer"},
+		APIKey:        "sk-zen",
+		Body:          []byte(`{"model":"claude-sonnet-4-6-free","max_tokens":256,"system":"be brief","messages":[{"role":"user","content":"cari di internet siapa koko seto jozjiz"}],"stream":true}`),
+		IsStream:      true,
+		ClaudeClient:  true,
+		TranslateResp: true,
+		WebSearch: func(_ context.Context, query string) (string, error) {
+			searched = query
+			return "Koko Seto hasil pencarian", nil
+		},
+	}
+	if err := ForwardOpencodeZen(rec, req); err != nil {
+		t.Fatalf("ForwardOpencodeZen: %v", err)
+	}
+	if searched != "koko seto jozjiz" {
+		t.Fatalf("executed queries = %q", searched)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("upstream rounds = %d, want 2", len(bodies))
+	}
+	if !strings.Contains(string(bodies[1]), "Koko Seto hasil pencarian") {
+		t.Fatalf("round-2 body lacks executed results: %s", bodies[1])
+	}
+	if !strings.Contains(rec.Body.String(), "Koko Seto adalah penari") {
+		t.Fatalf("final answer missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"name":"websearch"`) {
+		t.Fatalf("builtin web call leaked to client: %s", rec.Body.String())
 	}
 }

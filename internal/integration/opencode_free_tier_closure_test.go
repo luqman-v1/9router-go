@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,16 +15,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// End-to-end coverage for the closed-free-tier path: the 503 mapping, the
-// no-cooldown branch and the status-preserving error, driven through the real
-// router against a fake gate that refuses.
-//
-// These exist because the changelog fragment claims them. An earlier draft of
-// the PR described these cases while they lived only in a scratch file, so the
-// record said "verified" about tests that were not in the tree; this file is
-// what makes that sentence true.
-
-// refusingGate answers every request with the gate's FreeTierError.
 func refusingGate(t *testing.T, calls *int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -39,7 +31,7 @@ func addOpenCodeConnection(t *testing.T, env *Env, id string, up *httptest.Serve
 	t.Helper()
 	priority := 1
 	data := fmt.Sprintf(`{"apiKey":"public","baseUrl":%q}`, up.URL+"/inference/v1/chat/completions")
-	if err := env.Repo.CreateProviderConnectionFull(id, "opencode", "apikey", "OpenCode", &priority, data); err != nil {
+	if err := env.Repo.CreateProviderConnectionFull(context.Background(), id, "opencode", "apikey", "OpenCode", &priority, data); err != nil {
 		t.Fatalf("create connection %s: %v", id, err)
 	}
 }

@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	json "9router/proxy/internal/fastjson"
 	"9router/proxy/internal/middleware"
 	"bytes"
@@ -16,9 +18,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// multimodalPath returns the sub-endpoint URL for a multimodal service.
-// It checks provider-specific sub-endpoint URLs first, then falls back to
-// swapping /chat/completions suffix in the base URL.
 func multimodalPath(cfg *providers.ProviderConfig, path string) string {
 	switch {
 	case path == "/images/generations" && cfg.ImageURL != "":
@@ -36,7 +35,6 @@ func multimodalPath(cfg *providers.ProviderConfig, path string) string {
 	return strings.TrimRight(cfg.BaseURL, "/") + path
 }
 
-// modelsProviderCtx holds the resolved connection + config for a single-model forward.
 type modelsProviderCtx struct {
 	conn        *models.ProviderConnection
 	connData    *ConnectionData
@@ -45,8 +43,7 @@ type modelsProviderCtx struct {
 	modelInfo   *ModelInfo
 }
 
-// resolveSingleModel resolves the model and looks up the best connection/config.
-func (h *ChatHandler) resolveSingleModel(body []byte) (*ModelInfo, *modelsProviderCtx, error) {
+func (h *ChatHandler) resolveSingleModel(ctx context.Context, body []byte) (*ModelInfo, *modelsProviderCtx, error) {
 	var reqBody struct {
 		Model string `json:"model"`
 	}
@@ -57,17 +54,16 @@ func (h *ChatHandler) resolveSingleModel(body []byte) (*ModelInfo, *modelsProvid
 		return nil, nil, fmt.Errorf("missing model")
 	}
 
-	modelInfo, err := h.resolveModel(reqBody.Model)
+	modelInfo, err := h.resolveModel(ctx, reqBody.Model)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	return h.buildProviderCtx(modelInfo)
+	return h.buildProviderCtx(ctx, modelInfo)
 }
 
-// buildProviderCtx looks up the connection and config for an already-resolved model.
-func (h *ChatHandler) buildProviderCtx(modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
-	conn, connData, err := h.getBestConnection(modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
+func (h *ChatHandler) buildProviderCtx(ctx context.Context, modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
+	conn, connData, err := h.getBestConnectionWithContext(ctx, modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -79,17 +75,16 @@ func (h *ChatHandler) buildProviderCtx(modelInfo *ModelInfo) (*ModelInfo, *model
 	if apiKey == "" {
 		return nil, nil, fmt.Errorf("no API key found")
 	}
-	ctx := &modelsProviderCtx{
+	mpc := &modelsProviderCtx{
 		conn:        conn,
 		connData:    connData,
 		providerCfg: providerCfg,
 		apiKey:      apiKey,
 		modelInfo:   modelInfo,
 	}
-	return modelInfo, ctx, nil
+	return modelInfo, mpc, nil
 }
 
-// statusForModelErr maps a resolve/connection error to an HTTP status.
 func statusForModelErr(err error) int {
 	msg := err.Error()
 	switch {
@@ -111,7 +106,7 @@ func (h *ChatHandler) forwardMultimodal(w http.ResponseWriter, r *http.Request, 
 		finalBody = formatXAIVideoPayload(finalBody)
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), "POST", url, strings.NewReader(string(finalBody)))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), "POST", url, strings.NewReader(string(finalBody)))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("create request: %v", err))
 		return
@@ -146,7 +141,7 @@ func (h *ChatHandler) HandleImages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -163,7 +158,7 @@ func (h *ChatHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request) 
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -185,19 +180,19 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer r.Body.Close()
-	modelInfo, err := h.resolveModel(model)
+	modelInfo, err := h.resolveModel(r.Context(), model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, ctx, err := h.buildProviderCtx(modelInfo)
+	_, ctx, err := h.buildProviderCtx(r.Context(), modelInfo)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
 	}
 
 	url := multimodalPath(ctx.providerCfg, "/audio/transcriptions")
-	req, err := http.NewRequestWithContext(r.Context(), "POST", url, bytes.NewReader(body))
+	req, err := handlerutil.NewOutboundRequest(r.Context(), "POST", url, bytes.NewReader(body))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("create request: %v", err))
 		return
@@ -225,10 +220,6 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 	}
 }
 
-// ---- Video endpoints (xAI Grok Imagine) ----
-
-// HandleVideoGenerations creates an async video generation job.
-// POST /v1/videos/generations
 func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -237,7 +228,7 @@ func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Requ
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -245,8 +236,6 @@ func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Requ
 	h.forwardMultimodal(w, r, ctx, "/videos/generations", body)
 }
 
-// HandleVideoEdits creates an async video edit job.
-// POST /v1/videos/edits
 func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -255,7 +244,7 @@ func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -263,8 +252,6 @@ func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	h.forwardMultimodal(w, r, ctx, "/videos/edits", body)
 }
 
-// HandleVideoExtensions creates an async video extension job.
-// POST /v1/videos/extensions
 func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -273,7 +260,7 @@ func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Reque
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -281,8 +268,6 @@ func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Reque
 	h.forwardMultimodal(w, r, ctx, "/videos/extensions", body)
 }
 
-// HandleVideoGet polls async video job status by request ID.
-// GET /v1/videos/{id}
 func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 	requestID := r.PathValue("id")
 	if requestID == "" {
@@ -307,7 +292,7 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, connData, err := h.getBestConnection(p, "", nil, "")
+	conn, connData, err := h.getBestConnectionWithContext(r.Context(), p, "", nil, "")
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, fmt.Sprintf("no connection for provider: %s", provider))
 		return
@@ -346,9 +331,6 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// formatXAIVideoPayload ensures the start frame is formatted as { "url": ... }
-// for xAI video generation and edits, and forwards reference_images when present.
-// xAI API fails with HTTP 422 if image is a bare string.
 func formatXAIVideoPayload(body []byte) []byte {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {

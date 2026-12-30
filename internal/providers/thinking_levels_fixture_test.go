@@ -48,6 +48,15 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"kimi-k2.7":           {"minimal", "low", "medium", "high", "xhigh"},
 		"kimi-k2.6":           {"minimal", "low", "medium", "high", "xhigh"},
 	},
+	// The nvidia provider rows (nemotron reasoning models on the openai wire)
+	// landed upstream after the v0.5.109 capture: the tag had no nvidia block,
+	// so the fixture recorded the *nemotron* pattern's base set. Master
+	// v0.5.119 declares thinkingFormat "openai" for these ids and resolves the
+	// full openai set — verified by running upstream getThinkingLevels. Go
+	// mirrors master; the exemption goes away at the next fixture re-capture.
+	"nvidia": {
+		"nvidia/nemotron-3-ultra-550b-a55b": {"none", "minimal", "low", "medium", "high", "xhigh"},
+	},
 	// Upstream has no agnes entry in capabilities.js at all, so it publishes
 	// no reasoning levels for the provider. Go declares agnes-3.0-pro and
 	// agnes-3.0-flash as reasoning models (they stream reasoning_content), so
@@ -101,13 +110,21 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"gemini-3.8-flash": {"low", "medium", "high"},
 		"gemini-3.7-flash": {"low", "medium", "high"},
 		"gemini-3.6-flash": {"low", "medium", "high"},
-		"claude-fable-5.1": {"low", "medium", "high", "xhigh", "max"},
+		// Upstream f3e1f716 sets thinkingCanDisable:false on the dotted
+		// claude-opus-5.5 ids (thinking can't be switched off), so the
+		// picker drops "none". The v0.5.109 fixture predates that commit.
+		"claude-opus-5.5": {"low", "medium", "high", "xhigh", "max"},
 	},
 	"gh": {
 		"gemini-3.8-flash": {"low", "medium", "high"},
 		"gemini-3.7-flash": {"low", "medium", "high"},
 		"gemini-3.6-flash": {"low", "medium", "high"},
-		"claude-fable-5.1": {"low", "medium", "high", "xhigh", "max"},
+		"claude-opus-5.5":  {"low", "medium", "high", "xhigh", "max"},
+	},
+	// Token Harbor (th/thh) serves the same dotted claude-opus-5.5 from the
+	// upstream catalog; see the github note above.
+	"tokenharbor": {
+		"claude-opus-5.5": {"low", "medium", "high", "xhigh", "max"},
 	},
 	"bedrock": {
 		"us.anthropic.claude-fable-5": {"low", "medium", "high", "xhigh", "max"},
@@ -121,14 +138,19 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"gemini-3.6-flash":                {"low", "medium", "high"},
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
+		"muse-spark-1.3":                  {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	"ocg": {
 		"muse-spark-1.2-contributor": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor": {"minimal", "low", "medium", "high", "xhigh"},
+		// Alias lanes resolve the canonical lane's qualified pattern rows; see the
+		// alias-lane note at the bottom of this map.
+		"glm-5.3-flash": {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	"muse": {
 		"muse-spark-1.2-contributor": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor": {"minimal", "low", "medium", "high", "xhigh"},
+		"muse-spark-1.3":             {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	// gemini-web: the Go override (providerCapabilities["gemini-web"]) narrows
 	// the site surface deliberately — the composer has no thinking toggle the
@@ -161,6 +183,27 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"gemini-3.6-flash":                {"low", "medium", "high"},
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
+		"muse-spark-1.3":                  {"minimal", "low", "medium", "high", "xhigh"},
+	},
+	// opencode-acp: the ACP lane's rows restate the modality/thinking flags
+	// the sibling lanes' canonical rows declare, but v0.5.109 has no
+	// opencode-acp knowledge at all — upstream resolves these ids through the
+	// generic model patterns, which know nothing about the lane. The hy4/
+	// iceman/muse-ember ids get their reasoning declaration from the global
+	// exact rows (upstream #2690 landed them after the capture), the nemotron
+	// ids declare the openai wire like master v0.5.119 does for the family
+	// (see the nvidia note), and mimo mirrors the opencode lane's probed
+	// dialect (the full OpenAI enum, disable allowed) instead of the vendor
+	// mimo shape the generic pattern falls back to.
+	"opencode-acp": {
+		"hy4-flash-free":       {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"iceman-free":          {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"mimo-v2.6-flash-free": {"none", "low", "medium", "high", "xhigh"},
+		// upstream a5d7cf858 gives muse-ember the max effort; the v0.5.109
+		// fixture predates that commit, so Go carries max until re-captured.
+		"muse-ember-1.1-free":         {"minimal", "low", "medium", "high", "xhigh", "max"},
+		"nemotron-3.5-lightning-free": {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"nemotron-3.5-super-vl-free":  {"none", "minimal", "low", "medium", "high", "xhigh"},
 	},
 	"oc": {
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
@@ -176,10 +219,68 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"google/gemini-3.7-flash": {"low", "medium", "high"},
 		"google/gemini-3.6-flash": {"low", "medium", "high"},
 	},
+	// Alias lanes resolve their canonical lane's provider-qualified pattern
+	// rows (GetThinkingLevels matches entry.Provider against ResolveAlias),
+	// while the v0.5.109 capture resolved aliases with raw-provider matching,
+	// which knows no qualified rows — every alias pair below fell to the
+	// format default or an unqualified pattern there. Go-intentional: the
+	// alias prefix is the same lane as its canonical id.
+	"cbai": {
+		"deepseek-v4-pro": {"low", "high", "xhigh"},
+	},
+	"cbcn": {
+		"deepseek-v4-pro":     {"low", "high", "xhigh"},
+		"deepseek-v4.1-flash": {"low", "high", "max"},
+		"glm-5.1":             {"minimal", "low", "medium", "high", "xhigh"},
+		"glm-5.2":             {"high", "xhigh"},
+		"glm-5.3":             {"low", "high", "max"},
+		"glm-5.3-flash":       {"low", "high", "max"},
+		"glm-5v-turbo":        {"minimal", "low", "medium", "high", "xhigh"},
+		"hy3":                 {"low", "high"},
+		"hy4-preview":         {"high"},
+		"kimi-k2.6":           {"minimal", "low", "medium", "high", "xhigh"},
+		"kimi-k2.7":           {"minimal", "low", "medium", "high", "xhigh"},
+		"kimi-k3-1":           {"minimal", "low", "medium", "high", "xhigh"},
+		"minimax-m3":          {"minimal", "low", "medium", "high", "xhigh"},
+	},
+	"cx": {
+		"gpt-5.6-luna":         {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-5.6-luna-review":  {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-5.6-luna[1m]":     {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-5.6-sol":          {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-sol-review":   {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-sol[1m]":      {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-terra":        {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-terra-review": {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-terra[1m]":    {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-6-astra":          {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-astra[1m]":      {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-luna":           {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-luna[1m]":       {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-sol":            {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-sol[1m]":        {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6.1-sol":          {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+	},
+	"qd": {
+		"dfmodel":      {"none", "low", "medium", "high"},
+		"dmodel":       {"none", "low", "medium", "high"},
+		"gfmodel":      {"none", "low", "medium", "high"},
+		"gmodel":       {"none", "low", "medium", "high"},
+		"qfmodel":      {"none", "low", "medium", "high"},
+		"qmodel_38max": {"none", "low", "medium", "high"},
+		"ultimate":     {"none", "low", "medium", "high"},
+	},
+	"qdcn": {
+		"dfmodel":      {"none", "low", "medium", "high"},
+		"dmodel":       {"none", "low", "medium", "high"},
+		"gfmodel":      {"none", "low", "medium", "high"},
+		"gmodel":       {"none", "low", "medium", "high"},
+		"qfmodel":      {"none", "low", "medium", "high"},
+		"qmodel_38max": {"none", "low", "medium", "high"},
+		"ultimate":     {"none", "low", "medium", "high"},
+	},
 }
 
-// divergentFromPending reports whether a mismatch is one of the documented
-// pending-PR divergences, in which case it is expected rather than a failure.
 func divergentFromPending(provider, model string, got []string) bool {
 	want, ok := pendingUpstreamDivergences[provider][model]
 	return ok && slices.Equal(got, want)

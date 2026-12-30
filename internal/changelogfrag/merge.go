@@ -85,15 +85,6 @@ func ApplyMerge(root, tag string, now time.Time) error {
 	return nil
 }
 
-// insertRelease places a version section above the topmost existing one, so
-// versions stay in descending order down the file. The `[Unreleased]` section it
-// replaces is dropped: its content is now under the tag.
-//
-// After the first merge there is no `[Unreleased]` heading left, so every later
-// merge lands in the no-heading branch — which is exactly why that branch has
-// to preserve the `# Changelog` title. Prepending the release above it instead
-// would leave the file starting with `## [v1.9.11]` and permanently drop the
-// title the dashboard modal renders above everything else.
 func insertRelease(changelog, release string) string {
 	at := unreleasedHeadingIndex(changelog)
 	if at < 0 {
@@ -113,9 +104,6 @@ func insertRelease(changelog, release string) string {
 	return changelog[:at] + release + "\n\n" + changelog[boundary:]
 }
 
-// unreleasedBody returns the text currently under `[Unreleased]`, up to the
-// next `## ` heading. It reports false when there is no such section or when it
-// is empty, and either way the merge proceeds with just the fragments.
 func unreleasedBody(changelog string) (string, bool) {
 	at := unreleasedHeadingIndex(changelog)
 	if at < 0 {
@@ -130,12 +118,6 @@ func unreleasedBody(changelog string) (string, bool) {
 	return body, body != ""
 }
 
-// unreleasedHeadingIndex returns the offset of the `## [Unreleased]` heading
-// line, or -1. The match is line-anchored on purpose: entry bodies quote the
-// marker when they describe the old shared-section workflow
-// (e.g. "every PR wrote under `## [Unreleased]`"), and a substring search
-// mistakes such a mention for the section itself — which once replaced the
-// quoted text with a whole release mid-paragraph and left no version heading.
 func unreleasedHeadingIndex(changelog string) int {
 	offset := 0
 	for _, line := range strings.SplitAfter(changelog, "\n") {
@@ -147,9 +129,6 @@ func unreleasedHeadingIndex(changelog string) int {
 	return -1
 }
 
-// titleEnd reports the offset just past the changelog's H1 title. A changelog
-// that opens without one is malformed but still servable, so the caller falls
-// back to prepending rather than failing the release over a cosmetic defect.
 func titleEnd(changelog string) (int, bool) {
 	rest := strings.TrimLeft(changelog, "\n")
 	line, offset := rest, 0

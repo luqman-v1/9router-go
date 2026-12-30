@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"9router/proxy/internal/constants"
+
+	"9router/proxy/internal/atomicfile"
 )
 
 // RunLogMaxBytes is the cap the background log is trimmed to at open time.
@@ -17,16 +19,8 @@ import (
 // one long-lived install fills the data dir with a log nobody will read.
 const RunLogMaxBytes int64 = 16 << 20
 
-// logTailMaxBytes is how much of the tail a LogTail call may read. The lines a
-// user asked for are the newest ones, and a busy daemon writes far more between
-// two commands than a `logs -n 40` shows, so the file is never worth reading
-// whole. A line longer than this is truncated from the left.
 const logTailMaxBytes int64 = 256 << 10
 
-// openRunLog opens the background log for appending, trimming it to
-// RunLogMaxBytes first. Trimming keeps the newest bytes and drops the oldest,
-// so the lines around the failure an operator is looking at survive; the
-// leftover head goes to gateway.log.1 and the next start rotates it away.
 func openRunLog() (*os.File, error) {
 	if err := os.MkdirAll(Dir(), constants.FilePermDir); err != nil {
 		return nil, fmt.Errorf("create run dir: %w", err)
@@ -41,15 +35,6 @@ func openRunLog() (*os.File, error) {
 	return f, nil
 }
 
-// trimIfOversized keeps the newest RunLogMaxBytes of the log and moves the
-// discarded head aside as gateway.log.1.
-//
-// Rewriting rather than renaming is the whole point: an operator reads the end
-// of this log, and a rotated file would leave the fresh one empty while every
-// recent line sat in a generation nothing looks at. The discarded head is
-// copied out first so it stays readable, and the file is rewritten with what is
-// actually kept rather than truncated to a size that no longer lines up, so the
-// newest line always survives.
 func trimIfOversized() error {
 	size, err := logSize()
 	if err != nil {
@@ -66,15 +51,14 @@ func trimIfOversized() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(LogPath(), keep, constants.FilePermFile); err != nil {
+	// Temp → sync → rename: the log is the only record of what the daemon did,
+	// so a crash mid-rewrite must not leave it truncated.
+	if err := atomicfile.WriteFile(LogPath(), keep, constants.FilePermFile); err != nil {
 		return fmt.Errorf("rewrite trimmed %s: %w", LogPath(), err)
 	}
 	return nil
 }
 
-// readTail returns the last n bytes of the log, or the whole file when it is
-// shorter than n. Reading a fixed window from the end is what keeps the cost of
-// reading logs independent of how long the daemon has been running.
 func readTail(n int64) ([]byte, error) {
 	f, err := os.Open(LogPath())
 	if err != nil {
@@ -97,9 +81,6 @@ func readTail(n int64) ([]byte, error) {
 	return tail, nil
 }
 
-// moveHeadAside copies the first headBytes of the log into the previous
-// generation. It overwrites that generation rather than appending, so a daemon
-// that trims on every start cannot make gateway.log.1 grow without bound.
 func moveHeadAside(headBytes int64) error {
 	src, err := os.Open(LogPath())
 	if err != nil {
@@ -120,7 +101,6 @@ func moveHeadAside(headBytes int64) error {
 	return nil
 }
 
-// logSize reports the current log size, or 0 when there is no log to measure.
 func logSize() (int64, error) {
 	fi, err := os.Stat(LogPath())
 	if err != nil {

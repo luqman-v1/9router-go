@@ -10,22 +10,12 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// autoDisableRequest is the body of POST /api/models/auto-disable.
-//
-// `models` is the list the caller already knows is dead — the dashboard runs
-// the probes and sends the ids, rather than this handler running a second
-// sweep. That keeps one probe per model per operator action: a "Test all"
-// followed by "disable the dead ones" costs one round of requests, not two.
-//
-// `dryRun` reports what would be disabled without writing anything, so the
-// button can show the count before the operator commits to it.
 type autoDisableRequest struct {
 	Provider string   `json:"provider"`
 	Models   []string `json:"models"`
 	DryRun   bool     `json:"dryRun"`
 }
 
-// autoDisableResult reports what the call did, per model.
 type autoDisableResult struct {
 	Provider        string   `json:"provider"`
 	Disabled        []string `json:"disabled"`
@@ -34,19 +24,6 @@ type autoDisableResult struct {
 	DryRun          bool     `json:"dryRun"`
 }
 
-// HandleAutoDisableModels handles POST /api/models/auto-disable.
-//
-// It folds a caller-supplied list of dead model ids into the provider's
-// disabledModels KV row, leaving everything already in that row alone. The
-// point of the endpoint is the merge: a caller that already holds the full
-// list (the dashboard does, from the row it rendered) can PUT it directly,
-// but a caller holding only "these three just failed" would otherwise have to
-// read, merge and write — and a read-modify-write from the browser is how two
-// tabs disable each other's models.
-//
-// A model that is already disabled is reported separately rather than
-// silently dropped, so the response can say "2 newly disabled, 1 already off"
-// instead of a count that does not match what the operator selected.
 func (h *DashboardHandler) HandleAutoDisableModels(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -134,10 +111,6 @@ func (h *DashboardHandler) HandleAutoDisableModels(w http.ResponseWriter, r *htt
 	handlerutil.WriteJSON(w, http.StatusOK, result)
 }
 
-// disabledModelsFor reads one provider's disabled list, tolerating a missing
-// row (a provider nobody has disabled anything on yet) and a malformed one
-// (a row written by an older build) by answering an empty list rather than an
-// error — the caller is about to overwrite it anyway.
 func (h *DashboardHandler) disabledModelsFor(provider string) ([]string, error) {
 	kv, err := h.Repo.GetKVScope("disabledModels")
 	if err != nil {

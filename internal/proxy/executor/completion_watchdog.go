@@ -39,9 +39,6 @@ func newCompletionWatchdog(bridge *ResponsesBridge) *completionWatchdog {
 	return w
 }
 
-// arm starts the deadline once the terminal event became owed. Restarting a
-// live timer rather than stacking new ones keeps a long stream from
-// accumulating a timer per chunk.
 func (w *completionWatchdog) arm() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -51,7 +48,6 @@ func (w *completionWatchdog) arm() {
 	w.timer = time.AfterFunc(PendingCompletionFlushTimeout, w.emit)
 }
 
-// emit gives up on the trailer and hands the terminal event to the bridge.
 func (w *completionWatchdog) emit() {
 	w.mu.Lock()
 	if w.emitted {
@@ -74,8 +70,6 @@ func (w *completionWatchdog) emit() {
 	w.bridge.feed(nil)
 }
 
-// stop cancels the deadline. The producer calls it on every path that reaches
-// the end of the stream without the watchdog firing.
 func (w *completionWatchdog) stop() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

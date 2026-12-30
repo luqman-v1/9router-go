@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy/kiroidentity"
 )
 
 // Upstream tries the Amazon surfaces before the Kiro IDE gateway
@@ -67,6 +68,9 @@ func TestKiroEndpointsOrdering(t *testing.T) {
 	})
 }
 
+// The shared KiroTokenType lives in providers so the request path and the live
+// catalog refresh cannot drift (the catalog sends no TokenType at all without
+// it, and an API-key credential then 400s Invalid profileArn).
 func TestKiroTokenType(t *testing.T) {
 	tests := []struct {
 		authMethod string
@@ -79,12 +83,8 @@ func TestKiroTokenType(t *testing.T) {
 		{authMethod: "", want: ""},
 	}
 	for _, tt := range tests {
-		psd := map[string]any{}
-		if tt.authMethod != "" {
-			psd["authMethod"] = tt.authMethod
-		}
-		if got := kiroTokenType(psd); got != tt.want {
-			t.Errorf("kiroTokenType(%q) = %q, want %q", tt.authMethod, got, tt.want)
+		if got := providers.KiroTokenType(tt.authMethod); got != tt.want {
+			t.Errorf("KiroTokenType(%q) = %q, want %q", tt.authMethod, got, tt.want)
 		}
 	}
 }
@@ -101,6 +101,43 @@ func TestKiroEndpointFallbackStatus(t *testing.T) {
 	for _, status := range []int{200, 400, 429, 500, 503} {
 		if kiroEndpointFallbackStatus(status) {
 			t.Errorf("expected %d to be terminal for kiro", status)
+		}
+	}
+}
+
+// A throttled Kiro surface is not the end of the request: DoRequest turns a
+// 429 into an UpstreamError, and ForwardKiro's error branch advances to the
+// next Amazon surface before returning. Upstream's base.shouldRetry does the
+// same (base.js:84). Pin the observable behaviour — every surface gets a turn
+// — so a future refactor cannot silently make 429 terminal.
+type kiroThrottleTransport struct {
+	hosts []string
+}
+
+func (tr *kiroThrottleTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.hosts = append(tr.hosts, r.URL.Host)
+	return &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{},
+		Body:       http.NoBody,
+		Request:    r,
+	}, nil
+}
+
+func TestForwardKiro_RotatesOn429BeforeReturning(t *testing.T) {
+	tr := &kiroThrottleTransport{}
+	client := &http.Client{Transport: tr}
+	_, err := ForwardKiro(context.Background(), client, &providers.ProviderConfig{}, "token", []byte(`{}`), false, nil)
+	if err == nil {
+		t.Fatal("ForwardKiro returned no error after every Kiro surface throttled")
+	}
+	want := kiroEndpoints(&providers.ProviderConfig{}, nil)
+	if len(tr.hosts) != len(want) {
+		t.Fatalf("Kiro surfaces tried = %v, want all %d", tr.hosts, len(want))
+	}
+	for i, host := range want {
+		if tr.hosts[i] != strings.SplitN(strings.SplitN(host, "://", 2)[1], "/", 2)[0] {
+			t.Errorf("surface %d = %q, want %q", i, tr.hosts[i], host)
 		}
 	}
 }
@@ -170,5 +207,23 @@ func TestForwardKiro_TargetAndProfileArn(t *testing.T) {
 	ua := receivedHeaders.Get("User-Agent")
 	if !strings.Contains(ua, "KiroIDE-"+KiroIDEVersion) {
 		t.Errorf("User-Agent missing KiroIDE version, got %q", ua)
+	}
+}
+
+// Upstream seed precedence includes the refresh token between clientId and
+// profileArn. The legacy two-arg helper keeps its behavior; the extended
+// helper is available to callers that have the refresh token in hand.
+func TestKiroMachineIDRefreshSeedPrecedence(t *testing.T) {
+	psd := map[string]any{"clientId": "cid", "profileArn": "arn"}
+	if got, want := resolveKiroMachineIDWithRefresh(psd, "rt", "at"), resolveKiroMachineID(psd, "at"); got != want {
+		t.Errorf("clientId must win: %q != %q", got, want)
+	}
+	noClient := map[string]any{"profileArn": "arn"}
+	got := resolveKiroMachineIDWithRefresh(noClient, "rt", "at")
+	if got == resolveKiroMachineIDWithRefresh(noClient, "", "at") {
+		t.Errorf("refreshToken must change the seed when clientId is absent")
+	}
+	if got != kiroidentity.MachineID("rt") {
+		t.Errorf("refreshToken seed mismatch: %q", got)
 	}
 }

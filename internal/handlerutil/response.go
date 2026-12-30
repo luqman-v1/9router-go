@@ -12,13 +12,8 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// deterministicJSON makes Go maps serialize with their keys in sorted order, so
-// the same data always produces byte-identical JSON. Without it, encoding/json/v2
-// marshals maps in the runtime's randomized iteration order, which makes list
-// order shift between requests (e.g. the dashboard models list on every refresh).
 var deterministicJSON = json.Deterministic(true)
 
-// errorTypes maps HTTP status codes to OpenAI-compatible error types and codes.
 var errorTypes = map[int]struct {
 	errType string
 	errCode string
@@ -215,6 +210,7 @@ func GetString(m map[string]any, key string) string {
 
 // SessionHeaderKeys defines the client request header keys that carry session IDs in priority order.
 var SessionHeaderKeys = []string{
+	"commandcode-session-id",
 	"x-claude-code-session-id",
 	"x-session-id",
 	"session-id",
@@ -223,6 +219,8 @@ var SessionHeaderKeys = []string{
 	"x-opencode-session",
 	"x-opencode-session-id",
 	"x-session-affinity",
+	"x-deepseek-harness-session-id",
+	"agent-session-id",
 }
 
 // ExtractSessionID extracts the session identifier from incoming HTTP request headers.
@@ -259,7 +257,80 @@ func GetSessionID(ctx context.Context) string {
 	return ""
 }
 
+// RunTagHeader is the client header carrying a per-run cost tag (#2712,
+// OmniRoute's x-omniroute-session-id). It is a different dimension from the
+// session id above: a run tag names one billable agent run (<lane>/<run-id>),
+// so it is stored verbatim as usageHistory.sessionTag and never folded into
+// the agent-session identity.
+const RunTagHeader = "x-omniroute-session-id"
+
+type runTagKey struct{}
+
+// WithRunTag returns a context carrying the request's run tag.
+func WithRunTag(ctx context.Context, runTag string) context.Context {
+	if runTag == "" || ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, runTagKey{}, runTag)
+}
+
+// GetRunTag retrieves the request's run tag from the context if present.
+func GetRunTag(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if val, ok := ctx.Value(runTagKey{}).(string); ok {
+		return val
+	}
+	return ""
+}
+
 type clientBetaKey struct{}
+
+var claudeClientFingerprintHeaders = []string{
+	"User-Agent",
+	"X-App",
+	"Anthropic-Beta",
+	"anthropic-beta",
+	"x-client-request-id",
+	"x-claude-code-agent-id",
+	"x-claude-code-parent-agent-id",
+}
+
+type clientFingerprintKey struct{}
+
+// WithClientFingerprintHeaders carries the caller headers the Claude OAuth
+// fingerprint needs on the context: UA/X-App for Claude Code detection, the
+// beta list, and the per-request ids. Only those headers are copied, so the
+// request's full header map is never retained on the context.
+func WithClientFingerprintHeaders(ctx context.Context, h http.Header) context.Context {
+	if ctx == nil || len(h) == 0 {
+		return ctx
+	}
+	copied := http.Header{}
+	for _, name := range claudeClientFingerprintHeaders {
+		if values, ok := h[http.CanonicalHeaderKey(name)]; ok {
+			copied[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+		}
+	}
+	if len(copied) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, clientFingerprintKey{}, copied)
+}
+
+// ClientFingerprintHeaders returns the caller headers saved by
+// WithClientFingerprintHeaders, or nil. http.Header lookups are
+// case-insensitive, so callers read them with Get.
+func ClientFingerprintHeaders(ctx context.Context) http.Header {
+	if ctx == nil {
+		return nil
+	}
+	if h, ok := ctx.Value(clientFingerprintKey{}).(http.Header); ok {
+		return h
+	}
+	return nil
+}
 
 // WithClientAnthropicBeta carries the caller's own anthropic-beta flags on the
 // context. They have to be merged into the upstream request rather than dropped:
@@ -278,6 +349,29 @@ func GetClientAnthropicBeta(ctx context.Context) string {
 		return ""
 	}
 	if val, ok := ctx.Value(clientBetaKey{}).(string); ok {
+		return val
+	}
+	return ""
+}
+
+type clientAnthropicVersionKey struct{}
+
+// WithClientAnthropicVersion carries the caller's own anthropic-version header
+// on the context, so a caller that pins a version keeps it instead of being
+// rewritten to the registry default.
+func WithClientAnthropicVersion(ctx context.Context, version string) context.Context {
+	if version == "" || ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, clientAnthropicVersionKey{}, version)
+}
+
+// GetClientAnthropicVersion returns the caller's anthropic-version, or "".
+func GetClientAnthropicVersion(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if val, ok := ctx.Value(clientAnthropicVersionKey{}).(string); ok {
 		return val
 	}
 	return ""

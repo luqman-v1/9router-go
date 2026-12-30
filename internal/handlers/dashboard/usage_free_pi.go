@@ -21,12 +21,8 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// freePiStatsURL is the quota endpoint, derived per connection so a relayed or
-// stubbed base URL reports from its own route. Vars only so tests can point them
-// at a local server.
 var freePiStatsURLFor = freePiStatsURLFromBase
 
-// freePiStatsURLFromBase maps ".../v1/chat/completions" to ".../me/stats".
 func freePiStatsURLFromBase(baseURL string) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	for _, suffix := range []string{"/v1/chat/completions", "/chat/completions", "/v1"} {
@@ -40,9 +36,6 @@ func freePiStatsURLFromBase(baseURL string) string {
 	return base + "/me/stats"
 }
 
-// freePiStats is the subset of GET /me/stats the dashboard renders. Several
-// fields were added over time, so they are pointers: a missing field must render
-// as absent, not as zero.
 type freePiStats struct {
 	Tier                  string   `json:"tier"`
 	SpentUSDToday         *float64 `json:"spent_usd_today"`
@@ -60,7 +53,6 @@ type freePiStats struct {
 	} `json:"lifetime"`
 }
 
-// fetchFreePiUsage reads the account's remaining allowance.
 func fetchFreePiUsage(ctx context.Context, apiKey, baseURL string) usageResult {
 	if apiKey == "" {
 		return usageResult{message: "free-pi: no credential on this connection"}
@@ -174,9 +166,6 @@ func planOrFallback(v, fallback string) string {
 	return v
 }
 
-// freePiFetchModelsFromClientVersion reads the live model catalog from GET
-// /client-version and returns it in the modelItem shape writeConnectionModels
-// uses. The endpoint is unauthenticated and account-independent.
 func freePiFetchModelsFromClientVersion(ctx context.Context, apiKey string, psd map[string]any) ([]map[string]any, error) {
 	baseURL := ""
 	if psd != nil {

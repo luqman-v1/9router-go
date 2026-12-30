@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,9 +16,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// setupFullStackDB builds a database with the real core schema, so the apiKeys
-// table has the governance columns this change added — the shared dbtest schema
-// predates them and would make the quota path untestable.
 func setupFullStackDB(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "full.sqlite")
@@ -36,15 +34,10 @@ func setupFullStackDB(t *testing.T) (*db.Repo, func()) {
 	return db.NewRepo(conn), cleanup
 }
 
-// newFullStackRouter assembles the exact middleware chain the real router wraps
-// around the /v1 surface: RequireApiKey, then RequireRateLimit (with the same
-// defaults closure and the repo as the usage reader). A simple terminal handler
-// stands in for the chat handler so the test asserts on the gate, not on
-// provider dispatch.
 func newFullStackRouter(repo *db.Repo) http.Handler {
 	window := time.Duration(repo.GetRateLimitDefaults().WindowSeconds) * time.Second
 	rl := middleware.NewRateLimiter(window)
-	defaults := func() middleware.Limits {
+	defaults := func(context.Context) middleware.Limits {
 		d := repo.GetRateLimitDefaults()
 		if !d.Enabled {
 			return middleware.Limits{}

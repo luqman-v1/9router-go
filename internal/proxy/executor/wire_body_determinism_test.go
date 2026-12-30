@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// wireBodyRuns is how many identical calls each case makes. json/v2 randomizes
-// map member order unless Deterministic(true) is asked for, so a seam that
-// marshals a map without the option produces a different byte sequence within
-// a couple of calls; twenty makes the assertion reliable without slowing the
-// suite.
 const wireBodyRuns = 20
 
 // TestWireBodiesAreDeterministic pins the map-to-bytes request seams the
@@ -154,10 +149,10 @@ func TestWireBodiesAreDeterministic(t *testing.T) {
 			},
 		},
 		{
-			name:    "nvidia normalizeNvidiaReasoning",
+			name:    "nvidia sanitizeNIMBody",
 			wantKey: "reasoning_content",
 			call: func(t *testing.T) ([]byte, error) {
-				return normalizeNvidiaReasoning([]byte(`{
+				return sanitizeNIMBody([]byte(`{
 					"model": "meta/llama-3.1-70b-instruct",
 					"messages": [
 						{"role": "assistant", "reasoning": "thought", "content": "answer"},

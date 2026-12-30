@@ -22,9 +22,6 @@ type chartBucket struct {
 	ByModel map[string]int64 `json:"byModel"`
 }
 
-// codenameFamilies maps opaque or proprietary codenames to the product family
-// they belong to (e.g. Qoder's qfmodel → qwen, dfmodel → deepseek). Ported from
-// 10router's CODENAME_FAMILIES so the chart legend shows one bar per product.
 var codenameFamilies = []struct {
 	name   string
 	family string
@@ -42,14 +39,8 @@ var codenameFamilies = []struct {
 	{"performance", "claude"},
 }
 
-// brandFamilies folds different product-line prefixes of one brand into a
-// single family (stepaudio → step), applied after the first-segment strip.
 var brandFamilies = map[string]string{"stepaudio": "step"}
 
-// modelFamilyName reduces a model id to its chart family. The rules mirror
-// 10router: strip a provider prefix, fold known codenames, drop a trailing
-// version run from the first hyphen segment (gpt-5.6-sol → gpt), and classify
-// custom-channel uuid prefixes as "other".
 func modelFamilyName(model string) string {
 	raw := strings.TrimSpace(model)
 	if raw == "" {
@@ -98,9 +89,6 @@ func hasHexPrefix(s string, n int) bool {
 	return count == n
 }
 
-// trimTrailingVersion drops a trailing numeric run (with optional dot groups)
-// from a family candidate: "gpt5" → "gpt", "qwen3.8" → "qwen". A purely
-// numeric segment is left intact instead of collapsing to "".
 func trimTrailingVersion(s string) string {
 	i := len(s)
 	for i > 0 {
@@ -156,14 +144,10 @@ func finalizeChartBuckets(buckets []chartBucket, maxFamilies int) {
 	}
 }
 
-// dayKeyFor is the UTC calendar key of a timestamp. usageDaily rows are keyed
-// by UTC day (see the chat usage writer), so the chart buckets by UTC too —
-// mixing a local key here would split one day's rollup across two buckets.
 func dayKeyFor(t time.Time) string {
 	return t.UTC().Format("2006-01-02")
 }
 
-// addFamily folds a row's tokens into a bucket's family map.
 func addFamily(byModel map[string]int64, model string, tokens int64) {
 	if tokens == 0 {
 		return
@@ -171,14 +155,17 @@ func addFamily(byModel map[string]int64, model string, tokens int64) {
 	byModel[modelFamilyName(model)] += tokens
 }
 
-// parseChartPeriod maps the ?period parameter onto a bucket kind and count.
-// It mirrors the dashboard presets; anything unrecognized falls back to 7d.
 func parseChartPeriod(raw string) (kind string, count int) {
 	switch raw {
 	case "today", "24h":
 		return raw, 24
 	case "all":
 		return "all", 0
+	case "month":
+		// Month-to-date, with its own kind: a day count of 0 already means
+		// "from the earliest row" (the `all` preset), so reusing it here would
+		// silently widen the chart to the whole ledger.
+		return "month", 0
 	case "30d":
 		return "daily", 30
 	case "60d":
@@ -212,6 +199,9 @@ func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 			buckets = hourlyChartBuckets(repo, start, count)
 		case "24h", "hourly":
 			buckets = hourlyChartBuckets(repo, now.Add(-time.Duration(count)*time.Hour), count)
+		case "month":
+			// One bucket per day elapsed in the calendar month, including today.
+			buckets = dailyChartBuckets(repo, now, now.Day())
 		default:
 			buckets = dailyChartBuckets(repo, now, count)
 		}
@@ -221,11 +211,10 @@ func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 	}
 }
 
-// hourlyChartBuckets builds count one-hour buckets from raw history rows.
 func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket {
-	buckets := make([]chartBucket, count)
-	for i := range buckets {
-		buckets[i] = chartBucket{Label: start.Add(time.Duration(i) * time.Hour).Format("15:04"), ByModel: map[string]int64{}}
+	buckets := make([]chartBucket, 0)
+	for i := 0; i < count; i++ {
+		buckets = append(buckets, chartBucket{Label: start.Add(time.Duration(i) * time.Hour).Format("15:04"), ByModel: map[string]int64{}})
 	}
 	rows, err := repo.GetUsageHistoryChartSince(start.UTC().Format(time.RFC3339Nano))
 	if err != nil {
@@ -248,10 +237,6 @@ func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket
 	return buckets
 }
 
-// dailyChartBuckets builds one bucket per calendar day ending today. Totals
-// come from the usageDaily rollup; the per-family split comes from a range
-// scan of usageHistory over the same window (the rollup carries only totals).
-// count == 0 means "all recorded days", derived from the earliest daily row.
 func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 	dayRows, err := repo.GetUsageDailyRange(allUsageDays)
 	if err != nil {
@@ -272,13 +257,20 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 		}
 	}
 
-	index := make(map[string]int, count)
-	buckets := make([]chartBucket, count)
+	// The ledger keys days in UTC, so the chart's calendar is UTC too. Deriving
+	// days from the local now shifts the newest label and starts the family
+	// range at now's time-of-day, which drops rows recorded earlier that day.
+	utcNow := now.UTC()
+	firstDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC).
+		AddDate(0, 0, -(count - 1))
+
+	index := make(map[string]int)
+	buckets := make([]chartBucket, 0)
 	for i := 0; i < count; i++ {
-		d := now.AddDate(0, 0, -(count - 1 - i))
+		d := firstDay.AddDate(0, 0, i)
 		key := dayKeyFor(d)
 		index[key] = i
-		buckets[i] = chartBucket{Label: d.Format("Jan 2"), ByModel: map[string]int64{}}
+		buckets = append(buckets, chartBucket{Label: d.Format("Jan 2"), ByModel: map[string]int64{}})
 	}
 
 	for _, row := range dayRows {
@@ -298,7 +290,7 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 		buckets[i].Cost = dayData.Cost
 	}
 
-	rangeStart := now.AddDate(0, 0, -(count - 1))
+	rangeStart := firstDay
 	rows, err := repo.GetUsageHistoryChartSince(rangeStart.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return buckets

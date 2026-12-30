@@ -5,22 +5,42 @@ import (
 	"testing"
 )
 
+// TestClaudeFingerprint_21258 pins the registry fingerprint against upstream
+// decolua/9router 85e9243f ("fix(claude): align OAuth fingerprint and request
+// shaping with the CLI"): the cli entrypoint in the UA, the CLI 2.1.337
+// Stainless pair, and the static beta list the CLI's registry carries. The
+// per-request profile is assembled in selectClaudeBeta (chat package); this
+// is the non-Claude-lane fallback.
 func TestClaudeFingerprint_21258(t *testing.T) {
 	cfg, ok := KnownProviders["claude"]
 	if !ok {
 		t.Fatal("claude provider not found")
 	}
-	if got := cfg.StaticHeaders["User-Agent"]; got != "claude-cli/2.1.322 (external, sdk-cli)" {
-		t.Errorf("expected User-Agent claude-cli/2.1.322, got %q", got)
+	if got := cfg.StaticHeaders["User-Agent"]; got != "claude-cli/2.1.337 (external, cli)" {
+		t.Errorf("expected User-Agent claude-cli/2.1.337 (external, cli), got %q", got)
 	}
-	if got := cfg.StaticHeaders["Anthropic-Beta"]; !strings.Contains(got, "prompt-caching-scope-2026-01-05") || !strings.Contains(got, "claude-code-20250219") {
-		t.Errorf("Anthropic-Beta should contain full v0.5.65 beta list, got %q", got)
+	beta := cfg.StaticHeaders["Anthropic-Beta"]
+	wantBeta := "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24"
+	if beta != wantBeta {
+		t.Errorf("Anthropic-Beta = %q,\nwant %q", beta, wantBeta)
+	}
+	if !strings.Contains(beta, "claude-code-20250219") {
+		t.Error("claude-code beta flag missing")
 	}
 	if cfg.StaticHeaders["Anthropic-Dangerous-Direct-Browser-Access"] != "true" {
 		t.Error("expected Anthropic-Dangerous-Direct-Browser-Access true")
 	}
 	if cfg.StaticHeaders["X-App"] != "cli" {
 		t.Error("expected X-App cli")
+	}
+	if got := cfg.StaticHeaders["X-Stainless-Runtime-Version"]; got != "v26.12.1" {
+		t.Errorf("X-Stainless-Runtime-Version = %q, want v26.12.1", got)
+	}
+	if got := cfg.StaticHeaders["X-Stainless-Package-Version"]; got != "0.128.0" {
+		t.Errorf("X-Stainless-Package-Version = %q, want 0.128.0", got)
+	}
+	if _, present := cfg.StaticHeaders["X-Stainless-Helper-Method"]; present {
+		t.Error("X-Stainless-Helper-Method must be gone (CLI no longer sends it)")
 	}
 }
 

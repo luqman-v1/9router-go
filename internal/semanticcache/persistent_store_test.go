@@ -7,6 +7,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"9router/proxy/internal/translator"
 )
 
 func setupTestSQLite(t *testing.T) (*sql.DB, func()) {
@@ -24,7 +26,8 @@ CREATE TABLE IF NOT EXISTS semanticCacheEntries (
 	contentType TEXT,
 	storedAt TEXT NOT NULL,
 	hitCount INTEGER DEFAULT 0,
-	tokensSaved INTEGER DEFAULT 0
+	tokensSaved INTEGER DEFAULT 0,
+	ttlMs INTEGER
 );`
 	if _, err := db.Exec(createSQL); err != nil {
 		db.Close()
@@ -211,5 +214,159 @@ func TestPersistentLRUStore_InvalidateByModelAndPrefix_PrefixOnlyRealDB(t *testi
 	}
 	if _, ok := store2.Get(ctx, "prefixB-model1"); !ok {
 		t.Error("prefixB-model1 missing after hydration")
+	}
+}
+
+// The in-memory filter compares model names case-insensitively, so the
+// SQLite delete has to as well: an operator asking the dashboard's spelling
+// would otherwise see one removed while the disk row survives Hydrate and
+// resurrects the invalidated entry on the next boot.
+func TestPersistentLRUStore_InvalidateByModelAndPrefix_CaseInsensitiveRealDB(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	store := NewPersistentStore(db, 10, 1*time.Hour)
+	defer store.Close()
+
+	entries := []Entry{
+		{Key: "caseA", Model: "GPT-4o", ResponseBody: []byte(`{}`), ContentType: "application/json", StoredAt: time.Now()},
+		{Key: "caseB", Model: "gpt-4o-mini", ResponseBody: []byte(`{}`), ContentType: "application/json", StoredAt: time.Now()},
+	}
+	for _, e := range entries {
+		if err := store.Put(ctx, e.Key, e); err != nil {
+			t.Fatalf("put %q: %v", e.Key, err)
+		}
+	}
+
+	if got := store.InvalidateByModelAndPrefix(ctx, "gpt-4o", ""); got != 1 {
+		t.Fatalf("invalidated = %d, want 1", got)
+	}
+	if got := store.Len(); got != 1 {
+		t.Errorf("memory Len() = %d, want 1", got)
+	}
+	if got := store.DBLen(); got != 1 {
+		t.Errorf("DBLen() = %d, want 1", got)
+	}
+
+	store2 := NewPersistentStore(db, 10, 1*time.Hour)
+	defer store2.Close()
+	if _, ok := store2.Get(ctx, "caseA"); ok {
+		t.Error("the invalidated case-mismatched row reappeared after hydration")
+	}
+	if _, ok := store2.Get(ctx, "caseB"); !ok {
+		t.Error("the unrelated row disappeared")
+	}
+}
+
+// TestPersistentLRUStore_HydrateSurfacesScanError pins that a row which cannot
+// be read is reported rather than skipped. Hydrate used to ignore the Scan
+// error and never read rows.Err(), so one corrupt row ended the loop early and
+// returned nil: the gateway booted with whatever prefix had loaded and no
+// indication that the rest of the cache was never read, which reads as a cache
+// that simply misses a lot.
+//
+// A non-numeric hitCount is the deterministic trigger. The column is declared
+// INTEGER, but SQLite's permissive affinity keeps a non-numeric string as TEXT,
+// so the row is stored and only fails when it is scanned into an int64.
+func TestPersistentLRUStore_HydrateSurfacesScanError(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+
+	// A healthy row first, so hydration reads at least one entry before it
+	// reaches the corrupt one.
+	store := NewPersistentStore(db, 10, time.Hour)
+	defer store.Close()
+	if err := store.Put(ctx, "healthy", Entry{
+		Key:          "healthy",
+		Model:        "gpt-4o",
+		ResponseBody: []byte(`{"id":"ok"}`),
+		ContentType:  "application/json",
+		StoredAt:     time.Now(),
+	}); err != nil {
+		t.Fatalf("put healthy entry: %v", err)
+	}
+
+	if _, err := db.Exec(`INSERT INTO semanticCacheEntries
+		(key, model, responseBody, contentType, storedAt, hitCount, tokensSaved)
+		VALUES ('corrupt', 'gpt-4o', x'7b7d', 'application/json', ?, 'not-a-number', 0)`,
+		formatStoredAt(time.Now()),
+	); err != nil {
+		t.Fatalf("insert corrupt row: %v", err)
+	}
+
+	fresh := NewPersistentStore(db, 10, time.Hour)
+	defer fresh.Close()
+	if err := fresh.Hydrate(ctx); err == nil {
+		t.Fatal("Hydrate() error = nil, want an error from the unreadable row; a nil error here means the cache silently dropped every entry after the corrupt one")
+	}
+}
+
+// A per-entry TTL override (#2687) exists to stop exactly this: a client that
+// narrowed its cache lifetime to 1m must not get the global 24h replay after
+// the gateway reboots. The override rides the entry into SQLite and back out
+// of Hydrate; the 2-minute age is baked into StoredAt so the test needs no
+// sleep.
+func TestPersistentLRUStore_PersistsEntryTTL(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	req := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	key := BuildCacheKey("", req, nil, "")
+
+	store1 := NewPersistentStore(db, 10, 24*time.Hour)
+	if err := store1.Put(ctx, key, Entry{
+		Key:          key,
+		Model:        "gpt-4o",
+		ResponseBody: []byte(`{"id":"chatcmpl-1"}`),
+		ContentType:  "application/json",
+		StoredAt:     time.Now().Add(-2 * time.Minute),
+		TTL:          1 * time.Minute,
+	}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	store1.Close()
+
+	cache := New(Config{Enabled: true, TTL: 24 * time.Hour, MaxEntries: 10},
+		NewPersistentStore(db, 10, 24*time.Hour))
+	defer cache.Close()
+	if _, _, hit := cache.Lookup(ctx, req); hit {
+		t.Fatal("a 1-minute-TTL entry survived a restart and was served after 2 minutes; the persisted TTL never reached Lookup")
+	}
+}
+
+// Rows written before the ttlMs column existed carry NULL and must keep the
+// historical behaviour: rehydrated with a zero override, served until the
+// global TTL.
+func TestPersistentLRUStore_NullTTLHydratesAsGlobal(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	req := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	key := BuildCacheKey("", req, nil, "")
+
+	if _, err := db.Exec(`INSERT INTO semanticCacheEntries
+		(key, model, responseBody, contentType, storedAt, hitCount, tokensSaved)
+		VALUES (?, 'gpt-4o', x'7b7d', 'application/json', ?, 0, 0)`,
+		key, formatStoredAt(time.Now()),
+	); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+
+	cache := New(Config{Enabled: true, TTL: 24 * time.Hour, MaxEntries: 10},
+		NewPersistentStore(db, 10, 24*time.Hour))
+	defer cache.Close()
+	if _, _, hit := cache.Lookup(ctx, req); !hit {
+		t.Fatal("a legacy NULL-TTL row must hydrate as global-TTL and keep hitting")
 	}
 }

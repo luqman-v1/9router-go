@@ -207,8 +207,6 @@ func TestClassifyEvent(t *testing.T) {
 	}
 }
 
-// ttftServer streams the given frames with an optional pause, so a test can
-// prove TTFT lands on the semantic event rather than on the first byte.
 func ttftServer(t *testing.T, pause time.Duration, frames ...string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

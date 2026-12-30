@@ -8,13 +8,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// HandleGetCompressionAnalytics handles GET /api/analytics/compression.
-//
-// The window is the `period` parameter the rest of the Usage page already uses,
-// resolved through analyticsrange so this section and the Overview cannot
-// disagree about what "7d" means. `since` is still accepted: it was the only
-// name this endpoint ever had, and a bookmark or an older SPA that sends it must
-// keep working. `period` wins when both are present.
 func (h *DashboardHandler) HandleGetCompressionAnalytics(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("period")
 	if raw == "" {

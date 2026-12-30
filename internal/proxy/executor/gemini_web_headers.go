@@ -7,16 +7,6 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 )
 
-// The header set and order the site's own client sends.
-//
-// Order is part of the fingerprint, not a cosmetic detail. Chrome writes request
-// headers in a fixed, non-alphabetical order, and Go's net/http sorts them
-// alphabetically before writing — verified on the wire, not assumed. fhttp
-// exposes HeaderOrderKey for exactly this, so the ordered lists below are built
-// with Header.Append and replayed in sequence.
-//
-// The lists are the bridge's (azrinaldi/gemini-stealth-bridge
-// internal/transport/client.go), which captured them from the site's own client.
 const (
 	// geminiWebSecCHUA is the Chrome client hint the UA string names. The two
 	// have to agree: a UA claiming Chrome 150 next to a hint naming Chrome 131
@@ -27,10 +17,6 @@ const (
 	geminiWebSecCHUAPlatform = `"Linux"`
 )
 
-// geminiWebNavigationOrder is what the bootstrap page is fetched with.
-//
-// The page request is a navigation, not an XHR: its sec-fetch-* set says so, and
-// a document request carrying XHR hints describes a browser that does not exist.
 var geminiWebNavigationOrder = []string{
 	"sec-ch-ua",
 	"sec-ch-ua-mobile",
@@ -49,9 +35,6 @@ var geminiWebNavigationOrder = []string{
 	"priority",
 }
 
-// geminiWebCORSOrder is the order an in-page XHR carries. `sec-fetch-site:
-// same-origin` is the load-bearing member: the page's own JavaScript is
-// same-origin, and a request claiming otherwise is not the page.
 var geminiWebCORSOrder = []string{
 	"sec-ch-ua",
 	"x-same-domain",
@@ -84,7 +67,6 @@ var geminiWebCORSOrder = []string{
 	"priority",
 }
 
-// geminiWebNavigationValues are the navigation defaults.
 func geminiWebNavigationValues(origin, cookie string) map[string]string {
 	values := map[string]string{
 		"user-agent":                geminiWebUserAgent,
@@ -105,7 +87,6 @@ func geminiWebNavigationValues(origin, cookie string) map[string]string {
 	return values
 }
 
-// geminiWebCORSValues are the XHR defaults.
 func geminiWebCORSValues(origin, referer string) map[string]string {
 	return map[string]string{
 		"user-agent":         geminiWebUserAgent,
@@ -124,13 +105,6 @@ func geminiWebCORSValues(origin, referer string) map[string]string {
 	}
 }
 
-// geminiWebSetOrdered writes values onto an fhttp header set in the given order.
-//
-// Each name is appended through Header.Append, which records it in HeaderOrderKey
-// as it goes; the order slice decides the sequence, so the request goes out in
-// Chrome's order rather than Go's alphabetical one. A name with no value is
-// skipped rather than sent empty, which is how a caller says "this request does
-// not carry this".
 func geminiWebSetOrdered(header fhttp.Header, order []string, values map[string]string) {
 	for _, name := range order {
 		value, ok := values[name]
@@ -161,7 +135,4 @@ func geminiWebSetOrdered(header fhttp.Header, order []string, values map[string]
 	}
 }
 
-// geminiWebPseudoHeaderOrder is the HTTP/2 pseudo-header order Chrome uses. It is
-// fixed by the protocol and is part of what makes the connection look like a
-// browser rather than a Go client.
 var geminiWebPseudoHeaderOrder = []string{":method", ":authority", ":scheme", ":path"}

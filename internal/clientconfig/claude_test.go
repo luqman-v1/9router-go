@@ -459,3 +459,147 @@ func TestClaudeReset_DecisiveKnownBaseURL(t *testing.T) {
 		t.Errorf("foreign model was wrongly deleted because substring fallback fired despite known BaseURL:\n%s", afterReset)
 	}
 }
+
+// #2331: an unpinned Sonnet tier must land on the current model id, not the
+// older one Claude Code still assumes. A pin from either source wins, and a
+// value the operator wrote by hand is never replaced.
+func TestClaudeUnpinnedSonnetDefaults(t *testing.T) {
+	newHome := func() (string, string) {
+		home := t.TempDir()
+		return home, claudePaths(home).Files[0].Path
+	}
+	apply := func(opts Options, home string) string {
+		t.Helper()
+		opts.Home, opts.BaseURL, opts.APIKey = home, "http://h:1", "k"
+		if _, err := newClaudeAdapter().Apply(opts); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		return readFixture(t, claudePaths(home).Files[0].Path)
+	}
+
+	home, _ := newHome()
+	if got := apply(Options{}, home); !strings.Contains(got, `"ANTHROPIC_DEFAULT_SONNET_MODEL": "cc/claude-sonnet-5-5"`) {
+		t.Errorf("unpinned sonnet did not default to cc/claude-sonnet-5-5:\n%s", got)
+	}
+
+	for _, tt := range []struct {
+		name string
+		opts Options
+		want string
+	}{
+		{name: "flag pin", opts: Options{Tiers: map[string]string{"sonnet": "cc/from-flag"}}, want: "cc/from-flag"},
+		{name: "server pin", opts: Options{ServerTiers: map[string]string{"sonnet": "cc/claude-sonnet-4-6"}}, want: "cc/claude-sonnet-4-6"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home, _ := newHome()
+			got := apply(tt.opts, home)
+			if !strings.Contains(got, `"ANTHROPIC_DEFAULT_SONNET_MODEL": "`+tt.want+`"`) {
+				t.Errorf("pin %q lost:\n%s", tt.want, got)
+			}
+			if strings.Contains(got, "cc/claude-sonnet-5-5") {
+				t.Errorf("default written over a pin:\n%s", got)
+			}
+		})
+	}
+
+	home, path := newHome()
+	writeFixture(t, path, `{"env": {"ANTHROPIC_DEFAULT_SONNET_MODEL": "my-own"}}`+"\n")
+	if got := apply(Options{}, home); !strings.Contains(got, `"ANTHROPIC_DEFAULT_SONNET_MODEL": "my-own"`) {
+		t.Errorf("hand-set sonnet replaced by the default:\n%s", got)
+	}
+}
+
+// Port of upstream c4690307: a managed write must not clobber a token that is
+// already in the file — the operator's own key or an earlier config. Only an
+// absent or empty token gains the router's key; Reset still clears it, so the
+// operator replacement path stays: clear (or reset), then re-apply.
+func TestClaudeApply_GuardsExistingAuthToken(t *testing.T) {
+	tests := []struct {
+		name      string
+		seed      string // JSONC written before Apply; "" means no file yet
+		apiKey    string
+		wantToken string // expected ANTHROPIC_AUTH_TOKEN after Apply; "" = key must be absent
+		wantAlso  []string
+	}{
+		{
+			name: "an operator token survives a managed write",
+			seed: `{
+	"env": {
+		"ANTHROPIC_BASE_URL": "https://api.anthropic.com/v1",
+		"ANTHROPIC_AUTH_TOKEN": "operator-direct-key"
+	}
+}`,
+			apiKey:    "router-issued-key",
+			wantToken: "operator-direct-key",
+			wantAlso:  []string{`"ANTHROPIC_BASE_URL": "http://127.0.0.1:20130/v1"`},
+		},
+		{
+			name: "an earlier router token survives a later managed write",
+			seed: `{
+	"env": {
+		"ANTHROPIC_BASE_URL": "http://127.0.0.1:20130/v1",
+		"ANTHROPIC_AUTH_TOKEN": "earlier-key"
+	}
+}`,
+			apiKey:    "router-issued-key",
+			wantToken: "earlier-key",
+		},
+		{
+			name: "an empty token counts as absent",
+			seed: `{
+	"env": {
+		"ANTHROPIC_BASE_URL": "http://127.0.0.1:20130/v1",
+		"ANTHROPIC_AUTH_TOKEN": ""
+	}
+}`,
+			apiKey:    "router-issued-key",
+			wantToken: "router-issued-key",
+		},
+		{
+			name:      "an absent token gains the router key on connect",
+			seed:      `{"env": {"ANTHROPIC_BASE_URL": "https://api.anthropic.com/v1"}}`,
+			apiKey:    "router-issued-key",
+			wantToken: "router-issued-key",
+		},
+		{
+			name:      "no file at all still writes the router key",
+			seed:      "",
+			apiKey:    "router-issued-key",
+			wantToken: "router-issued-key",
+		},
+		{
+			name:      "no key in options writes no token",
+			seed:      "",
+			apiKey:    "",
+			wantToken: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			paths := claudePaths(home)
+			if tt.seed != "" {
+				writeFixture(t, paths.Files[0].Path, tt.seed)
+			}
+			adapter := newClaudeAdapter()
+			if _, err := adapter.Apply(Options{Home: home, BaseURL: "http://127.0.0.1:20130", APIKey: tt.apiKey}); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			after := readFixture(t, paths.Files[0].Path)
+			if tt.wantToken == "" {
+				if strings.Contains(after, "ANTHROPIC_AUTH_TOKEN") {
+					t.Errorf("no key in options, yet a token was written:\n%s", after)
+				}
+				return
+			}
+			if !strings.Contains(after, `"ANTHROPIC_AUTH_TOKEN": "`+tt.wantToken+`"`) {
+				t.Errorf("token %q did not survive the managed write:\n%s", tt.wantToken, after)
+			}
+			for _, also := range tt.wantAlso {
+				if !strings.Contains(after, also) {
+					t.Errorf("after Apply, missing %q (the guard must only narrow the token edit):\n%s", also, after)
+				}
+			}
+		})
+	}
+}

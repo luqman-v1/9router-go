@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// seedProviderLedgerRow inserts one usageHistory row attributed to a custom
-// provider node, with exact tokens and a timestamp the prune can act on.
 func seedProviderLedgerRow(t *testing.T, repo *Repo, id int64, provider string, prompt, compl int, at time.Time) {
 	t.Helper()
 	ts := at.UTC().Truncate(time.Second).Format(time.RFC3339)

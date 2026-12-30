@@ -12,20 +12,6 @@ import (
 	"golang.org/x/crypto/pbkdf2"
 )
 
-// The cookie decryption.
-//
-// A Chromium browser seals its cookies with a key it keeps elsewhere, and
-// the sealed value carries the version of the scheme it was sealed with:
-// "v10" for the older scheme and "v11" for the newer one. Both are opened
-// here, because a browser on a given machine may hold a mixture — a profile
-// that was created years ago and has not been re-encrypted keeps the older
-// scheme's rows.
-
-// decryptCookieBytes opens a sealed cookie value.
-//
-// The two schemes are tried in turn: AES-256-GCM first, which is what the
-// modern keyring-derived key is used with, and AES-128-CBC second, which is
-// the older scheme. A nil result means this key does not open this value.
 func decryptCookieBytes(buf, key256, key128 []byte) []byte {
 	if len(buf) < 4 {
 		return nil
@@ -65,11 +51,6 @@ func decryptCookieBytes(buf, key256, key128 []byte) []byte {
 	return nil
 }
 
-// stripPadding removes the PKCS#7 padding from a decrypted block.
-//
-// The padding is checked rather than trusted: a wrong key produces bytes
-// that are not a valid padded block, and accepting them would hand back
-// garbage as a cookie.
 func stripPadding(out []byte) ([]byte, bool) {
 	if len(out) == 0 {
 		return nil, false
@@ -86,13 +67,6 @@ func stripPadding(out []byte) ([]byte, bool) {
 	return out[:len(out)-pad], true
 }
 
-// stripDomainPrefix removes the host binding a newer browser puts in front
-// of a cookie's value.
-//
-// Chrome 130 and later prepend the SHA-256 of the cookie's host to the
-// sealed value, so that a value cannot be moved to another host. The prefix
-// is removed when it is there and kept when it is not, because a browser
-// that does not add it must still be readable.
 func stripDomainPrefix(buf []byte, host string) []byte {
 	if len(buf) >= sha256.Size {
 		sum := sha256.Sum256([]byte(host))
@@ -103,30 +77,19 @@ func stripDomainPrefix(buf []byte, host string) []byte {
 	return buf
 }
 
-// pbkdf2Key derives a key from a password the way Chromium's keyring does.
 func pbkdf2Key(password string, length int) []byte {
 	return pbkdf2KeyRounds(password, length, 1)
 }
 
-// pbkdf2KeyRounds derives a key from a password with a given round count.
-//
-// The macOS Keychain's own derivation uses more rounds than the keyring's,
-// and both are in play on a Mac.
 func pbkdf2KeyRounds(password string, length, rounds int) []byte {
 	return pbkdf2.Key([]byte(password), []byte("saltysalt"), rounds, length, sha1.New)
 }
 
-// keyCandidate is one possible key.
 type keyCandidate struct {
 	key256 []byte
 	key128 []byte
 }
 
-// detectBestKey finds the key that unseals the most cookies.
-//
-// A browser may hold several keys — one per profile, one per past profile —
-// and only one of them opens these cookies. The right one is the one that
-// unseals the most rows, so every candidate is tried and the best is kept.
 func detectBestKey(ctx context.Context, rows []chromiumRow, dbPath string) (best256, best128 []byte, ok bool) {
 	var candidates []keyCandidate
 	localStateKeyFound := false

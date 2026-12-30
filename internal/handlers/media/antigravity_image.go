@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,8 +19,13 @@ import (
 	"9router/proxy/internal/usagetracker"
 )
 
-// handleAntigravityImage handles image generation requests for Antigravity,
-// executing via CloudCode's v1internal:generateContent and translating the response to OpenAI image format.
+type antigravityNonRetryableError struct {
+	err error
+}
+
+func (e *antigravityNonRetryableError) Error() string { return e.err.Error() }
+func (e *antigravityNonRetryableError) Unwrap() error { return e.err }
+
 func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	if handlerutil.GetServiceKind(r.Context()) == "" {
 		r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "image"))
@@ -60,6 +66,12 @@ func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Req
 	excludeIDs := []string{}
 	var lastErr error
 	for {
+		if r.Context().Err() != nil {
+			if lastErr != nil {
+				return lastErr
+			}
+			return r.Context().Err()
+		}
 		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "antigravity", pinned, excludeIDs, cleanModel)
 		if err != nil || conn == nil {
 			if lastErr != nil {
@@ -72,7 +84,8 @@ func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Req
 		} else {
 			lastErr = attemptErr
 		}
-		if usePinned {
+		var nonRetryable *antigravityNonRetryableError
+		if usePinned || errors.As(lastErr, &nonRetryable) || r.Context().Err() != nil {
 			return lastErr
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
@@ -87,7 +100,14 @@ func imagePinnedConnectionID(r *http.Request) string {
 }
 
 func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Request, body []byte, prompt, cleanModel, aspectRatio string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
-	apiKey := chat.ExtractAPIKey(connData)
+	// Antigravity authenticates with the OAuth access token only; connData.APIKey
+	// is a stale login-time copy that a refresh may not rotate, so ExtractAPIKey
+	// (which prefers APIKey) sent a stale token and upstream answered 401. Prefer
+	// the access token here, matching the chat lane's resolveProviderAuthToken.
+	apiKey := connData.AccessToken
+	if apiKey == "" {
+		apiKey = chat.ExtractAPIKey(connData)
+	}
 	if apiKey == "" {
 		return fmt.Errorf("no API key found for antigravity connection %s", conn.ID)
 	}
@@ -169,7 +189,7 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	}
 	targetURL := fmt.Sprintf("%s/v1internal:generateContent", baseURL)
 
-	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(wrappedReq))
+	httpReq, err := handlerutil.NewOutboundRequest(r.Context(), http.MethodPost, targetURL, bytes.NewReader(wrappedReq))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
@@ -178,15 +198,15 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("User-Agent", providers.AntigravityCLIUserAgent)
 	httpReq.Header.Set("X-Client-Name", "antigravity")
-	httpReq.Header.Set("X-Client-Version", providers.AntigravityIDEVersion)
+	httpReq.Header.Set("X-Client-Version", providers.AntigravityCLIVersion)
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("antigravity request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return fmt.Errorf("read antigravity response: %w", err)
 	}
@@ -194,32 +214,36 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	if resp.StatusCode != http.StatusOK {
 		errText := string(respBody[:min(500, len(respBody))])
 		log.Warn("media", "antigravity image error", "status", resp.StatusCode, "body", errText)
+		backoff := 0
 		if h.Repo != nil {
-			backoff := h.Repo.GetConnectionBackoffLevel(conn.ID)
-			if !handlerutil.IsProbeContext(r.Context()) {
-				if classification := providers.ClassifyError(resp.StatusCode, errText, backoff); classification.ShouldFallback {
-					cooldownSec := max(classification.CooldownMs/1000, 1)
-					// Google reports the real quota window on the error
-					// (error.details[].metadata.quotaResetTimeStamp); it pins
-					// the lock far more accurately than the backoff curve.
-					if resetSec, ok := geminiQuotaResetSeconds(respBody); ok {
-						cooldownSec = int(resetSec)
-					}
-					_ = h.Repo.LockConnectionModel(conn.ID, cleanModel, cooldownSec, classification.NewBackoffLevel)
-					var rawModel string
-					var rawBody struct {
-						Model string `json:"model"`
-					}
-					if err := json.Unmarshal(body, &rawBody); err == nil {
-						rawModel = rawBody.Model
-					}
-					if rawModel != "" && rawModel != cleanModel {
-						_ = h.Repo.LockConnectionModel(conn.ID, rawModel, cooldownSec, classification.NewBackoffLevel)
-					}
-				}
+			backoff = h.Repo.GetConnectionBackoffLevel(r.Context(), conn.ID)
+		}
+		classification := providers.ClassifyError(resp.StatusCode, errText, backoff, respBody)
+		if classification.ShouldFallback && h.Repo != nil && !handlerutil.IsProbeContext(r.Context()) {
+			cooldownSec := max(classification.CooldownMs/1000, 1)
+			// Google reports the real quota window on the error
+			// (error.details[].metadata.quotaResetTimeStamp); it pins
+			// the lock far more accurately than the backoff curve.
+			if resetSec, ok := geminiQuotaResetSeconds(respBody); ok {
+				cooldownSec = int(resetSec)
+			}
+			_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, cleanModel, cooldownSec, classification.NewBackoffLevel)
+			var rawModel string
+			var rawBody struct {
+				Model string `json:"model"`
+			}
+			if err := json.Unmarshal(body, &rawBody); err == nil {
+				rawModel = rawBody.Model
+			}
+			if rawModel != "" && rawModel != cleanModel {
+				_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, rawModel, cooldownSec, classification.NewBackoffLevel)
 			}
 		}
-		return fmt.Errorf("antigravity image failed with status %d: %s", resp.StatusCode, string(respBody[:min(300, len(respBody))]))
+		err := fmt.Errorf("antigravity image failed with status %d: %s", resp.StatusCode, string(respBody[:min(300, len(respBody))]))
+		if !classification.ShouldFallback {
+			return &antigravityNonRetryableError{err: err}
+		}
+		return err
 	}
 
 	formatted, err := translator.FormatAntigravityImageResponse(respBody, prompt)
@@ -236,7 +260,7 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 		// Probes read production state; they never clear it (see
 		// tts_forward.go for the same reasoning on the failure path).
 		if !handlerutil.IsProbeContext(r.Context()) {
-			_ = h.Repo.UnlockConnectionModel(conn.ID, cleanModel)
+			_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, cleanModel)
 		}
 	}
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{

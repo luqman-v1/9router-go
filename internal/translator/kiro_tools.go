@@ -25,18 +25,12 @@ const (
 
 var kiroToolNamePattern = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-// kiroToolSpec is one entry of the Kiro tool catalogue.
 type kiroToolSpec struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"-"`
 }
 
-// kiroNormalizeToolSpecs converts OpenAI (`{type, function:{name, description,
-// parameters}}`) or Claude (`{name, description, input_schema}`) tool
-// definitions into Kiro tool specifications. It returns the specs plus the
-// source-name → Kiro-name map so tool results coming back from a client can be
-// matched to the spec they were derived from.
 func kiroNormalizeToolSpecs(tools []map[string]any) ([]any, map[string]string) {
 	specs := make([]any, 0, len(tools))
 	nameMap := make(map[string]string, len(tools))
@@ -117,8 +111,6 @@ func kiroUniqueToolName(rawName string, index int, used map[string]bool) string 
 	return candidate
 }
 
-// kiroTrimCodePoints truncates to limit code points, not bytes, so a multibyte
-// description is never cut mid-rune.
 func kiroTrimCodePoints(value string, limit int) string {
 	if utf8.RuneCountInString(value) <= limit {
 		return value
@@ -133,9 +125,6 @@ func kiroTrimCodePoints(value string, limit int) string {
 	return value
 }
 
-// kiroNormalizeRootSchema mirrors normalizeRootSchema: force an object schema,
-// drop `additionalProperties` anywhere, drop empty `required` arrays, and keep
-// only required names that actually exist in properties.
 func kiroNormalizeRootSchema(schema map[string]any) map[string]any {
 	cleaned, _ := kiroCleanSchemaValue(schema).(map[string]any)
 	if cleaned == nil {

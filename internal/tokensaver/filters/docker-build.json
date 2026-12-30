@@ -7,7 +7,8 @@
   "match": {
     "outputTypes": ["docker-build"],
     "commands": [
-      "^docker\\s+(?:build|buildx\\s+build)\\b",
+      "^docker\\s+build\\b",
+      "^docker\\s+buildx\\s+build\\b",
       "^(?:docker\\s+compose|docker-compose)\\s+build\\b"
     ],
     "patterns": [
@@ -35,7 +36,7 @@
       "DONE",
       "^Step \\d+/\\d+ :",
       "Sending build context",
-      "WARN\\s*\\["
+      "WARN(?:ING)?[\\s:]*\\[?"
     ],
     "dropPatterns": [
       "^#\\d+\\s+sha256:",
@@ -73,6 +74,18 @@
       "command": "docker build",
       "input": "#8 [build 3/4] RUN npm run build\n#8 0.456 src/a.ts:1:1 - ERROR TS2322: Type 'string' is not assignable\n#8 0.789 npm ERR! exit code 1\n#8 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n",
       "expected": "#8 0.456 src/a.ts:1:1 - ERROR TS2322: Type 'string' is not assignable\n#8 0.789 npm ERR! exit code 1\n#8 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1"
+    },
+    {
+      "name": "buildx form is matched and keeps DONE, lint warning and image summary",
+      "command": "docker buildx build -t myapp .",
+      "input": "#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 132B done\n#1 DONE 0.0s\n#2 Dockerfile:4\n#2 WARN: InvalidDefaultArgInFrom: FROM refers to an undefined ARG\n#7 [2/3] RUN npm ci\n#7 DONE 12.4s\n#9 exporting to image\n#9 writing image sha256:deadbeef\n#9 naming to docker.io/library/myapp:latest done\n",
+      "expected": "#1 transferring dockerfile: 132B done\n#1 DONE 0.0s\n#2 WARN: InvalidDefaultArgInFrom: FROM refers to an undefined ARG\n#7 DONE 12.4s\n#9 writing image sha256:deadbeef\n#9 naming to docker.io/library/myapp:latest done"
+    },
+    {
+      "name": "buildx failure keeps the solve error and diagnostics",
+      "command": "docker buildx build --load .",
+      "input": "#7 [build 3/4] RUN npm run build\n#7 0.456 src/a.ts:1:1 - error TS2322: Type 'string' is not assignable\n#7 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n------\nDockerfile:12\nERROR: failed to solve: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n",
+      "expected": "#7 0.456 src/a.ts:1:1 - error TS2322: Type 'string' is not assignable\n#7 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\nERROR: failed to solve: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1"
     }
   ]
 }

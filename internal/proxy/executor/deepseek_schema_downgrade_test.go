@@ -135,3 +135,46 @@ func TestForwardOpenAI_DeepSeekAndCompatibleDowngrade(t *testing.T) {
 		t.Errorf("openai provider response_format unexpectedly changed: %s", mOpenai["response_format"])
 	}
 }
+
+func TestForwardOpenAI_RetriesRejectedToolChoiceOnce(t *testing.T) {
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read request body: %v", err)
+		}
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		if len(bodies) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"unsupported_tool_choice","message":"This model supports only tool_choice \"auto\", \"required\" or \"none\""}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	rec := httptest.NewRecorder()
+	err := ForwardOpenAI(rec, &Request{
+		Ctx:      t.Context(),
+		Client:   srv.Client(),
+		Config:   &providers.ProviderConfig{BaseURL: srv.URL + "/chat/completions"},
+		APIKey:   "k",
+		Provider: "openai-compatible-temporary",
+		Body:     []byte(`{"model":"temporary-model","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"run"}}],"tool_choice":{"type":"function","function":{"name":"run"}}}`),
+	})
+	if err != nil {
+		t.Fatalf("reactive downgrade retry failed: %v", err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("upstream saw %d requests, want exactly one retry", len(bodies))
+	}
+	var second map[string]any
+	if err := json.Unmarshal(bodies[1], &second); err != nil {
+		t.Fatalf("decode retry body: %v", err)
+	}
+	if got := second["tool_choice"]; got != "auto" {
+		t.Errorf("retry tool_choice = %#v, want auto; first=%s second=%s", got, bodies[0], bodies[1])
+	}
+}

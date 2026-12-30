@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// errorEnvelope is the OpenAI-style error body the access gate writes.
 type errorEnvelope struct {
 	Error struct {
 		Message string `json:"message"`
@@ -23,7 +22,6 @@ type errorEnvelope struct {
 	} `json:"error"`
 }
 
-// decodeErrorEnvelope decodes a recorded error body as the shared envelope.
 func decodeErrorEnvelope(t *testing.T, body []byte) errorEnvelope {
 	t.Helper()
 	var env errorEnvelope

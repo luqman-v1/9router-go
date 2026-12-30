@@ -71,6 +71,7 @@ func (h *ChatHandler) fetchCommandcodeLiveCatalog(ctx context.Context, conn *mod
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		noteAuthFailure(conn.ID, resp.StatusCode)
 		log.Warn("models", "commandcode catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
 		return nil
 	}

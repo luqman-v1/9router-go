@@ -38,7 +38,6 @@ type OllamaDetails struct {
 	QuantizationLevel string `json:"quantization_level"`
 }
 
-// HandleOllamaTags serves GET /api/tags and /tags.
 func (h *MediaHandler) HandleOllamaTags(w http.ResponseWriter, r *http.Request) {
 	// Ollama clients are frequently browser-based or run from another origin,
 	// and they send a preflight before listing. The same three headers answer
@@ -67,13 +66,6 @@ func (h *MediaHandler) HandleOllamaTags(w http.ResponseWriter, r *http.Request) 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"models": tags})
 }
 
-// ollamaFamily names the model family the way Ollama clients display it. Ollama
-// derives this from the model's architecture, and its own families carry the
-// version (llama, qwen3, gemma3), so nothing here may cut at the first digit:
-// an earlier version did, and rendered kimi-k2.5 as "kimi-k".
-//
-// Two things are stripped instead, both of which are registry decoration rather
-// than family: a leading provider prefix and a trailing :tag.
 func ollamaFamily(id string) string {
 	fam := id
 	if i := strings.IndexByte(fam, ':'); i >= 0 {

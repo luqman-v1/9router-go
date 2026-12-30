@@ -57,10 +57,6 @@ func ForwardBedrock(w http.ResponseWriter, req *Request) error {
 	return handleBedrockOpenAIStream(w, req, resp.Body)
 }
 
-// bedrockStreamToSSE decodes AWS EventStream frames and re-emits them as ordinary SSE,
-// so the Claude translation path downstream sees the stream it already knows how to
-// read. A protocol failure becomes an in-band error event rather than a returned error,
-// because HTTP 200 has already gone out by the time the first frame arrives.
 func bedrockStreamToSSE(w io.Writer, flusher http.Flusher, req *Request, upstream io.Reader, namedEvents bool) {
 	sawTerminal := false
 	failed := false
@@ -195,8 +191,6 @@ func bedrockTruncationMessage(namedEvents bool) string {
 	return "bedrock stream ended before any choice reported a finish_reason"
 }
 
-// bedrockChunkFinished reports whether an OpenAI-wire chunk carries a non-null
-// finish_reason, the marker that ends a Chat Completions stream.
 func bedrockChunkFinished(inner []byte) bool {
 	var chunk struct {
 		Choices []struct {
@@ -214,9 +208,6 @@ func bedrockChunkFinished(inner []byte) bool {
 	return false
 }
 
-// handleBedrockClaudeStream unwraps the EventStream and hands ordinary Claude SSE to
-// the existing Claude stream handler, which owns usage accounting and the downstream
-// translation to whatever the client speaks.
 func handleBedrockClaudeStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	pr, pw := io.Pipe()
 	go func() {
@@ -226,8 +217,6 @@ func handleBedrockClaudeStream(w http.ResponseWriter, req *Request, upstream io.
 	return handleClaudeMessagesStream(w, req, pr)
 }
 
-// handleBedrockOpenAIStream unwraps the EventStream and pipes the resulting Chat
-// Completions SSE through the standard OpenAI stream path.
 func handleBedrockOpenAIStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	pr, pw := io.Pipe()
 	go func() {
@@ -248,14 +237,6 @@ func BedrockProviderID(cfg *providers.ProviderConfig) string {
 	return "bedrock-xai"
 }
 
-// handleBedrockStream unwraps AWS EventStream framing into SSE in the entry's wire shape:
-// named Claude events, or bare OpenAI `data:` chunks terminated by [DONE].
-//
-// Each `chunk` frame carries {"bytes": "<base64>"} whose contents are one Anthropic
-// streaming event, so the transform is decode frame → base64-decode → re-emit. Errors are
-// reported in-band rather than as a returned error, because HTTP 200 has already been
-// written by the time the first frame arrives and the status can no longer change.
-// bedrockExceptionType names the in-band failure Bedrock reported.
 func bedrockExceptionType(frame *providers.EventStreamFrame) string {
 	if t := frame.Headers[":exception-type"]; t != "" {
 		return t
@@ -266,8 +247,6 @@ func bedrockExceptionType(frame *providers.EventStreamFrame) string {
 	return "api_error"
 }
 
-// bedrockExceptionMessage pulls the human-readable reason out of an exception frame,
-// which AWS puts in the :error-message header or in the payload.
 func bedrockExceptionMessage(frame *providers.EventStreamFrame, messageType string) string {
 	if m := frame.Headers[":error-message"]; m != "" {
 		return m
@@ -287,8 +266,6 @@ func bedrockExceptionMessage(frame *providers.EventStreamFrame, messageType stri
 	return "bedrock returned an EventStream " + messageType
 }
 
-// writeBedrockSSEError emits one terminal error frame in the entry's wire shape. The
-// HTTP status is already committed, so the failure is only reportable in-band.
 func writeBedrockSSEError(w io.Writer, namedEvents bool, errType, message string) {
 	format := proxy.SSEFormatOpenAI
 	if namedEvents {
@@ -300,7 +277,6 @@ func writeBedrockSSEError(w io.Writer, namedEvents bool, errType, message string
 	}
 }
 
-// decodeBedrockChunk base64-decodes a chunk frame's `bytes` field.
 func decodeBedrockChunk(payload []byte) ([]byte, error) {
 	var wrapper struct {
 		Bytes string `json:"bytes"`
@@ -317,8 +293,6 @@ func decodeBedrockChunk(payload []byte) ([]byte, error) {
 	return decoded, nil
 }
 
-// eventString reads a JSON string field, returning "" for anything else — including an
-// absent field, which jsontext reports as a nil Value.
 func eventString(raw jsontext.Value) string {
 	if raw == nil {
 		return ""

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/budget"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/middleware"
@@ -19,7 +20,8 @@ import (
 // A custom provider node is one upstream endpoint, so its limits are capacity
 // rather than one caller's allowance: rpmLimit/tpmLimit bound what the endpoint
 // tolerates, concurrencyLimit how many requests may be in flight, queueTimeoutMs
-// how long one may wait for a slot, tokenQuota a lifetime token ceiling and
+// how long one may wait for a slot, upstreamTimeoutMs how long one wait against
+// the upstream itself may last, tokenQuota a lifetime token ceiling and
 // contractExpiresAt the day the subscription behind it stops working. The
 // enforcement lives in internal/handlers/chat (PR2/PR3); this file is the
 // operator's view of it.
@@ -38,6 +40,9 @@ type ProviderNodeLimitsResponse struct {
 	Concurrency    int `json:"concurrency"`
 	TokenQuota     int `json:"tokenQuota"`
 	QueueTimeoutMs int `json:"queueTimeoutMs"`
+	// UpstreamTimeoutMs is the node's own upstream wait bound (issue #2686);
+	// 0 inherits the global totalRequestTimeoutMs.
+	UpstreamTimeoutMs int `json:"upstreamTimeoutMs"`
 	// QuotaResetID is the usageHistory row the token quota is measured from, and
 	// the reason usedTokens can fall back to zero without the history changing.
 	QuotaResetID      int    `json:"quotaResetId"`
@@ -56,12 +61,21 @@ type ProviderNodeLimitsResponse struct {
 	// tell "unused" from "unobserved" reads the policy next to it.
 	RPMUsedWindow     int `json:"rpmUsedWindow"`
 	ActiveConcurrency int `json:"activeConcurrency"`
+
+	// Per-period spend budget (issue #2689): the ceiling, its window and the
+	// state the dispatch gate enforces right now, so a dashboard that shows
+	// "approaching" and a gateway that warns cannot disagree. budgetStatus is
+	// "ok", "approaching" or "exhausted", and absent when no ceiling is set.
+	CostLimitMicros   int64  `json:"costLimitMicros"`
+	CostPeriod        string `json:"costPeriod,omitempty"`
+	CostAlertPct      int    `json:"costAlertPct"`
+	CostHardCutoff    bool   `json:"costHardCutoff"`
+	BudgetSpendMicros int64  `json:"budgetSpendMicros"`
+	BudgetStatus      string `json:"budgetStatus,omitempty"`
+	BudgetResetAt     string `json:"budgetResetAt,omitempty"`
 }
 
-// providerNodeLimitsFrom assembles the response from values the caller already
-// holds, so a list read costs one query for the policies and one for the usage
-// rather than a read per node.
-func (h *DashboardHandler) providerNodeLimitsFrom(nodeID string, limits db.ProviderLimits, used int) ProviderNodeLimitsResponse {
+func (h *DashboardHandler) providerNodeLimitsFrom(nodeID string, limits db.ProviderLimits, used int, spendState *budget.Assessment) ProviderNodeLimitsResponse {
 	res := ProviderNodeLimitsResponse{
 		RPM:               limits.RPM,
 		TPM:               limits.TPM,
@@ -72,6 +86,16 @@ func (h *DashboardHandler) providerNodeLimitsFrom(nodeID string, limits db.Provi
 		ContractExpiresAt: limits.ContractExpiresAt,
 		UsedTokens:        used,
 		Expired:           limits.Expired(time.Now()),
+
+		CostLimitMicros: limits.CostLimitMicros,
+		CostPeriod:      limits.CostPeriod,
+		CostAlertPct:    limits.CostAlertPct,
+		CostHardCutoff:  limits.CostHardCutoff,
+	}
+	if spendState != nil {
+		res.BudgetSpendMicros = spendState.Spend.Micros
+		res.BudgetStatus = string(spendState.Status)
+		res.BudgetResetAt = spendState.ResetAt
 	}
 	if h.Limiter != nil {
 		res.RPMUsedWindow, res.ActiveConcurrency = h.Limiter.Snapshot(middleware.ProviderScopeKey(nodeID))
@@ -79,20 +103,34 @@ func (h *DashboardHandler) providerNodeLimitsFrom(nodeID string, limits db.Provi
 	return res
 }
 
-// providerNodeLimits reads one node's usage before assembling the response.
+func (h *DashboardHandler) assessProviderBudget(ctx context.Context, nodeID string, limits db.ProviderLimits) (*budget.Assessment, error) {
+	if limits.CostLimitMicros <= 0 {
+		return nil, nil
+	}
+	state, err := budget.AssessProvider(ctx, h.Repo, nodeID, budget.Limits{
+		LimitMicros: limits.CostLimitMicros,
+		Period:      limits.CostPeriod,
+		AlertPct:    limits.CostAlertPct,
+		HardCutoff:  limits.CostHardCutoff,
+	}, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return &state, nil
+}
+
 func (h *DashboardHandler) providerNodeLimits(ctx context.Context, nodeID string, limits db.ProviderLimits) (ProviderNodeLimitsResponse, error) {
 	used, err := h.Repo.ProviderTokenUsage(ctx, nodeID)
 	if err != nil {
 		return ProviderNodeLimitsResponse{}, err
 	}
-	return h.providerNodeLimitsFrom(nodeID, limits, used), nil
+	state, err := h.assessProviderBudget(ctx, nodeID, limits)
+	if err != nil {
+		return ProviderNodeLimitsResponse{}, err
+	}
+	return h.providerNodeLimitsFrom(nodeID, limits, used, state), nil
 }
 
-// HandleUpdateProviderNodeLimits handles PUT /api/provider-nodes/{id}/limits.
-//
-// The node must exist: a PUT to an id that names no row is a 404 rather than a
-// silent success, because the dashboard would otherwise report a policy saved
-// against a node the operator cannot find afterwards.
 func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -113,7 +151,14 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 		Concurrency       *int    `json:"concurrency"`
 		TokenQuota        *int    `json:"tokenQuota"`
 		QueueTimeoutMs    *int    `json:"queueTimeoutMs"`
+		UpstreamTimeoutMs *int    `json:"upstreamTimeoutMs"`
 		ContractExpiresAt *string `json:"contractExpiresAt"`
+		// The per-period spend budget (issue #2689), merged with the same
+		// tri-state semantics the counts above use.
+		CostLimitMicros *int64  `json:"costLimitMicros"`
+		CostPeriod      *string `json:"costPeriod"`
+		CostAlertPct    *int    `json:"costAlertPct"`
+		CostHardCutoff  *bool   `json:"costHardCutoff"`
 	}
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &patch); err != nil {
@@ -150,6 +195,7 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 		{"concurrency", patch.Concurrency, &merged.Concurrency},
 		{"tokenQuota", patch.TokenQuota, &merged.TokenQuota},
 		{"queueTimeoutMs", patch.QueueTimeoutMs, &merged.QueueTimeoutMs},
+		{"upstreamTimeoutMs", patch.UpstreamTimeoutMs, &merged.UpstreamTimeoutMs},
 	}
 	for _, p := range pairs {
 		v, err := mergeLimit(p.patch, p.target)
@@ -167,6 +213,32 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 			return
 		}
 		merged.ContractExpiresAt = expires
+	}
+
+	if patch.CostLimitMicros != nil {
+		if *patch.CostLimitMicros < 0 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "costLimitMicros: cannot be negative")
+			return
+		}
+		merged.CostLimitMicros = *patch.CostLimitMicros
+	}
+	if patch.CostPeriod != nil {
+		period := strings.TrimSpace(*patch.CostPeriod)
+		if period != "" && !db.IsValidPlanPeriod(period) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "costPeriod: must be daily, weekly, monthly or total")
+			return
+		}
+		merged.CostPeriod = period
+	}
+	if patch.CostAlertPct != nil {
+		if *patch.CostAlertPct < 0 || *patch.CostAlertPct > 100 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "costAlertPct: is a percentage (0-100)")
+			return
+		}
+		merged.CostAlertPct = *patch.CostAlertPct
+	}
+	if patch.CostHardCutoff != nil {
+		merged.CostHardCutoff = *patch.CostHardCutoff
 	}
 
 	if err := h.Repo.SetProviderLimits(ctx, id, merged); err != nil {
@@ -190,13 +262,6 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 	})
 }
 
-// normalizeContractExpiry validates the operator's timestamp and stores it in the
-// canonical shape the dispatch gate parses (RFC3339 UTC, or "" for no expiry).
-//
-// A date-only value is accepted because that is what a date input sends; storing
-// it verbatim would be a value Expired() cannot parse, and an unreadable timestamp
-// reads as "not expired", which is exactly the wrong answer for a date the
-// operator picked.
 func normalizeContractExpiry(raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -212,12 +277,6 @@ func normalizeContractExpiry(raw string) (string, error) {
 	return parsed.UTC().Format(time.RFC3339), nil
 }
 
-// HandleResetProviderNodeQuota handles POST /api/provider-nodes/{id}/quota/reset.
-//
-// The reset moves the node's measurement mark to the end of its history rather
-// than zeroing a counter, so the analytics reads behind it stay intact and no
-// request can slip its usage onto the wrong side of the boundary. The response
-// therefore reports usedTokens as zero while the history still holds the spend.
 func (h *DashboardHandler) HandleResetProviderNodeQuota(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -241,10 +300,15 @@ func (h *DashboardHandler) HandleResetProviderNodeQuota(w http.ResponseWriter, r
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	state, err := h.assessProviderBudget(ctx, id, limits)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":       "ok",
 		"id":           id,
 		"quotaResetId": mark,
-		"limits":       h.providerNodeLimitsFrom(id, limits, 0),
+		"limits":       h.providerNodeLimitsFrom(id, limits, 0, state),
 	})
 }

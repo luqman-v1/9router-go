@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { beforeAll, describe, expect, it } from 'bun:test'
 import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from './models'
 import { PROVIDER_CATALOG, __setProviderCatalogForTest } from './providers'
 import { parseProviderRegistry } from './providers.registry-test'
@@ -6,9 +6,13 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 // The catalog is served by the Go registry, so the assertions run against that
 // file rather than a TypeScript copy.
-__setProviderCatalogForTest(
-  parseProviderRegistry(readFileSync(resolve(import.meta.dirname, '../../../internal/providers/provider_registry.go'), 'utf8')),
+const registryItems = parseProviderRegistry(
+  readFileSync(resolve(import.meta.dirname, '../../../internal/providers/provider_registry.go'), 'utf8'),
 )
+
+beforeAll(() => {
+  __setProviderCatalogForTest(registryItems)
+})
 
 // PROVIDER_MODELS is keyed by provider id, while PROVIDER_ID_TO_ALIAS holds the
 // short display prefix (uiAlias) used to render `cmc/<model>`. The two only
@@ -20,7 +24,8 @@ describe('getModelsByProviderId', () => {
 
     const models = getModelsByProviderId('commandcode')
 
-    expect(models.length).toBe(23)
+    expect(models.length).toBe(26)
+    expect(models.map((m) => m.id)).toContain('zai-org/GLM-5.4')
     expect(models.map((m) => m.id)).toContain('deepseek/deepseek-v4-pro')
     expect(models.map((m) => m.id)).toContain('nvidia/nemotron-3-ultra-550b-a55b')
   })
@@ -61,6 +66,7 @@ describe('commandcode catalog', () => {
     'moonshotai/Kimi-K2.7-Code-Highspeed',
     'moonshotai/Kimi-K2.6',
     'moonshotai/Kimi-K2.5',
+    'zai-org/GLM-5.4',
     'zai-org/GLM-5.2',
     'zai-org/GLM-5.2-Fast',
     'zai-org/GLM-5.1',
@@ -77,6 +83,8 @@ describe('commandcode catalog', () => {
     'stepfun/Step-3.7-Flash',
     'stepfun/Step-3.5-Flash',
     'nvidia/nemotron-3-ultra-550b-a55b',
+    'google/gemini-4-carbon',
+    'claude-fable-5-2',
   ]
 
   it('keeps the upstream registry order', () => {
