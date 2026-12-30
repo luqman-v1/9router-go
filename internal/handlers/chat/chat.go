@@ -356,6 +356,12 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		augmented = filtered
+		// The holder's only takers are the single-model rewrite and the
+		// outbound filter keyed on the untouched bytes; the combo branch may
+		// strip media (new bytes) and its seats rewrite per entry, so the
+		// decode could never be taken again — drop it instead of carrying an
+		// MB-class map through panel waits and the stream.
+		ctx = clearChatBodyDecode(ctx)
 		if modelInfo.Strategy == "fusion" {
 			// Upstream hands the fusion panel the combo's own models, never the
 			// augmented list: a capacity-adapter model is a serial fallback, and

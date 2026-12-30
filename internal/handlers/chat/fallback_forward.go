@@ -622,6 +622,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 				}
 			}
 			pipedBody = filtered
+			// Last consumer served or the holder went stale above: nothing
+			// downstream reads the decode, and the relay must not hold it.
+			ctx = clearChatBodyDecode(ctx)
 
 			// Cloudflare's OpenAI-compatible endpoint rejects tool-call rounds for
 			// models it does not declare tool-capable (e.g. llama-3.1-8b-instruct-fp8-fast).
