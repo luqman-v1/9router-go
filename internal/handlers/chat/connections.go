@@ -644,7 +644,7 @@ func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *mode
 		return true, "quota cache"
 	}
 
-	if !codexAccountServesModel(conn, model) {
+	if !handlerutil.IsProbeContext(ctx) && !codexAccountServesModel(conn, model) {
 		return true, "model not enabled on account"
 	}
 

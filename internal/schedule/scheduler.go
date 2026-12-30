@@ -86,7 +86,7 @@ func (s *Scheduler) Tick(ctx context.Context) []error {
 			if s.claim(key, now) {
 				continue
 			}
-			if err := s.Ping(ctx, provider, connID); err != nil {
+			if err := s.Ping(WithPingModel(ctx, cfg.Model), provider, connID); err != nil {
 				errs = append(errs, err)
 			}
 		}
