@@ -7,7 +7,7 @@
   import { pushEscapeHandler } from '../../lib/ui/escapeStack'
   import { api, type CreateConnectionPayload, type ProxyPool } from '../../api/client'
   import { PROVIDER_CATALOG } from '../../lib/providers'
-  import { planBulkAdd, saveBulkConnections, type ImportResult } from '../../lib/bulk-add'
+  import { planBulkAdd, saveBulkConnections, splitBulkPlan, type BulkAddEntry, type ImportResult } from '../../lib/bulk-add'
 
   interface Props {
     isOpen: boolean
@@ -595,27 +595,46 @@
     stopBulk = false
     bulkResult = null
     report(0)
+    const saveOne = async ({ name, apiKey, providerSpecificData }: BulkAddEntry) => {
+      const res = await api.validateProvider({ provider, apiKey, providerSpecificData })
+      await api.createConnection({
+        provider, authType, name, apiKey, priority: 1, ignoreRateLimit, providerSpecificData,
+        testStatus: res.supported && res.valid ? 'active' : 'unknown',
+      })
+    }
+    const saveSingles = async (entries: BulkAddEntry[], done: number) => {
+      let success = 0
+      let failed = 0
+      for (const entry of entries) {
+        if (stopped()) break
+        try {
+          await saveOne(entry)
+          success++
+        } catch {
+          failed++
+        }
+        report(done + success + failed)
+      }
+      return { success, failed, notSent: entries.length - success - failed }
+    }
     try {
       if (supportsBulkSave && !checkBeforeSave) {
-        bulkResult = await saveBulkConnections(plan, provider, ignoreRateLimit, api.createConnections, report, stopped)
-      } else {
-        let success = 0
-        let failed = 0
-        for (const { name, apiKey, providerSpecificData } of plan) {
-          if (stopped()) break
-          try {
-            const res = await api.validateProvider({ provider, apiKey, providerSpecificData })
-            await api.createConnection({
-              provider, authType, name, apiKey, priority: 1, ignoreRateLimit, providerSpecificData,
-              testStatus: res.supported && res.valid ? 'active' : 'unknown',
-            })
-            success++
-          } catch {
-            failed++
-          }
-          report(success + failed)
+        // Cloudflare AI lines without an accountId cannot use the bulk
+        // endpoint; they keep the single-create path (see splitBulkPlan).
+        const [bulkPlan, singlePlan] = splitBulkPlan(plan, provider)
+        bulkResult = bulkPlan.length
+          ? await saveBulkConnections(bulkPlan, provider, ignoreRateLimit, api.createConnections, report, stopped)
+          : { success: 0, failed: 0, unconfirmed: 0, notSent: 0 }
+        const singles = await saveSingles(singlePlan, bulkResult.success + bulkResult.failed)
+        bulkResult = {
+          success: bulkResult.success + singles.success,
+          failed: bulkResult.failed + singles.failed,
+          unconfirmed: bulkResult.unconfirmed,
+          notSent: bulkResult.notSent + singles.notSent,
         }
-        bulkResult = { success, failed, unconfirmed: 0, notSent: plan.length - success - failed }
+      } else {
+        const singles = await saveSingles(plan, 0)
+        bulkResult = { ...singles, unconfirmed: 0 }
       }
       if (bulkResult.success || bulkResult.unconfirmed) onBulkDone?.()
       if (bulkResult.success === plan.length) bulkText = ''
