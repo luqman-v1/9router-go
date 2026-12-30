@@ -74,6 +74,22 @@ describe('group switches', () => {
     assert.equal(await updates.setMany(ids, true), 1)
     assert.deepEqual(calls, ['c6'])
   })
+
+  it('counts a row with a single toggle still saving as failed', async () => {
+    const rows = [{ id: 'a', isActive: 1 }]
+    const request = defer<void>()
+    const calls: unknown[] = []
+    const updates = createConnectionUpdates(() => rows, (id, active) => {
+      calls.push([id, active]); return request.promise
+    })
+    const saving = updates.toggle('a')
+    assert.equal(rows[0].isActive, 0)
+    assert.equal(await updates.setMany(['a'], true), 1)
+    assert.deepEqual(calls, [['a', 0]])
+    request.resolve()
+    await saving
+    assert.equal(rows[0].isActive, 0)
+  })
 })
 
 it('loads only visible, active quotas with a two-request cap, expiry and cancellation', async () => {
@@ -97,4 +113,22 @@ it('loads only visible, active quotas with a two-request cap, expiry and cancell
   assert.equal(pending.length, 6)
   queue.sync([], new Set())
   assert.ok(pending.slice(-2).every(p => p.signal.aborted))
+})
+
+it('cools down after a failed quota read instead of retrying at once', async () => {
+  const rows = [{ id: 'a', isActive: 1, usageEligible: true }]
+  const visible = new Set(['a'])
+  let calls = 0
+  let now = 1000
+  const queue = createQuotaQueue(() => { calls++; return Promise.reject(new Error('quota down')) }, () => now)
+  queue.sync(rows, visible)
+  await new Promise(r => setTimeout(r, 0))
+  assert.equal(calls, 1)
+  queue.sync(rows, visible)
+  now += 59_999
+  queue.sync(rows, visible)
+  assert.equal(calls, 1)
+  now += 1
+  queue.sync(rows, visible)
+  assert.equal(calls, 2)
 })

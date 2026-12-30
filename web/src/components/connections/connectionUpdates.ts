@@ -55,6 +55,9 @@ export function createConnectionUpdates<T extends Row>(
     let failed = 0
     const worker = async () => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        // A row whose single toggle is still saving cannot take the group
+        // write; count it failed instead of reporting a save that never ran.
+        if (pending.has(id)) { failed++; continue }
         await write(id, next).catch(() => { failed++ })
       }
     }
