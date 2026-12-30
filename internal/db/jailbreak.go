@@ -2,13 +2,14 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/log"
 )
 
 // JailbreakDoc is the agents.md-style injection document: one system prompt
@@ -411,31 +412,99 @@ func (r *Repo) GetJailbreakDocForModel(modelID string) (*JailbreakDoc, error) {
 
 const jailbreakUsagePrefix = "usage:"
 
+// RecordJailbreakUsage counts one injected request. Counts accumulate per
+// preset in memory and flush as an additive delta at most once per flush
+// interval (plus on shutdown), so a persona hit no longer pays a SELECT +
+// UPSERT on the forwarding path. JailbreakUsage adds the pending deltas to the
+// persisted totals, so the dashboard stays exact before a flush.
 func (r *Repo) RecordJailbreakUsage(presetID string) error {
 	if presetID == "" {
 		return nil
 	}
-	key := jailbreakUsagePrefix + presetID
-	var n int64
-	row := r.db.QueryRowContext(context.Background(), `SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`, jailbreakScope, key)
-	var raw string
-	if err := row.Scan(&raw); err != nil && err != sql.ErrNoRows {
+	now := time.Now()
+	r.jbUsageMu.Lock()
+	defer r.jbUsageMu.Unlock()
+	if r.jbUsage == nil {
+		r.jbUsage = make(map[string]*jailbreakUsageDelta)
+	}
+	d, ok := r.jbUsage[presetID]
+	if !ok {
+		d = &jailbreakUsageDelta{lastFlush: now}
+		r.jbUsage[presetID] = d
+	}
+	d.count++
+	if now.Sub(d.lastFlush) < jailbreakUsageFlushInterval {
+		return nil
+	}
+	return r.flushJailbreakUsageLocked(context.Background(), presetID, d)
+}
+
+func (r *Repo) FlushJailbreakUsage(presetID string) {
+	if presetID == "" {
+		return
+	}
+	r.jbUsageMu.Lock()
+	defer r.jbUsageMu.Unlock()
+	d, ok := r.jbUsage[presetID]
+	if !ok || d.count == 0 {
+		return
+	}
+	if err := r.flushJailbreakUsageLocked(context.Background(), presetID, d); err != nil {
+		log.Warn("jailbreak", "usage flush failed", "preset", presetID, "error", err)
+	}
+}
+
+func (r *Repo) FlushAllJailbreakUsage() {
+	r.jbUsageMu.Lock()
+	defer r.jbUsageMu.Unlock()
+	ctx := context.Background()
+	for presetID, d := range r.jbUsage {
+		if d == nil || d.count == 0 {
+			continue
+		}
+		if err := r.flushJailbreakUsageLocked(ctx, presetID, d); err != nil {
+			log.Warn("jailbreak", "usage flush failed", "preset", presetID, "error", err)
+		}
+	}
+}
+
+// flushJailbreakUsageLocked writes one delta while holding jbUsageMu, which
+// keeps a concurrent JailbreakUsage read from observing the delta in neither
+// the pending map nor the stored total. The delta is retained on failure so a
+// failed flush is retried rather than silently dropped.
+func (r *Repo) flushJailbreakUsageLocked(ctx context.Context, presetID string, d *jailbreakUsageDelta) error {
+	if d == nil || d.count == 0 {
+		return nil
+	}
+	now := time.Now()
+	if err := r.flushJailbreakUsage(ctx, presetID, d.count); err != nil {
+		d.lastFlush = now
 		return err
 	}
-	if raw != "" {
-		_, _ = fmt.Sscanf(strings.TrimSpace(raw), "%d", &n)
-	}
-	n++
-	val := strconv.FormatInt(n, 10)
-	_, err := r.db.ExecContext(context.Background(),
+	d.count = 0
+	d.lastFlush = now
+	return nil
+}
+
+func (r *Repo) flushJailbreakUsage(ctx context.Context, presetID string, delta int64) error {
+	key := jailbreakUsagePrefix + presetID
+	// The addition happens in SQL, atomically across processes and Repos, so
+	// two writers flushing the same preset can never lose an increment.
+	_, err := r.db.ExecContext(ctx,
 		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)
-		 ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
-		jailbreakScope, key, val,
+		 ON CONFLICT(scope, key) DO UPDATE SET value =
+		   CAST(CAST(value AS BIGINT) + CAST(excluded.value AS BIGINT) AS TEXT)`,
+		jailbreakScope, key, strconv.FormatInt(delta, 10),
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("flush jailbreak usage %s: %w", presetID, err)
+	}
+	return nil
 }
 
 func (r *Repo) JailbreakUsage() (map[string]int64, error) {
+	r.jbUsageMu.Lock()
+	defer r.jbUsageMu.Unlock()
 	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
 		jailbreakScope, jailbreakUsagePrefix+"%",
@@ -454,7 +523,15 @@ func (r *Repo) JailbreakUsage() (map[string]int64, error) {
 		n, _ := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		out[id] = n
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for id, d := range r.jbUsage {
+		if d != nil && d.count > 0 {
+			out[id] += d.count
+		}
+	}
+	return out, nil
 }
 
 func (r *Repo) ReorderJailbreakPresets(order []string) error {

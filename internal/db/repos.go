@@ -78,6 +78,12 @@ type Repo struct {
 	// dashboard bookkeeping, so a crash loses at most one interval of counts.
 	keyUsageMu sync.Mutex
 	keyUsage   map[string]*keyUsageDelta
+	// jbUsage batches per-preset injection counts for the same reason: a
+	// persona hit used to pay a SELECT + UPSERT on every forwarded request.
+	// JailbreakUsage merges the pending deltas, so the dashboard sees hits
+	// immediately without waiting for the flush interval.
+	jbUsageMu sync.Mutex
+	jbUsage   map[string]*jailbreakUsageDelta
 	// blockedIPs caches the blocked-IP set in-process. The gate that reads it
 	// runs on every request and the set changes only through BlockIP and
 	// UnblockIP, so reads are served from memory: a write in this process
@@ -94,7 +100,13 @@ type keyUsageDelta struct {
 	lastFlush  time.Time
 }
 
+type jailbreakUsageDelta struct {
+	count     int64
+	lastFlush time.Time
+}
+
 var apiKeyUsageFlushInterval = 5 * time.Second
+var jailbreakUsageFlushInterval = 5 * time.Second
 
 type cachedSettings struct {
 	raw   string
