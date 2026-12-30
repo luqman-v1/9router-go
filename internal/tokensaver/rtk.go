@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -123,38 +124,86 @@ func filterEnabledByID(cfg RTKConfig, id string) bool {
 }
 
 // DeduplicateLines collapses consecutive identical lines into a summary count.
+// It walks the input by index (slicing lines rather than strings.Split, which
+// allocates a slice plus a fresh string per line) and, when no run of three or
+// more matching lines exists, returns the original string without allocating.
 func DeduplicateLines(s string) (string, bool) {
-	lines := strings.Split(s, "\n")
-	if len(lines) < 2 {
+	if strings.IndexByte(s, '\n') < 0 {
 		return s, false
 	}
-	result := make([]string, 0, len(lines))
-	changed := false
-	i := 0
-	for i < len(lines) {
-		current := lines[i]
-		trimmed := strings.TrimSpace(current)
-		j := i + 1
-		for j < len(lines) && (lines[j] == current || (trimmed != "" && strings.TrimSpace(lines[j]) == trimmed)) {
-			j++
-		}
-		count := j - i
-		result = append(result, current)
+
+	// Pass 1: detect whether any run of >=3 consecutive matching lines exists.
+	// Most inputs have none, so this avoids building any output buffer.
+	hasDup := false
+	for pos := 0; pos <= len(s); {
+		end, next := lineBounds(s, pos)
+		cur := s[pos:end]
+		j, count, _ := dedupRun(s, next, 1, cur, strings.TrimSpace(cur))
 		if count >= 3 {
-			result = append(result, fmt.Sprintf("... (repeated %d times)", count-1))
-			changed = true
-			i = j
-		} else if count == 2 {
-			result = append(result, lines[i+1])
-			i = j
-		} else {
-			i++
+			hasDup = true
+			break
 		}
+		pos = j
 	}
-	if !changed {
+	if !hasDup {
 		return s, false
 	}
-	return strings.Join(result, "\n"), true
+
+	// Pass 2: emit the same line sequence as the split-based version using a
+	// single pre-sized builder.
+	var out strings.Builder
+	out.Grow(len(s))
+	wrote := false
+	appendSeg := func(seg string) {
+		if wrote {
+			out.WriteByte('\n')
+		}
+		wrote = true
+		out.WriteString(seg)
+	}
+	for pos := 0; pos <= len(s); {
+		end, next := lineBounds(s, pos)
+		cur := s[pos:end]
+		j, count, second := dedupRun(s, next, 1, cur, strings.TrimSpace(cur))
+		appendSeg(cur)
+		if count >= 3 {
+			appendSeg("... (repeated " + strconv.Itoa(count-1) + " times)")
+		} else if count == 2 {
+			appendSeg(second)
+		}
+		pos = j
+	}
+	return out.String(), true
+}
+
+// lineBounds returns the end index (exclusive) of the line starting at pos and
+// the start index of the following line, mirroring strings.Split(s, "\n").
+func lineBounds(s string, pos int) (end, next int) {
+	if nl := strings.IndexByte(s[pos:], '\n'); nl >= 0 {
+		return pos + nl, pos + nl + 1
+	}
+	return len(s), len(s) + 1
+}
+
+// dedupRun counts consecutive lines starting at j that match cur (exactly, or
+// by trimmed equality when trimmed is non-empty), returning the start of the
+// first non-matching line, the total run length including cur, and the exact
+// text of the second line (used when the run length is 2).
+func dedupRun(s string, j, count int, cur, trimmed string) (endPos, total int, second string) {
+	for j <= len(s) {
+		jend, jnext := lineBounds(s, j)
+		cand := s[j:jend]
+		if cand == cur || (trimmed != "" && strings.TrimSpace(cand) == trimmed) {
+			if count == 1 {
+				second = cand
+			}
+			count++
+			j = jnext
+		} else {
+			break
+		}
+	}
+	return j, count, second
 }
 
 // DetectCategory identifies the command or tool domain of the given text.
