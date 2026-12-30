@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
+  import { SvelteSet } from 'svelte/reactivity'
+  import { createQuotaQueue } from './connectionUpdates'
   import {
     api,
     normalizeLastError,
@@ -44,6 +46,7 @@
     isAuthorizingFreebuff: boolean
     freebuffSessions: Record<string, FreebuffSessionStatusResponse>
     onRefresh: () => void
+    onToggleConnection: (id: string) => Promise<void>
     onAddOAuth: () => void
     onAddKey: () => void
     onFreebuffAuthorize: () => void
@@ -72,6 +75,7 @@
     isAuthorizingFreebuff,
     freebuffSessions,
     onRefresh,
+    onToggleConnection,
     onAddOAuth,
     onAddKey,
     onFreebuffAuthorize,
@@ -170,28 +174,49 @@ let supportsReconnect = $derived(
   }
 
 
-  onMount(() => {
-    const timer = setInterval(() => {
-      currentTime = Date.now()
-    }, 1000)
-    return () => clearInterval(timer)
+  const savingIds = new SvelteSet<string>()
+  const visibleIds = new SvelteSet<string>()
+  let pageVisible = $state(true)
+  let observer: IntersectionObserver | undefined
+  const quotaQueue = createQuotaQueue(async (id, signal) => {
+    const usage = await api.getConnectionUsage(id, false, signal)
+    if (!signal.aborted && usage && !usage.error) connectionQuotas[id] = usage
   })
 
-  // Quotas belong to the connection list, so the card reads them when the list
-  // changes instead of making the page load carry them.
+  function watchRow(node: HTMLElement, id: string) {
+    observer ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const key = (target as HTMLElement).dataset.connectionId!
+        if (isIntersecting && target.isConnected) visibleIds.add(key)
+        else visibleIds.delete(key)
+      }
+    })
+    node.dataset.connectionId = id
+    observer.observe(node)
+    return { destroy() { observer?.unobserve(node); visibleIds.delete(id) } }
+  }
+
+  onMount(() => {
+    const visibility = () => { pageVisible = !document.hidden }
+    visibility()
+    document.addEventListener('visibilitychange', visibility)
+    const timer = setInterval(() => { if (pageVisible) currentTime = Date.now() }, 1000)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibility)
+      observer?.disconnect()
+      quotaQueue.sync([], new Set())
+    }
+  })
+
   $effect(() => {
     const conns = providerConnections
+    const visible = pageVisible ? [...visibleIds].filter(id => !savingIds.has(id)) : []
+    quotaQueue.sync(conns, new Set(visible))
+    const live = new Set(conns.filter(c => c.usageEligible !== false && c.isActive === 1).map(c => c.id))
     untrack(() => {
-      const live = new Set(conns.map((c) => c.id))
       for (const id of Object.keys(connectionQuotas)) {
         if (!live.has(id)) delete connectionQuotas[id]
-      }
-      for (const c of conns) {
-        api.getConnectionUsage(c.id).then((usage) => {
-          if (usage && !usage.error) {
-            connectionQuotas[c.id] = usage
-          }
-        }).catch(() => {})
       }
     })
   })
@@ -538,11 +563,15 @@ let supportsReconnect = $derived(
 
   // Single connection toggling & deleting
   async function toggleConnectionActive(conn: ProviderConnection) {
+    const id = conn.id
+    if (savingIds.has(id)) return
+    savingIds.add(id)
     try {
-      await api.updateConnection(conn.id, { isActive: conn.isActive === 1 ? 0 : 1 })
-      onRefresh()
+      await onToggleConnection(id)
     } catch (err) {
       alert(`Toggle failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      savingIds.delete(id)
     }
   }
 
@@ -920,7 +949,7 @@ let supportsReconnect = $derived(
                the verdict it returns. -->
           {@const connBadge = badgeFor(status, conn.testStatus, lastErr)}
           {#if tabMatches(conn)}
-          <div class="flex min-w-0 items-stretch">
+          <div class="flex min-w-0 items-stretch" use:watchRow={conn.id}>
             <!-- Multi-select checkbox -->
             <div class="flex shrink-0 items-center pl-1 sm:pl-2">
               <input
@@ -1011,6 +1040,8 @@ let supportsReconnect = $derived(
                           <span class="size-1.5 rounded-full bg-red-500"></span>
                           error
                         </span>
+                      {:else if conn.testStatus === 'unknown' && !status}
+                        <span class="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-semibold text-text-muted">unverified</span>
                       {:else}
                         <span
                           class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-green-500/10 text-green-600 dark:text-green-400 px-2 py-0.5 text-[10px]"
@@ -1307,6 +1338,8 @@ let supportsReconnect = $derived(
                       role="switch"
                       aria-label="Toggle connection active"
                       aria-checked={isConnActive}
+                      aria-busy={savingIds.has(conn.id)}
+                      disabled={savingIds.has(conn.id)}
                       onclick={() => toggleConnectionActive(conn)}
                       class="relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isConnActive ? 'bg-brand-500' : 'bg-surface-3'} w-8 h-4"
                     >

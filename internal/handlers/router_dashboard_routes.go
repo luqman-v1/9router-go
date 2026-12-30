@@ -47,6 +47,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/providers", dashH.HandleGetProvidersClient)
 	r.Get("/api/providers/client", dashH.HandleGetProvidersClient)
 	r.Post("/api/connections", dashH.HandleCreateConnection)
+	r.Post("/api/connections/bulk", dashH.HandleBulkCreateConnections)
 	r.Post("/api/providers/validate", dashH.HandleValidateProvider)
 	// The provider registry the dashboard renders its catalog from. Registered here as
 	// well as in dashboard.RegisterRoutes, because that table is mounted by tests

@@ -1,6 +1,6 @@
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
-import { planBulkAdd, saveBulkConnections } from './bulk-add'
+import { planBulkAdd, saveBulkConnections, splitBulkPlan } from './bulk-add'
 
 it('saves 535 entries in six ordered writes with accurate partial results', async () => {
   const plan = planBulkAdd(Array.from({length:535}, (_,i)=>`synthetic-${i}`))
@@ -38,4 +38,12 @@ it('keeps case-insensitive gap filling and provider-specific fields', async () =
     saved=batch; return {results:batch.map(()=>({success:true}))}
   },()=>{})
   assert.equal(saved[1].providerSpecificData.accountId,'b')
+})
+
+it('routes cloudflare-ai lines without an accountId off the bulk endpoint', () => {
+  const plan = planBulkAdd(['main|sk-1|acc123', 'sk-bare', 'named|sk-2'], [], { isCloudflareAi: true })
+  const [bulk, single] = splitBulkPlan(plan, 'cloudflare-ai')
+  assert.deepEqual(bulk.map((e) => e.name), ['main 1'])
+  assert.deepEqual(single.map((e) => e.apiKey), ['sk-bare', 'sk-2'])
+  assert.deepEqual(splitBulkPlan(plan, 'openai'), [plan, []])
 })

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { createConnectionUpdates } from './components/connections/connectionUpdates'
   import { Loader2 } from 'lucide-svelte'
   import {
     api,
@@ -56,6 +57,10 @@
     typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'
   )
   let connections = $state<ProviderConnection[]>([])
+  const connectionUpdates = createConnectionUpdates(
+    () => connections,
+    (id, isActive) => api.updateConnection(id, { isActive }),
+  )
   let providerNodes = $state<ProviderNode[]>([])
   let combos = $state<Combo[]>([])
   let apiKeys = $state<APIKey[]>([])
@@ -178,14 +183,15 @@
       console.error('provider catalog failed to load', err)
     }
     try {
+      const mergeConnections = connectionUpdates.beginRead()
       const [connsRes, nodesRes, combosRes, keysRes, settingsRes] = await Promise.all([
-        api.getConnections().catch(() => []),
+        api.getConnections().catch(() => null),
         api.getProviderNodes().catch(() => []),
         api.getCombos().catch(() => []),
         api.getApiKeys().catch(() => []),
         api.getSettings().catch((): Settings => ({})),
       ])
-      connections = connsRes
+      if (connsRes) connections = mergeConnections(connsRes)
       providerNodes = nodesRes
       combos = combosRes
       apiKeys = keysRes
@@ -310,11 +316,12 @@
       // to keep an already-visible list fresh.
       if (!READS_CONNECTIONS.includes(activeTab)) return
       try {
+        const mergeConnections = connectionUpdates.beginRead()
         const [connsRes, nodesRes] = await Promise.all([
           api.getConnections().catch(() => null),
           api.getProviderNodes().catch(() => null)
         ])
-        if (connsRes) connections = connsRes
+        if (connsRes) connections = mergeConnections(connsRes)
         if (nodesRes) providerNodes = nodesRes
       } catch {
         // silent refresh error
@@ -577,6 +584,8 @@
             {:else if activeTab === 'connections'}
               <ConnectionsView
                 {connections}
+                onToggleConnection={connectionUpdates.toggle}
+                onSetConnectionsActive={connectionUpdates.setMany}
                 {providerNodes}
                 onRefresh={loadData}
                 bind:selectedProviderId

@@ -253,8 +253,16 @@ type preparedSeal struct {
 }
 
 func (r *Repo) prepareSeal(id, data string) (preparedSeal, error) {
+	return r.prepareConnectionSeal(id, data, true)
+}
+
+// A new row has no slots to preserve. Do not read through the pool while a
+// bulk writer holds its transaction, or store plaintext before sealing.
+func (r *Repo) prepareConnectionSeal(id, data string, existing bool) (preparedSeal, error) {
 	out := preparedSeal{data: data}
-	out.sealedPair = r.sealedPairFor(id)
+	if existing {
+		out.sealedPair = r.sealedPairFor(id)
+	}
 	if !r.sealingEnabled() || data == "" {
 		return out, nil
 	}
@@ -280,7 +288,9 @@ func (r *Repo) prepareSeal(id, data string) (preparedSeal, error) {
 					}
 				}
 			}
-			r.mergeExistingSecretSlot(id, payload)
+			if existing {
+				r.mergeExistingSecretSlot(id, payload)
+			}
 		}
 		encoded, err := json.Marshal(payload)
 		if err != nil {
@@ -308,7 +318,9 @@ func (r *Repo) prepareSeal(id, data string) (preparedSeal, error) {
 			}
 		}
 		if len(nestedPayload) > 0 {
-			r.mergeExistingSecretSlot(id, nestedPayload)
+			if existing {
+				r.mergeExistingSecretSlot(id, nestedPayload)
+			}
 			encoded, err := json.Marshal(nestedPayload)
 			if err != nil {
 				return out, fmt.Errorf("prepare seal connection %s/nested: marshal: %w", id, err)

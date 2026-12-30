@@ -95,6 +95,15 @@ export function planBulkAdd(
   return out
 }
 
+// The bulk endpoint requires providerSpecificData.accountId for
+// cloudflare-ai, so bare-key lines keep the single-create path instead of
+// failing per row on the endpoint with the error discarded.
+export function splitBulkPlan(plan: BulkAddEntry[], provider: string): [BulkAddEntry[], BulkAddEntry[]] {
+  if (provider !== 'cloudflare-ai') return [plan, []]
+  const bulk = plan.filter((e) => typeof e.providerSpecificData?.accountId === 'string' && e.providerSpecificData.accountId.trim() !== '')
+  return [bulk, plan.filter((e) => !bulk.includes(e))]
+}
+
 export type ImportResult = { success: number; failed: number; unconfirmed: number; notSent: number }
 
 export async function saveBulkConnections(
