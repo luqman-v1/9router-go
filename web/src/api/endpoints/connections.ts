@@ -7,6 +7,11 @@ const connectionsEndpoints = {
     const conns = await request<ProviderConnection[]>('/api/connections')
     return conns.map(normalizeConnection)
   },
+  createConnections: (connections: CreateConnectionPayload[]) =>
+    request<{ results: { success: boolean; id?: string; error?: string }[] }>('/api/connections/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ connections }),
+    }),
   createConnection: (payload: CreateConnectionPayload) =>
     request<{ success: boolean; id: string }>('/api/connections', {
       method: 'POST',
