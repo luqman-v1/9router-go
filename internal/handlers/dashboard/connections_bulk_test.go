@@ -204,13 +204,17 @@ func TestBulkCreateConnectionsRegisteredProviders(t *testing.T) {
 		}
 	}
 	sort.Strings(ids)
+	// Independent oracle: restated registry criteria plus the explicit set
+	// of providers whose add form needs more than a name and a key. Deriving
+	// want from the endpoint's own valid() would auto-accept a provider
+	// whose metadata stops signalling that extra data.
+	refused := map[string]bool{"cloudflare-ai": true, "bedrock": true, "bedrock-xai": true, "azure": true, "opendesign": true, "ollama-local": true, "mistral": true, "xiaomi-tokenplan": true, "muse": true, "xiaomi-mimo": true, "selfhosted-embedding": true}
 	for i, id := range ids {
 		entries = append(entries, fmt.Sprintf(`{"provider":%q,"name":"Name","apiKey":"synthetic-key-%d"}`, id, i))
-		ok := (bulkConnection{Provider: id, Name: "n", APIKey: "k"}).valid()
-		want = append(want, ok)
-		if refused := map[string]bool{"cloudflare-ai": true, "bedrock": true, "bedrock-xai": true, "azure": true, "opendesign": true, "ollama-local": true, "xiaomi-tokenplan": true, "muse": true, "xiaomi-mimo": true, "selfhosted-embedding": true}; refused[id] && ok {
-			t.Errorf("%s needs more than a name and key", id)
-		}
+		meta := providers.ProviderRegistry[id]
+		want = append(want, !refused[id] && meta.Category != providers.CategoryWebCookie &&
+			!meta.Hidden && !meta.NoAuth && len(meta.AuthModes) == 0 && len(meta.Regions) == 0 &&
+			meta.CredentialForm == "" && meta.APIKeyOptionalWith == "")
 	}
 	// Specialized forms are refused when their extra data is missing.
 	entries = append(entries, `{"provider":"cloudflare-ai","name":"CF","apiKey":"synthetic-cf"}`,
