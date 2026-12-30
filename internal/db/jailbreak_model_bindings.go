@@ -107,79 +107,94 @@ func (r *Repo) ListJailbreakModels() (map[string]bool, error) {
 }
 
 func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, error) {
+	return r.ListJailbreakModelConfigsContext(context.Background())
+}
+
+// ListJailbreakModelConfigsContext lists stored model bindings. It is a pure
+// read: bindings pointing at missing presets are omitted from the view but
+// never deleted here, because a GET handler must not mutate stored state.
+func (r *Repo) ListJailbreakModelConfigsContext(ctx context.Context) (map[string]JailbreakModelConfig, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	validPresets := map[string]bool{}
-	pRows, pErr := r.db.QueryContext(
-		context.Background(),
-		`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
-		jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
-	)
-	if pErr == nil {
+	if err := func() error {
+		pRows, err := r.db.QueryContext(
+			ctx,
+			`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
+			jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
+		)
+		if err != nil {
+			// Without the preset list the orphan filter has no trustworthy
+			// valid set; failing is safer than treating every binding as
+			// orphaned.
+			return fmt.Errorf("list jailbreak presets: %w", err)
+		}
 		defer func() { _ = pRows.Close() }()
 		for pRows.Next() {
 			var pk string
-			if pRows.Scan(&pk) == nil {
-				if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
-					validPresets["default"] = true
-				} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
-					validPresets[pk[len(jailbreakDocPrefix):]] = true
-				}
+			if err := pRows.Scan(&pk); err != nil {
+				return fmt.Errorf("scan jailbreak preset: %w", err)
+			}
+			if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
+				validPresets["default"] = true
+			} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
+				validPresets[pk[len(jailbreakDocPrefix):]] = true
 			}
 		}
-		// The default document is an implicit preset target: bindings in the
-		// "Default document" pool resolve through it even when no row was saved
-		// yet. Omitting it from the valid set made the orphan cleanup delete
-		// every such binding as soon as any other preset existed. Add it past
-		// the empty check so a library with no presets at all keeps its
-		// pre-existing no-cleanup behaviour.
-		if len(validPresets) > 0 {
-			validPresets["default"] = true
-		}
-		// A partial read here would silently drop presets from the valid set,
-		// which unbinds every model armed to them. Fail instead.
 		if err := pRows.Err(); err != nil {
-			return nil, fmt.Errorf("list jailbreak presets: %w", err)
+			return fmt.Errorf("list jailbreak presets: %w", err)
 		}
-	}
-
-	rows, err := r.db.QueryContext(
-		context.Background(),
-		`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
-		jailbreakScope, jailbreakModelPrefix+"%",
-	)
-	if err != nil {
+		return nil
+	}(); err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	// The default document is an implicit preset target: bindings in the
+	// "Default document" pool resolve through it even when no row was saved
+	// yet. Omitting it from the valid set made the orphan filter hide every
+	// such binding as soon as any other preset existed. Add it past the empty
+	// check so a library with no presets at all keeps its pre-existing
+	// no-cleanup behaviour.
+	if len(validPresets) > 0 {
+		validPresets["default"] = true
+	}
+
 	out := map[string]JailbreakModelConfig{}
-	var orphaned []string
-	for rows.Next() {
-		var k, raw string
-		if err := rows.Scan(&k, &raw); err != nil {
-			continue
+	if err := func() error {
+		rows, err := r.db.QueryContext(
+			ctx,
+			`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
+			jailbreakScope, jailbreakModelPrefix+"%",
+		)
+		if err != nil {
+			return err
 		}
-		var cfg JailbreakModelConfig
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-			continue // malformed row means off
-		}
-		if cfg.Enabled {
-			if cfg.PresetID == "" {
-				cfg.PresetID = "default"
-			}
-			if len(validPresets) > 0 && !validPresets[cfg.PresetID] {
-				orphaned = append(orphaned, k)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var k, raw string
+			if err := rows.Scan(&k, &raw); err != nil {
 				continue
 			}
+			var cfg JailbreakModelConfig
+			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+				continue // malformed row means off
+			}
+			if cfg.Enabled {
+				if cfg.PresetID == "" {
+					cfg.PresetID = "default"
+				}
+				if len(validPresets) > 0 && !validPresets[cfg.PresetID] {
+					continue // orphaned binding: omit, do not mutate on read
+				}
+			}
+			// A binding is listed whether it is on or off: turning one off is a
+			// temporary state the operator toggles back, so it must stay visible.
+			// Only the delete button removes a row.
+			out[k[len(jailbreakModelPrefix):]] = cfg
 		}
-		// A binding is listed whether it is on or off: turning one off is a
-		// temporary state the operator toggles back, so it must stay visible.
-		// Only the delete button removes a row.
-		out[k[len(jailbreakModelPrefix):]] = cfg
+		return rows.Err()
+	}(); err != nil {
+		return nil, err
 	}
-	for _, k := range orphaned {
-		_, _ = r.db.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, k)
-	}
-	if len(orphaned) > 0 {
-		r.invalidateJailbreakRuleset()
-	}
-	return out, rows.Err()
+	return out, nil
 }
