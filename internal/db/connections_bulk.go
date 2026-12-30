@@ -9,6 +9,8 @@ import (
 
 // ConnectionImport keeps the duplicate snapshot and its inserts in the same
 // transaction. Only successfully committed rows may be reported as created.
+// fn must write only through the ConnectionImport: pool-based writes would
+// run outside (and on SQLite block against) the import transaction.
 type ConnectionImport struct {
 	repo  *Repo
 	conn  *sql.Conn
@@ -56,6 +58,8 @@ func (r *Repo) WithConnectionImport(ctx context.Context, fn func(*ConnectionImpo
 
 // Existing reads sealed slots with their rows, never through a second pool
 // connection. The provider index also covers aliases supplied by the caller.
+// visit must be a pure collector: rows are still open on the pinned
+// connection, so it must not issue database calls of its own.
 func (b *ConnectionImport) Existing(ctx context.Context, providers []string, visit func(provider, authType, name string, priority int, data map[string]any)) error {
 	if len(providers) == 0 {
 		return nil
