@@ -482,10 +482,6 @@ func isCustomNodeEntry(modelEntry string, prefixToNode map[string]string) bool {
 	return false
 }
 
-func modelEntryCaps(modelEntry string) providers.Capabilities {
-	return modelEntryCapsMapped(modelEntry, nil)
-}
-
 func modelEntryCapsMapped(modelEntry string, prefixToNode map[string]string) providers.Capabilities {
 	_, model := splitProviderModel(modelEntry)
 	return providers.GetCapabilitiesForModel(entryProviderID(modelEntry, prefixToNode), model)
