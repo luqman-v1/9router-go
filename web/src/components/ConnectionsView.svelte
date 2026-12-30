@@ -6,6 +6,8 @@
     connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
     onRefresh: () => void
+    onToggleConnection: (id: string) => Promise<void>
+    onSetConnectionsActive: (ids: string[], active: boolean) => Promise<number>
   }
 
   let props: Props = $props()

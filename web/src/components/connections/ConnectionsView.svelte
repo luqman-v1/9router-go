@@ -9,6 +9,8 @@
     connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
     onRefresh: () => void
+    onToggleConnection: (id: string) => Promise<void>
+    onSetConnectionsActive: (ids: string[], active: boolean) => Promise<number>
     selectedProviderId?: string | null
     onSelectProvider?: (id: string) => void
     onBackToOverview?: () => void
@@ -20,6 +22,8 @@
     connections = [],
     providerNodes = [],
     onRefresh,
+    onToggleConnection,
+    onSetConnectionsActive,
     onImport = () => {},
     selectedProviderId = $bindable(null),
     onSelectProvider,
@@ -35,11 +39,9 @@
   }
 
   async function handleToggleAll(providerId: string, newActive: boolean) {
-    const conns = connections.filter((c) => c.provider === providerId)
-    await Promise.allSettled(
-      conns.map((c) => api.updateConnection(c.id, { isActive: newActive ? 1 : 0 }))
-    )
-    onRefresh()
+    const ids = connections.filter((c) => c.provider === providerId).map((c) => c.id)
+    const failed = await onSetConnectionsActive(ids, newActive)
+    if (failed) alert(`${failed} connection(s) could not be updated.`)
   }
 
   async function handleCreateNode(data: {
@@ -92,6 +94,8 @@
       onBackToOverview?.()
     }}
     {onRefresh}
+    {onToggleConnection}
+    {onSetConnectionsActive}
     {onSelectProvider}
   />
 {:else}
