@@ -142,13 +142,13 @@ func renameCustomModels(tx *sql.Tx, oldID, newID string) ([]renamedCustomModel, 
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	type row struct{ key, value string }
 	var inserts, deletes []row
 	var moved []renamedCustomModel
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
 		alias, rest, ok := splitCustomModelKey(key)
@@ -173,11 +173,8 @@ func renameCustomModels(tx *sql.Tx, oldID, newID string) ([]renamedCustomModel, 
 		inserts = append(inserts, row{key: newKey, value: rewritten})
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
-
 	for _, d := range deletes {
 		if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'customModels' AND key = ?`, d.key); err != nil {
 			return nil, err
@@ -258,12 +255,12 @@ func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	type row struct{ key, value string }
 	var inserts, deletes []row
 	for rows.Next() {
 		var key, raw string
 		if err := rows.Scan(&key, &raw); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		rewritten, ok := replaceModelPrefix(parseJSONString(raw), oldID, newID)
@@ -272,7 +269,6 @@ func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
 		}
 		value, err := json.Marshal(rewritten)
 		if err != nil {
-			_ = rows.Close()
 			return err
 		}
 		if key == oldID {
@@ -283,11 +279,8 @@ func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
 		inserts = append(inserts, row{key: key, value: string(value)})
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return err
 	}
-	rows.Close()
-
 	for _, d := range deletes {
 		if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'modelAliases' AND key = ?`, d.key); err != nil {
 			return err
@@ -326,12 +319,12 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string, moved []renamedCustomMo
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	type update struct{ id, models string }
 	var updates []update
 	for rows.Next() {
 		var id, models string
 		if err := rows.Scan(&id, &models); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		rewritten := models
@@ -347,10 +340,8 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string, moved []renamedCustomMo
 		}
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return err
 	}
-	rows.Close()
 
 	for _, u := range updates {
 		if _, err := tx.Exec(`UPDATE combos SET models = ? WHERE id = ?`, u.models, u.id); err != nil {
