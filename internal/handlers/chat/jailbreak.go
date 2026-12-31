@@ -12,6 +12,27 @@ import (
 
 type requestJailbreakKey struct{}
 
+type jailbreakAppliedKey struct{}
+
+// withJailbreakApplied marks a request body whose jailbreak prompt has already
+// been injected. A downstream helper that would otherwise inject again (the
+// fusion judge hands its body to handleSingleModel) checks this marker, so one
+// forwarded request carries the prompt and counts one usage at most once.
+func withJailbreakApplied(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, jailbreakAppliedKey{}, true)
+}
+
+func jailbreakApplied(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	applied, _ := ctx.Value(jailbreakAppliedKey{}).(bool)
+	return applied
+}
+
 type requestJailbreakHolder struct {
 	mu  sync.Mutex
 	doc map[string]*db.JailbreakDoc
