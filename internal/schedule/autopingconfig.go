@@ -3,6 +3,7 @@ package schedule
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Auto-ping settings persistence (the shape upstream reads at
@@ -32,6 +33,7 @@ func SettingsKey(provider string) string { return provider + "AutoPing" }
 type Config struct {
 	Connections map[string]bool
 	Schedules   map[string]*Schedule
+	Model       string
 }
 
 // ErrBadShape reports a payload whose fields are not the ones this key holds.
@@ -52,9 +54,12 @@ func ParseConfig(value any) Config {
 		return out
 	}
 	conns, hasConnections := obj["connections"].(map[string]any)
-	if !hasConnections && !hasKey(obj, "connections") && !hasKey(obj, "schedules") {
+	if !hasConnections && !hasKey(obj, "connections") && !hasKey(obj, "schedules") && !hasKey(obj, "model") {
 		// Flat form: every entry is a connection switch.
 		conns = obj
+	}
+	if model, ok := obj["model"].(string); ok {
+		out.Model = strings.TrimSpace(model)
 	}
 	for id, raw := range conns {
 		if on, ok := raw.(bool); ok && id != "" {
@@ -111,7 +116,7 @@ func MergeConfig(stored, payload any) (map[string]any, error) {
 	// bare {connectionId: boolean} map with no wrapper. A client that mixes
 	// the two — a flat switch spread next to a nested schedules map — is read
 	// as both, because a top-level boolean is a connection switch either way.
-	flat := !hasKey(obj, "connections") && !hasKey(obj, "schedules")
+	flat := !hasKey(obj, "connections") && !hasKey(obj, "schedules") && !hasKey(obj, "model")
 
 	if flat {
 		if err := applyConnections(&merged, obj); err != nil {
@@ -137,6 +142,18 @@ func MergeConfig(stored, payload any) (map[string]any, error) {
 	if stray := straySwitches(obj); len(stray) > 0 {
 		if err := applyConnections(&merged, stray); err != nil {
 			return nil, err
+		}
+	}
+
+	if raw, present := obj["model"]; present {
+		if raw == nil {
+			merged.Model = ""
+		} else {
+			model, ok := raw.(string)
+			if !ok {
+				return nil, fmt.Errorf("model must be a string")
+			}
+			merged.Model = strings.TrimSpace(model)
 		}
 	}
 
@@ -186,7 +203,7 @@ func applyConnections(merged *Config, conns map[string]any) error {
 func straySwitches(obj map[string]any) map[string]any {
 	out := map[string]any{}
 	for id, value := range obj {
-		if id == "connections" || id == "schedules" {
+		if id == "connections" || id == "schedules" || id == "model" {
 			continue
 		}
 		if _, isBool := value.(bool); isBool {
@@ -211,5 +228,9 @@ func (c Config) toMap() map[string]any {
 			"slotsPerDay": s.SlotsPerDay,
 		}
 	}
-	return map[string]any{"connections": connections, "schedules": schedules}
+	out := map[string]any{"connections": connections, "schedules": schedules}
+	if model := strings.TrimSpace(c.Model); model != "" {
+		out["model"] = model
+	}
+	return out
 }

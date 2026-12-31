@@ -111,3 +111,15 @@ func TestCommandCodeGoatIsPingable(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexPingModelDefaultAndOverride(t *testing.T) {
+	if got := PingModel("codex"); got != "gpt-6-luna" {
+		t.Fatalf("PingModel(codex) = %q, want %q", got, "gpt-6-luna")
+	}
+	if got := PingModelForConfig("codex", Config{}); got != "gpt-6-luna" {
+		t.Errorf("PingModelForConfig(empty) = %q, want %q", got, "gpt-6-luna")
+	}
+	if got := PingModelForConfig("codex", Config{Model: "  custom-ping-model  "}); got != "custom-ping-model" {
+		t.Errorf("PingModelForConfig(override) = %q, want %q", got, "custom-ping-model")
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/handlers/chat"
@@ -31,7 +32,7 @@ import (
 //	for the Codex 5h reset window.
 const (
 	ClaudePingModel = "claude-haiku-4-5-20251001"
-	CodexPingModel  = "gpt-5.6-terra"
+	CodexPingModel  = "gpt-6-luna"
 	// CommandCodeGoatPingModel is the cheapest model the Command Code Provider
 	// API serves on its OpenAI lane. The ping only needs one token; a model on
 	// /chat/completions keeps the request on the lane the plain body below is
@@ -136,7 +137,20 @@ const PingTimeout = 30 * time.Second
 // rest of the grace window. Upstream instead persists the slot key on the
 // connection and re-reads it, which survives a restart. Add the persisted
 // slot key when a restart-during-grace-window ping must not repeat.
+// PingModelForConfig returns the configured model override when set, or the
+// provider's default lightweight model.
+func PingModelForConfig(provider string, cfg Config) string {
+	if model := strings.TrimSpace(cfg.Model); model != "" {
+		return model
+	}
+	return PingModel(provider)
+}
+
 func PingConnection(ctx context.Context, chatH *chat.ChatHandler, provider, connectionID string) error {
+	return PingConnectionWithModel(ctx, chatH, provider, connectionID, "")
+}
+
+func PingConnectionWithModel(ctx context.Context, chatH *chat.ChatHandler, provider, connectionID, modelOverride string) error {
 	if chatH == nil {
 		return fmt.Errorf("no chat handler")
 	}
@@ -147,7 +161,10 @@ func PingConnection(ctx context.Context, chatH *chat.ChatHandler, provider, conn
 	ctx, cancel := context.WithTimeout(ctx, PingTimeout)
 	defer cancel()
 
-	model := PingModel(provider)
+	model := strings.TrimSpace(modelOverride)
+	if model == "" {
+		model = PingModel(provider)
+	}
 	body, err := buildPingBody(provider, model)
 	if err != nil {
 		return fmt.Errorf("build ping body: %w", err)
@@ -191,8 +208,16 @@ func ConfigSourceFromSettings(read SettingsReader) ConfigSource {
 
 // PingFuncFromChat builds the scheduler's PingFunc from the chat handler.
 func PingFuncFromChat(chatH *chat.ChatHandler) PingFunc {
+	return PingFuncFromChatWithSource(chatH, nil)
+}
+
+func PingFuncFromChatWithSource(chatH *chat.ChatHandler, source ConfigSource) PingFunc {
 	return func(ctx context.Context, provider, connectionID string) error {
-		err := PingConnection(ctx, chatH, provider, connectionID)
+		var modelOverride string
+		if source != nil {
+			modelOverride = source(provider).Model
+		}
+		err := PingConnectionWithModel(ctx, chatH, provider, connectionID, modelOverride)
 		if err != nil {
 			LogPingFailure(provider, connectionID, err)
 		}

@@ -275,11 +275,12 @@ func startAutoPingScheduler(ctx context.Context, repo *db.Repo, chatH *chat.Chat
 	if repo == nil || chatH == nil {
 		return
 	}
+	source := schedule.ConfigSourceFromSettings(func() (map[string]any, error) {
+		return repo.GetSettingsRaw()
+	})
 	sched := schedule.NewScheduler(
-		schedule.ConfigSourceFromSettings(func() (map[string]any, error) {
-			return repo.GetSettingsRaw()
-		}),
-		schedule.PingFuncFromChat(chatH),
+		source,
+		schedule.PingFuncFromChatWithSource(chatH, source),
 	)
 	// Opt-in reactive auto-ping ("On reset"): the scheduler decides when a
 	// connection is due from the quota window it observes; the adapter reads

@@ -96,6 +96,38 @@ func TestMergeConfigNormalizesAndReplaces(t *testing.T) {
 	}
 }
 
+func TestMergeConfigModelOverride(t *testing.T) {
+	merged, err := MergeConfig(nil, map[string]any{"model": "  gpt-6-mini  "})
+	if err != nil {
+		t.Fatalf("MergeConfig(model) = %v", err)
+	}
+	if got := ParseConfig(merged).Model; got != "gpt-6-mini" {
+		t.Fatalf("Model = %q, want %q", got, "gpt-6-mini")
+	}
+
+	merged, err = MergeConfig(merged, map[string]any{
+		"connections": map[string]any{"conn-a": true},
+	})
+	if err != nil {
+		t.Fatalf("MergeConfig(connections) = %v", err)
+	}
+	if got := ParseConfig(merged).Model; got != "gpt-6-mini" {
+		t.Fatalf("Model was dropped on connections-only write: %q", got)
+	}
+
+	if _, err := MergeConfig(merged, map[string]any{"model": 123}); err == nil {
+		t.Error("expected error for non-string model")
+	}
+
+	cleared, err := MergeConfig(merged, map[string]any{"model": ""})
+	if err != nil {
+		t.Fatalf("MergeConfig(clear) = %v", err)
+	}
+	if _, present := cleared["model"]; present {
+		t.Errorf("expected empty model to be omitted from persisted map, got %v", cleared["model"])
+	}
+}
+
 // TestMergeConfigRejectsBadShapes covers the payloads the settings route must
 // refuse rather than repair: a non-object, a non-boolean connection, a
 // schedule that is not an object.
