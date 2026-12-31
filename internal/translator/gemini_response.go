@@ -9,6 +9,11 @@ import (
 
 // TranslateGeminiResponseToOpenAI converts a non-stream Gemini response to OpenAI format.
 func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, error) {
+	return TranslateGeminiResponseToOpenAIWithSession(geminiBody, "", "")
+}
+
+// TranslateGeminiResponseToOpenAIWithSession converts a non-stream Gemini response and scopes thought signatures.
+func TranslateGeminiResponseToOpenAIWithSession(geminiBody []byte, sessionID, model string, apiKeyID ...string) ([]byte, *OpenAIUsage, error) {
 	var geminiResp GeminiResponse
 	if err := json.Unmarshal(geminiBody, &geminiResp); err != nil {
 		return nil, nil, fmt.Errorf("parse Gemini response: %w", err)
@@ -75,13 +80,14 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 				}
 				fnName := UncloakToolName(part.FunctionCall.Name, nil)
 				id := geminiToolCallID(part.FunctionCall.ID, fnName, len(toolCalls))
-				StoreGeminiToolCallName(id, fnName, "")
+				StoreGeminiToolCallName(id, fnName, sessionID)
 				sig := part.ThoughtSignature
 				if sig == "" {
 					sig = lastSig
 				}
 				if sig != "" {
-					id += "__ts__" + sig
+					// Persist server-side: real Gemini signatures exceed 1000+ chars and violate client ID length caps.
+					StoreGeminiThoughtSignature(id, sig, sessionID, model, apiKeyID...)
 				}
 				toolCalls = append(toolCalls, OpenAIToolCall{
 					ID:   id,
@@ -257,22 +263,18 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 					// direction with nothing else to pair the result by. The index
 					// in the generated form keeps parallel calls distinct —
 					// UnixNano alone does not, it does not tick within a chunk.
-					StoreGeminiToolCallName(id, fnName, state.MessageId)
+					StoreGeminiToolCallName(id, fnName, state.SessionID)
 					sig := part.ThoughtSignature
 					if sig == "" {
 						sig = state.LastThoughtSignature
 					}
 					if sig != "" {
-						// Keyed by the conversation, not by this response's id:
-						// the response id changes on every turn, so it could
-						// never be looked up on the next one, and the lookup
-						// fell back to a global key another conversation shares.
-						storeSession := state.SessionID
-						if storeSession == "" {
-							storeSession = state.MessageId
+						// Persist server-side; leave session empty when absent so StoreGeminiThoughtSignature scopes by APIKeyId.
+						sigModel := state.SignatureModel
+						if sigModel == "" {
+							sigModel = state.Model
 						}
-						StoreGeminiThoughtSignature(id, sig, storeSession, state.Model, state.APIKeyId)
-						id += "__ts__" + sig
+						StoreGeminiThoughtSignature(id, sig, state.SessionID, sigModel, state.APIKeyId)
 					}
 					delta["tool_calls"] = []map[string]any{
 						{

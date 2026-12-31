@@ -208,7 +208,7 @@ func zedPipeStream(w http.ResponseWriter, req *Request, wire ZedWireModel, upstr
 	case "anthropic":
 		return handleClaudeMessagesStream(w, req, framed)
 	case "google":
-		return zedGeminiStream(w, req, framed)
+		return zedGeminiStream(w, req, wire.Model, framed)
 	default:
 		return handleCodexStream(w, req, framed)
 	}
@@ -245,9 +245,9 @@ func zedWriteWhole(w http.ResponseWriter, req *Request, wire ZedWireModel, data 
 	if wire.Provider == "google" {
 		if proxy.LooksLikeSSE(data) {
 			// A streamed Gemini body: fold the events into one document.
-			return zedGeminiWhole(w, req, zedAggregateGeminiSSE(data))
+			return zedGeminiWhole(w, req, wire.Model, zedAggregateGeminiSSE(data))
 		}
-		return zedGeminiWhole(w, req, data)
+		return zedGeminiWhole(w, req, wire.Model, data)
 	}
 	if proxy.LooksLikeSSE(data) {
 		return handleCodexStream(w, req, bytes.NewReader(data))

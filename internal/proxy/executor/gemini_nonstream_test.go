@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/proxy"
+	"9router/proxy/internal/translator"
 )
 
 type recordedWriter struct {
@@ -217,5 +218,39 @@ func TestGeminiNonStream_KeepsToolCalls(t *testing.T) {
 	}
 	if got.Choices[0].FinishReason != "tool_calls" {
 		t.Errorf("finish_reason = %q, want tool_calls", got.Choices[0].FinishReason)
+	}
+}
+
+func TestGeminiThoughtSigScopeAndComboAlias(t *testing.T) {
+	translator.ClearGeminiThoughtSignatures()
+	sig := strings.Repeat("S", 1900)
+	respJSON := `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"lookup","args":{}},"thoughtSignature":"` + sig + `"}]},"finishReason":"STOP"}]}`
+	comboCtx := translator.WithRequestedModel(context.Background(), "claude-combo")
+	assertReplay := func(label, sessionID, apiKeyID string) {
+		t.Helper()
+		req := `{"model":"gemini-3.8-flash","messages":[{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}]}`
+		out, err := translator.TranslateOpenAIToGeminiWithSession([]byte(req), sessionID, apiKeyID)
+		if err != nil || !strings.Contains(string(out), sig) {
+			t.Errorf("%s replay missed stored sig (err=%v)", label, err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	if err := geminiStream(rec, strings.NewReader("data: "+respJSON+"\n\n"), comboCtx, &Request{SessionID: "sess-s"}, "gemini-3.8-flash"); err != nil {
+		t.Fatalf("geminiStream(combo): %v", err)
+	}
+	if strings.Contains(rec.Body.String(), "__ts__") || !strings.Contains(rec.Body.String(), `"model":"gemini"`) {
+		t.Errorf("unexpected stream output: %s", rec.Body.String())
+	}
+	assertReplay("stream-combo", "sess-s", "")
+	if err := geminiNonStreamWithRequest(comboCtx, httptest.NewRecorder(), strings.NewReader(respJSON), &Request{SessionID: "sess-ns", APIKeyID: "key-ns", ModelName: "gemini-3.8-flash"}, ""); err != nil {
+		t.Fatalf("geminiNonStreamWithRequest: %v", err)
+	}
+	assertReplay("nonstream-scoped", "sess-ns", "key-ns")
+	if err := zedGeminiWhole(httptest.NewRecorder(), &Request{Ctx: comboCtx, APIKeyID: "key-zed"}, "gemini-3.8-flash", []byte(respJSON)); err != nil {
+		t.Fatalf("zedGeminiWhole: %v", err)
+	}
+	assertReplay("zed-whole", "", "key-zed")
+	if err := geminiStream(httptest.NewRecorder(), strings.NewReader("data: "+respJSON+"\n\n"), context.Background(), nil); err != nil {
+		t.Fatalf("geminiStream(nil req): %v", err)
 	}
 }

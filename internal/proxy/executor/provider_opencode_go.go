@@ -403,9 +403,9 @@ func forwardOpencodeGoGemini(w http.ResponseWriter, req *Request, cleanModel, se
 	}
 
 	if req.IsStream {
-		return geminiStream(w, resp.Body, ctx, req)
+		return geminiStream(w, resp.Body, ctx, req, cleanModel)
 	}
-	return geminiNonStream(ctx, w, resp.Body)
+	return geminiNonStreamWithRequest(ctx, w, resp.Body, req, cleanModel)
 }
 
 func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
