@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
 )
+
+const antigravityProjectMaxResponse = 4 << 20 // 4MB: onboarding RPC JSON
 
 // vars (not consts) so tests can point them at a local server.
 // Discovery/onboarding RPCs stay on PROD: the daily host rejects these calls
@@ -196,7 +199,10 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, antigravityProjectMaxResponse+1))
+	if err == nil && len(body) > antigravityProjectMaxResponse {
+		err = fmt.Errorf("loadCodeAssist response exceeded %d bytes", antigravityProjectMaxResponse)
+	}
 	if err != nil {
 		log.Warn("antigravity", "loadCodeAssist read failed — trying onboarding", "error", err)
 		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
@@ -295,9 +301,13 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 			continue
 		}
 
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, antigravityProjectMaxResponse+1))
 		resp.Body.Close()
 		cancelAttempt()
+		if err == nil && len(body) > antigravityProjectMaxResponse {
+			log.Warn("antigravity", "onboarding response exceeded size limit", "bytes", len(body))
+			err = fmt.Errorf("onboarding response exceeded %d bytes", antigravityProjectMaxResponse)
+		}
 		if err != nil {
 			log.Error("antigravity", "onboardUser read failed", "error", err)
 			if !probeBackoffWait(ctx, attempt) {
