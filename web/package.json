@@ -17,7 +17,7 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "lucide-react": "^1.94.0",
-    "marked": "^18.0.14",
+    "marked": "^18.4.4",
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
@@ -37,7 +37,7 @@
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.3",
-    "typescript": "~6.0.2",
+    "typescript": "~7.1.2",
     "vite": "^8.4.6"
   }
 }
