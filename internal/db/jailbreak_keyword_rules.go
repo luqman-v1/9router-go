@@ -41,7 +41,7 @@ func (rule jailbreakKeywordRule) matches(id string) bool {
 	}
 	switch rule.mode {
 	case JailbreakKeywordPartial:
-		return containsJailbreakPartial(id, rule.matchText)
+		return strings.Contains(strings.ToLower(id), rule.matchText)
 	case JailbreakKeywordRegex:
 		return rule.re != nil && rule.re.MatchString(id)
 	default:
@@ -49,96 +49,36 @@ func (rule jailbreakKeywordRule) matches(id string) bool {
 	}
 }
 
-func containsJailbreakPartial(id, lowerNeedle string) bool {
-	if lowerNeedle == "" || len(id) < len(lowerNeedle) {
-		return false
-	}
-	if isJailbreakASCII(id) && isJailbreakASCII(lowerNeedle) {
-		for i := 0; i <= len(id)-len(lowerNeedle); i++ {
-			ok := true
-			for j := 0; j < len(lowerNeedle); j++ {
-				if jailbreakLowerASCII(id[i+j]) != lowerNeedle[j] {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				return true
-			}
-		}
-		return false
-	}
-	return strings.Contains(strings.ToLower(id), lowerNeedle)
-}
-
-// jailbreakWordMatch compares model ids with their punctuation and version
-// spelling ignored across token boundaries. Synced presets derive keywords
-// from file names while model catalogues spell the same version differently:
-// "deepseekv4.1" or "deepseekv4-1-flash-1214" in a file name versus
-// "deepseek/deepseek-v4.1-flash-1214-free" in a model id. Matching whole
-// delimiter-separated tokens keeps "deepseek" from hitting "deepseekia" while
-// still allowing those punctuation-only differences to resolve.
+// jailbreakWordMatch compares model ids with punctuation and version spelling
+// ignored across token boundaries ("deepseekv4.1" matches
+// "deepseek/deepseek-v4.1"), while keeping whole-token boundaries so
+// "deepseek" does not hit "deepseekia".
 func jailbreakWordMatch(id, kw string) bool {
 	if id == "" || kw == "" {
 		return false
 	}
-	compact := compactJailbreakText(strings.ToLower(kw))
-	return jailbreakWordMatchCompact(id, compact)
+	return jailbreakWordMatchCompact(id, compactJailbreakText(strings.ToLower(kw)))
 }
 
 func jailbreakWordMatchCompact(id, compactKeyword string) bool {
-	if id == "" || compactKeyword == "" || len(id) < len(compactKeyword) {
+	lower := strings.ToLower(id)
+	if compactKeyword == "" {
 		return false
 	}
-	if !isJailbreakASCII(id) || !isJailbreakASCII(compactKeyword) {
-		return jailbreakWordMatchSlow(id, compactKeyword)
-	}
-	for start := 0; start < len(id); start++ {
-		if isJailbreakDelimiter(id[start]) {
-			continue
+	for start := 0; start < len(lower); {
+		for start < len(lower) && isJailbreakDelimiter(lower[start]) {
+			start++
 		}
-		if start > 0 && !isJailbreakDelimiter(id[start-1]) {
-			continue // only token boundaries can begin a match
+		if start >= len(lower) {
+			break
 		}
-		matched := 0
-		p := start
-		for p < len(id) && matched < len(compactKeyword) {
-			if isJailbreakDelimiter(id[p]) {
-				p++
-				continue
-			}
-			if jailbreakLowerASCII(id[p]) != compactKeyword[matched] {
-				matched = -1
-				break
-			}
-			matched++
-			p++
-		}
-		if matched == len(compactKeyword) && (p == len(id) || isJailbreakDelimiter(id[p])) {
-			return true
-		}
-	}
-	return false
-}
-
-func jailbreakWordMatchSlow(id, compactKeyword string) bool {
-	lower := strings.ToLower(id)
-	for start := 0; start < len(lower); start++ {
-		if isJailbreakDelimiter(lower[start]) {
-			continue
-		}
-		if start > 0 && !isJailbreakDelimiter(lower[start-1]) {
-			continue
-		}
-		matched := 0
-		p := start
+		matched, p := 0, start
 		for p < len(lower) && matched < len(compactKeyword) {
 			if isJailbreakDelimiter(lower[p]) {
 				p++
 				continue
 			}
 			if lower[p] != compactKeyword[matched] {
-				matched = -1
 				break
 			}
 			matched++
@@ -147,38 +87,20 @@ func jailbreakWordMatchSlow(id, compactKeyword string) bool {
 		if matched == len(compactKeyword) && (p == len(lower) || isJailbreakDelimiter(lower[p])) {
 			return true
 		}
+		for start < len(lower) && !isJailbreakDelimiter(lower[start]) {
+			start++
+		}
 	}
 	return false
 }
 
 func compactJailbreakText(s string) string {
-	if !strings.ContainsAny(s, jailbreakDelimiters) {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if !isJailbreakDelimiter(s[i]) {
-			b.WriteByte(s[i])
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(jailbreakDelimiters, r) {
+			return -1
 		}
-	}
-	return b.String()
-}
-
-func isJailbreakASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
-func jailbreakLowerASCII(c byte) byte {
-	if c >= 'A' && c <= 'Z' {
-		return c + ('a' - 'A')
-	}
-	return c
+		return r
+	}, s)
 }
 
 func isJailbreakDelimiter(c byte) bool {
