@@ -77,54 +77,15 @@ func mergeJailbreakPresetUpdate(dst, existing *db.JailbreakDoc, fields map[strin
 	if existing == nil {
 		return
 	}
-	omitted := func(key string) bool {
-		_, ok := fields[key]
-		return !ok
+	merged := map[string]json.RawMessage{}
+	if raw, err := json.Marshal(existing); err == nil {
+		_ = json.Unmarshal(raw, &merged)
 	}
-	if omitted("id") {
-		dst.ID = existing.ID
+	for key, value := range fields {
+		merged[key] = value
 	}
-	if omitted("name") {
-		dst.Name = existing.Name
-	}
-	if omitted("prompt") {
-		dst.Prompt = existing.Prompt
-	}
-	if omitted("geminiSafety") {
-		dst.GeminiSafety = existing.GeminiSafety
-	}
-	if omitted("source") {
-		dst.Source = existing.Source
-	}
-	if omitted("kind") {
-		dst.Kind = existing.Kind
-	}
-	if omitted("keywords") {
-		dst.Keywords = existing.Keywords
-	}
-	if omitted("excludes") {
-		dst.Excludes = existing.Excludes
-	}
-	if omitted("position") {
-		dst.Position = existing.Position
-	}
-	if omitted("mode") {
-		dst.Mode = existing.Mode
-	}
-	if omitted("enabled") {
-		dst.Enabled = existing.Enabled
-	}
-	if omitted("order") {
-		dst.Order = existing.Order
-	}
-	if omitted("syncOrigin") {
-		dst.SyncOrigin = existing.SyncOrigin
-	}
-	if omitted("syncPath") {
-		dst.SyncPath = existing.SyncPath
-	}
-	if omitted("updatedAt") {
-		dst.UpdatedAt = existing.UpdatedAt
+	if raw, err := json.Marshal(merged); err == nil {
+		_ = json.Unmarshal(raw, dst)
 	}
 	if existing.CreatedAt != "" {
 		dst.CreatedAt = existing.CreatedAt
