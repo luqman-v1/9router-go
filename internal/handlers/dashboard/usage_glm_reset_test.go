@@ -32,6 +32,14 @@ func wrapZaiResponse(data any) map[string]any {
 	}
 }
 
+func futureBeijingTime(d time.Duration) string {
+	return time.Now().UTC().Add(d).Format("2006-01-02 15:04:05")
+}
+
+func futureRFC3339Time(d time.Duration) string {
+	return time.Now().UTC().Add(d).Format(time.RFC3339)
+}
+
 // TestHandleGetGLMResetCards_Success tests successful retrieval of GLM reset cards.
 func TestHandleGetGLMResetCards_Success(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
@@ -51,10 +59,10 @@ func TestHandleGetGLMResetCards_Success(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			response := wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "card-1", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "card-1", "available": true, "expireTime": futureBeijingTime(48 * time.Hour)},
 				},
 				"weekResets": []any{
-					map[string]any{"recordId": "card-2", "available": true, "expireTime": "2027-01-15T23:59:59Z"},
+					map[string]any{"recordId": "card-2", "available": true, "expireTime": futureRFC3339Time(15 * 24 * time.Hour)},
 				},
 			})
 			json.NewEncoder(w).Encode(response)
@@ -287,6 +295,10 @@ func TestParseGLMResetExpireTime(t *testing.T) {
 
 // TestParseGLMResetCardsResponse tests the response parsing logic.
 func TestParseGLMResetCardsResponse(t *testing.T) {
+	soonNaive := futureBeijingTime(48 * time.Hour)
+	laterUTC := futureRFC3339Time(15 * 24 * time.Hour)
+	laterNaive := futureBeijingTime(15 * 24 * time.Hour)
+
 	testCases := []struct {
 		name          string
 		input         map[string]any
@@ -298,10 +310,10 @@ func TestParseGLMResetCardsResponse(t *testing.T) {
 			name: "standard response with buckets wrapped in data",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "card-1", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "card-1", "available": true, "expireTime": soonNaive},
 				},
 				"weekResets": []any{
-					map[string]any{"recordId": "card-2", "available": true, "expireTime": "2027-01-15T23:59:59Z"},
+					map[string]any{"recordId": "card-2", "available": true, "expireTime": laterUTC},
 				},
 			}),
 			wantCount:     2,
@@ -312,8 +324,8 @@ func TestParseGLMResetCardsResponse(t *testing.T) {
 			name: "filters unavailable cards",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "card-1", "available": true, "expireTime": "2026-12-31 23:59:59"},
-					map[string]any{"recordId": "card-2", "available": false, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "card-1", "available": true, "expireTime": soonNaive},
+					map[string]any{"recordId": "card-2", "available": false, "expireTime": soonNaive},
 				},
 			}),
 			wantCount:   1,
@@ -323,8 +335,8 @@ func TestParseGLMResetCardsResponse(t *testing.T) {
 			name: "filters cards without recordId",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "", "available": true, "expireTime": "2026-12-31 23:59:59"},
-					map[string]any{"recordId": "card-1", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "", "available": true, "expireTime": soonNaive},
+					map[string]any{"recordId": "card-1", "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantCount:   1,
@@ -335,7 +347,7 @@ func TestParseGLMResetCardsResponse(t *testing.T) {
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
 					map[string]any{"recordId": "card-1", "available": true, "expireTime": "invalid"},
-					map[string]any{"recordId": "card-2", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "card-2", "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantCount:   1,
@@ -345,8 +357,8 @@ func TestParseGLMResetCardsResponse(t *testing.T) {
 			name: "sorts by expiration ascending",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "card-later", "available": true, "expireTime": "2027-01-15 23:59:59"},
-					map[string]any{"recordId": "card-sooner", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "card-later", "available": true, "expireTime": laterNaive},
+					map[string]any{"recordId": "card-sooner", "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantCount:   2,
@@ -356,7 +368,7 @@ func TestParseGLMResetCardsResponse(t *testing.T) {
 			name: "accepts numeric recordId",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": 12345, "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": 12345, "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantCount:   1,
@@ -412,11 +424,11 @@ func TestFetchGLMResetCards_Integration(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			response := wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "fh-1", "available": true, "expireTime": "2026-12-31 23:59:59"},
-					map[string]any{"recordId": "fh-2", "available": false, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "fh-1", "available": true, "expireTime": futureBeijingTime(48 * time.Hour)},
+					map[string]any{"recordId": "fh-2", "available": false, "expireTime": futureBeijingTime(48 * time.Hour)},
 				},
 				"weekResets": []any{
-					map[string]any{"recordId": "wk-1", "available": true, "expireTime": "2027-01-15T23:59:59Z"},
+					map[string]any{"recordId": "wk-1", "available": true, "expireTime": futureRFC3339Time(15 * 24 * time.Hour)},
 				},
 			})
 			json.NewEncoder(w).Encode(response)
@@ -514,6 +526,8 @@ func TestHandlerUtilWriteJSON(t *testing.T) {
 
 // TestParseGLMResetCardsResponse_MissingRecordID tests that missing or null recordId is filtered out.
 func TestParseGLMResetCardsResponse_MissingRecordID(t *testing.T) {
+	soonNaive := futureBeijingTime(48 * time.Hour)
+
 	testCases := []struct {
 		name     string
 		input    map[string]any
@@ -523,7 +537,7 @@ func TestParseGLMResetCardsResponse_MissingRecordID(t *testing.T) {
 			name: "missing recordId key",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantZero: true,
@@ -532,7 +546,7 @@ func TestParseGLMResetCardsResponse_MissingRecordID(t *testing.T) {
 			name: "recordId is null",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": nil, "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": nil, "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantZero: true,
@@ -541,7 +555,7 @@ func TestParseGLMResetCardsResponse_MissingRecordID(t *testing.T) {
 			name: "recordId is empty string",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "", "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantZero: true,
@@ -550,7 +564,7 @@ func TestParseGLMResetCardsResponse_MissingRecordID(t *testing.T) {
 			name: "valid recordId passes through",
 			input: wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "valid-card", "available": true, "expireTime": "2026-12-31 23:59:59"},
+					map[string]any{"recordId": "valid-card", "available": true, "expireTime": soonNaive},
 				},
 			}),
 			wantZero: false,
@@ -589,7 +603,7 @@ func TestParseGLMResetCardsResponse_LargeNumericRecordID(t *testing.T) {
 
 	input := wrapZaiResponse(map[string]any{
 		"fiveHourResets": []any{
-			map[string]any{"recordId": largeID, "available": true, "expireTime": "2026-12-31 23:59:59"},
+			map[string]any{"recordId": largeID, "available": true, "expireTime": futureBeijingTime(48 * time.Hour)},
 		},
 	})
 
@@ -632,7 +646,7 @@ func TestHandleRedeemGLMResetCard_InFlightLock(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			response := wrapZaiResponse(map[string]any{
 				"fiveHourResets": []any{
-					map[string]any{"recordId": "card-1", "available": true, "expireTime": "2027-12-31 23:59:59"},
+					map[string]any{"recordId": "card-1", "available": true, "expireTime": futureBeijingTime(48 * time.Hour)},
 				},
 			})
 			json.NewEncoder(w).Encode(response)
