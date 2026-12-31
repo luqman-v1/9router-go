@@ -12,7 +12,6 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/log"
-	"9router/proxy/internal/models"
 	internalproxy "9router/proxy/internal/proxy"
 )
 
@@ -24,10 +23,6 @@ const proxyEgressProbeTimeout = 3 * time.Second
 const proxyWalkBudget = 180 * time.Second
 
 const maxProxyWalkSteps = 1024
-
-func (h *ChatHandler) walkPoolOnFreeTierRefusal(f forwardRequestParams, connObj *models.ProviderConnection, first error) error {
-	return h.walkPoolOnFreeTierRefusalWithExcluded(f, connObj.ID, connObjName(connObj), connObjEmail(connObj), nil, first)
-}
 
 func (h *ChatHandler) walkPoolOnFreeTierRefusalFor(f forwardRequestParams, connID, connName, connEmail string, first error) error {
 	return h.walkPoolOnFreeTierRefusalWithExcluded(f, connID, connName, connEmail, nil, first)
