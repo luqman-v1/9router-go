@@ -50,9 +50,10 @@ func (h *ChatHandler) HandleChangelog(w http.ResponseWriter, r *http.Request) {
 		}
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
-			data, readErr := io.ReadAll(resp.Body)
+			const systemProbeMaxResponse = 4 << 20 // 4MB: probe JSON
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, systemProbeMaxResponse+1))
 			_ = resp.Body.Close()
-			if readErr == nil && len(data) > 0 {
+			if readErr == nil && len(data) <= systemProbeMaxResponse && len(data) > 0 {
 				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(data)
