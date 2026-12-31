@@ -5,7 +5,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
-	"time"
 
 	"9router/proxy/internal/providers"
 )
@@ -27,8 +26,6 @@ import (
 // while chat routes them through the proxied transport. One implementation of
 // the exchange, two transports.
 type QoderDoer func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error)
-
-const qoderCredentialTimeout = 20 * time.Second
 
 func qoderProbeUserAgent() string { return providers.QoderUserAgent() }
 
