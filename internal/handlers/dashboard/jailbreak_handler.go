@@ -59,7 +59,7 @@ func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.Repo.SaveJailbreakDoc(&doc); err != nil {
+	if err := h.Repo.SaveJailbreakPresetContext(r.Context(), &doc); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -140,7 +140,7 @@ func (h *DashboardHandler) HandlePutJailbreakPreset(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.Repo.SaveJailbreakPreset(&doc); err != nil {
+	if err := h.Repo.SaveJailbreakPresetContext(r.Context(), &doc); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -153,7 +153,7 @@ func (h *DashboardHandler) HandleDeleteJailbreakPreset(w http.ResponseWriter, r 
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing preset id")
 		return
 	}
-	if err := h.Repo.DeleteJailbreakPreset(id); err != nil {
+	if err := h.Repo.DeleteJailbreakPresetContext(r.Context(), id); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -493,7 +493,7 @@ func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, 
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "too many presets")
 		return
 	}
-	if err := h.Repo.ReorderJailbreakPresets(req.Order); err != nil {
+	if err := h.Repo.ReorderJailbreakPresetsContext(r.Context(), req.Order); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

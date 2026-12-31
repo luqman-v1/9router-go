@@ -119,12 +119,74 @@ func injectJailbreakPrompt(body map[string]any, doc *db.JailbreakDoc) {
 	prependSystemPrompt(body, doc.Prompt)
 }
 
+// isNativeResponsesBody reports whether body is still in the OpenAI Responses
+// wire shape (instructions/input) rather than Chat Completions or Anthropic
+// Messages (messages/system). A /v1/responses request bridged to a Chat
+// upstream is converted before injection, so it uses the messages path.
+func isNativeResponsesBody(body map[string]any) bool {
+	if _, ok := body["messages"]; ok {
+		return false
+	}
+	if _, ok := body["system"]; ok {
+		return false
+	}
+	_, hasInput := body["input"]
+	_, hasInstructions := body["instructions"]
+	return hasInput || hasInstructions
+}
+
+func responsesMessageItem(role, prompt string) map[string]any {
+	return map[string]any{
+		"type": "message",
+		"role": role,
+		"content": []any{
+			map[string]any{"type": "input_text", "text": prompt},
+		},
+	}
+}
+
+func appendResponsesInputItem(body map[string]any, item map[string]any) {
+	switch input := body["input"].(type) {
+	case []any:
+		body["input"] = append(input, item)
+	case string:
+		items := make([]any, 0, 2)
+		if input != "" {
+			items = append(items, responsesMessageItem("user", input))
+		}
+		items = append(items, item)
+		body["input"] = items
+	case map[string]any:
+		body["input"] = []any{input, item}
+	default:
+		body["input"] = []any{item}
+	}
+}
+
 func appendJailbreakUserTurn(body map[string]any, prompt string) {
+	if isNativeResponsesBody(body) {
+		appendResponsesInputItem(body, responsesMessageItem("user", prompt))
+		return
+	}
 	msgs, _ := body["messages"].([]any)
 	body["messages"] = append(msgs, map[string]any{"role": "user", "content": prompt})
 }
 
 func appendSystemPrompt(body map[string]any, prompt string) {
+	if isNativeResponsesBody(body) {
+		if raw, ok := body["instructions"]; ok {
+			if v, isString := raw.(string); isString {
+				if v == "" {
+					body["instructions"] = prompt
+				} else {
+					body["instructions"] = v + "\n\n" + prompt
+				}
+				return
+			}
+		}
+		appendResponsesInputItem(body, responsesMessageItem("system", prompt))
+		return
+	}
 	if raw, ok := body["system"]; ok {
 		switch v := raw.(type) {
 		case string:
@@ -140,6 +202,16 @@ func appendSystemPrompt(body map[string]any, prompt string) {
 }
 
 func prependSystemPrompt(body map[string]any, prompt string) {
+	if isNativeResponsesBody(body) {
+		if raw, ok := body["instructions"]; ok {
+			if v, isString := raw.(string); isString && v != "" {
+				body["instructions"] = prompt + "\n\n" + v
+				return
+			}
+		}
+		body["instructions"] = prompt
+		return
+	}
 	if raw, ok := body["system"]; ok {
 		switch v := raw.(type) {
 		case string:
