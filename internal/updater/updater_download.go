@@ -175,6 +175,26 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	return nil
 }
 
+// maxExtractedEntryBytes caps a single extracted archive entry so a crafted
+// tar/zip bomb cannot exhaust memory before SHA-256 verification runs.
+var maxExtractedEntryBytes int64 = 150 << 20
+
+var errArchiveEntryTooLarge = errors.New("archive entry exceeds maximum extracted size")
+
+func readBoundedArchiveEntry(r io.Reader, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = maxExtractedEntryBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w (%d bytes)", errArchiveEntryTooLarge, limit)
+	}
+	return data, nil
+}
+
 // extractExecutableBytes handles .tar.gz, .zip, and raw binaries.
 // Uses a scoring heuristic to prefer the actual executable binary over
 // README, LICENSE, checksum, or other non-executable files in the archive.
@@ -200,8 +220,14 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 				if header.Typeflag != tar.TypeReg {
 					continue
 				}
-				extracted, err := io.ReadAll(tarReader)
+				if header.Size > maxExtractedEntryBytes {
+					return nil, fmt.Errorf("tar entry %q: %w (%d > %d bytes)", header.Name, errArchiveEntryTooLarge, header.Size, maxExtractedEntryBytes)
+				}
+				extracted, err := readBoundedArchiveEntry(tarReader, maxExtractedEntryBytes)
 				if err != nil {
+					if errors.Is(err, errArchiveEntryTooLarge) {
+						return nil, fmt.Errorf("tar entry %q: %w", header.Name, err)
+					}
 					continue
 				}
 				score := scoreArchiveEntry(header.Name, extracted)
@@ -226,13 +252,19 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 				if file.FileInfo().IsDir() {
 					continue
 				}
+				if file.UncompressedSize64 > uint64(maxExtractedEntryBytes) {
+					return nil, fmt.Errorf("zip entry %q: %w (%d > %d bytes)", file.Name, errArchiveEntryTooLarge, file.UncompressedSize64, maxExtractedEntryBytes)
+				}
 				rc, err := file.Open()
 				if err != nil {
 					continue
 				}
-				extracted, err := io.ReadAll(rc)
+				extracted, err := readBoundedArchiveEntry(rc, maxExtractedEntryBytes)
 				_ = rc.Close()
 				if err != nil {
+					if errors.Is(err, errArchiveEntryTooLarge) {
+						return nil, fmt.Errorf("zip entry %q: %w", file.Name, err)
+					}
 					continue
 				}
 				score := scoreArchiveEntry(file.Name, extracted)
