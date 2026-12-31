@@ -145,6 +145,40 @@ func TestChatBodyDecodeInvalidation(t *testing.T) {
 	}
 }
 
+// #3177: re-stashing reuses the existing holder slot instead of pinning the
+// old map in a parent context.valueCtx, and releaseChatBodyDecode drops both
+// map and byte-slice references before the long upstream relay phase.
+func TestChatBodyDecodeReleaseClearsHolderAndReusesSlot(t *testing.T) {
+	body1 := []byte(`{"model":"m1","messages":[{"role":"user","content":"hi"}]}`)
+	body2 := []byte(`{"model":"m2","messages":[{"role":"user","content":"hi"}]}`)
+
+	ctx := withChatBodyDecode(context.Background(), body1)
+	holder1, ok := ctx.Value(chatBodyDecodeKey{}).(*chatBodyDecode)
+	if !ok || holder1 == nil || holder1.m == nil || holder1.bytes == nil {
+		t.Fatal("initial holder missing map or bytes")
+	}
+
+	m2 := map[string]any{"model": "m2"}
+	ctx2 := withChatBodyDecodeMap(ctx, body2, m2)
+	holder2, ok := ctx2.Value(chatBodyDecodeKey{}).(*chatBodyDecode)
+	if !ok || holder2 != holder1 {
+		t.Fatal("withChatBodyDecodeMap should reuse the existing holder slot instead of wrapping a new one")
+	}
+	if !bytes.Equal(holder2.bytes, body2) || holder2.m["model"] != "m2" {
+		t.Fatal("reused holder was not updated with the new body/map")
+	}
+
+	releaseChatBodyDecode(ctx2)
+	if holder1.m != nil || holder1.bytes != nil {
+		t.Fatalf("releaseChatBodyDecode left references pinned: m=%v bytes=%v", holder1.m != nil, holder1.bytes != nil)
+	}
+	if peekChatBodyDecode(ctx2, body2) != nil {
+		t.Fatal("peek succeeded after releaseChatBodyDecode")
+	}
+	// Release on a context without a holder must be a safe no-op.
+	releaseChatBodyDecode(context.Background())
+}
+
 // The capability scan over the borrowed decode must match the standalone
 // byte-level scan on every shape it understands.
 func TestDetectRequiredCapabilitiesMapMatchesBytesScan(t *testing.T) {

@@ -688,6 +688,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		pipedBody = executor.EnsureKadoSafetyIdentifier(pipedBody, kadoKeyID, connectionID)
 	}
+	// Release any decoded request body map/bytes still attached to ctx now that
+	// all body-shaping stages have finished, so GC can reclaim MB-class maps
+	// before the potentially multi-minute upstream relay phase (#3177).
+	releaseChatBodyDecode(ctx)
+
 	start := time.Now()
 	metrics := &streamMetrics{}
 	var fwdErr error

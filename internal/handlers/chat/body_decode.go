@@ -51,7 +51,24 @@ func withChatBodyDecodeMap(ctx context.Context, body []byte, m map[string]any) c
 	if m == nil {
 		return ctx
 	}
+	// Reuse any existing holder on ctx so a re-stash (e.g. after single-model
+	// rewrite) overwrites the old map/bytes instead of pinning them in a parent
+	// context.valueCtx for the entire streaming relay lifetime.
+	if d, ok := ctx.Value(chatBodyDecodeKey{}).(*chatBodyDecode); ok && d != nil {
+		d.bytes = body
+		d.m = m
+		return ctx
+	}
 	return context.WithValue(ctx, chatBodyDecodeKey{}, &chatBodyDecode{bytes: body, m: m})
+}
+
+// releaseChatBodyDecode drops the holder's references to the decoded map and
+// raw body slice so GC can reclaim them before the long upstream relay phase.
+func releaseChatBodyDecode(ctx context.Context) {
+	if d, ok := ctx.Value(chatBodyDecodeKey{}).(*chatBodyDecode); ok && d != nil {
+		d.bytes = nil
+		d.m = nil
+	}
 }
 
 // peekChatBodyDecode lends the decoded body for read-only use, or nil when
@@ -75,6 +92,7 @@ func takeChatBodyDecode(ctx context.Context, body []byte) (map[string]any, bool)
 		return nil, false
 	}
 	d, _ := ctx.Value(chatBodyDecodeKey{}).(*chatBodyDecode)
+	d.bytes = nil
 	d.m = nil
 	return m, true
 }
