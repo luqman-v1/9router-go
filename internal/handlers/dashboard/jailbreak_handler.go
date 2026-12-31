@@ -294,6 +294,15 @@ func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing preset id")
 		return
 	}
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(body, &req)
+
 	// LookupJailbreakPreset distinguishes an absent row from a stored preset
 	// whose prompt is empty; GetJailbreakPreset returned an empty document for
 	// both, letting a missing source duplicate into a blank preset.
@@ -306,14 +315,6 @@ func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter,
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "preset not found")
 		return
 	}
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
-		return
-	}
-	var req struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(body, &req)
 
 	newID := strings.TrimSpace(req.ID)
 	if newID == "" {
