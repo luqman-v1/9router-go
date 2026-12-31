@@ -49,7 +49,11 @@ function loadSdk(): Promise<void> {
 // Without destroy() and DOM cleanup the "verifying" widget stays visible
 // after the proof has been accepted.
 function closeCaptchaUi(instance: CaptchaInstance | null, element: HTMLElement, trigger: HTMLElement): void {
-  instance?.destroy?.()
+  try {
+    instance?.destroy?.()
+  } catch {
+    /* SDK teardown mid-verification must not skip the DOM cleanup below */
+  }
   document.querySelectorAll('.aliyun-captcha, .aliyunCaptcha-top').forEach((node) => node.remove())
   element.remove()
   trigger.remove()
@@ -81,6 +85,8 @@ export async function runAutoclawCaptcha(
   host.append(element, trigger)
 
   let instance: CaptchaInstance | null = null
+  let capturedProof = ''
+  let settled = false
   // Promise.withResolvers is not in this project's TS lib target.
   let resolveProof!: (value: string) => void
   let rejectProof!: (reason: Error) => void
@@ -91,6 +97,8 @@ export async function runAutoclawCaptcha(
   const timer = setTimeout(() => finish(null, new Error('captcha_timeout')), CAPTCHA_TIMEOUT_MS)
 
   function finish(proof: string | null, error?: Error): void {
+    if (settled) return
+    settled = true
     clearTimeout(timer)
     closeCaptchaUi(instance, element, trigger)
     if (proof) resolveProof(proof)
@@ -104,11 +112,18 @@ export async function runAutoclawCaptcha(
       element: '#autoclaw-captcha-element',
       button: '#autoclaw-captcha-trigger',
       captchaVerifyCallback: (value: unknown) => {
-        const proof = typeof value === 'string' ? value : JSON.stringify(value)
-        finish(proof)
-        // The SDK expects a promise that resolves after the business
-        // request completes. Login continues via the returned proof.
-        return Promise.resolve()
+        capturedProof = typeof value === 'string' ? value : JSON.stringify(value)
+        // The SDK awaits this promise and forwards its value as the biz
+        // result. Returning undefined leaves the popup verifying forever;
+        // report success here and let onBizResultCallback settle the proof.
+        return Promise.resolve({ captchaResult: true, bizResult: true })
+      },
+      onBizResultCallback: (res: unknown) => {
+        if (res === true && capturedProof) finish(capturedProof)
+      },
+      success: (param: unknown) => {
+        const proof = typeof param === 'string' && param ? param : capturedProof
+        if (proof) finish(proof)
       },
       onError: () => finish(null, new Error('captcha_sdk_init_failed')),
       getInstance: (sdkInstance: CaptchaInstance) => {
