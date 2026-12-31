@@ -445,16 +445,6 @@ func piSanitizeThinkingLevelMap(v any) any {
 	return clean
 }
 
-func piIntOr(v any, fallback int) int {
-	if n, ok := v.(int64); ok {
-		return int(n)
-	}
-	if n, ok := v.(float64); ok {
-		return int(n)
-	}
-	return fallback
-}
-
 func (h *PiHandler) resolveAPIKey(caller, stored any) string {
 	return resolveCLIKey(h.repo, caller, stored)
 }

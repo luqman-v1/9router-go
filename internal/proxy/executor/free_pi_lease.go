@@ -63,10 +63,6 @@ type freePiSessionState struct {
 	ConversationKey string
 }
 
-func newFreePiSessionState(apiKey string, connData map[string]any) freePiSessionState {
-	return newFreePiSessionStateForConversation(apiKey, connData, "")
-}
-
 // newFreePiSessionStateForConversation is newFreePiSessionState scoped to one
 // logical conversation: SessionID derives from (account, conversationKey) so
 // upstream sees one session per conversation like the official CLI, instead

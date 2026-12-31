@@ -95,7 +95,7 @@ func parseZedCallback(raw string) (userID, encrypted string, err error) {
 			}
 		}
 	} else {
-		q := text
+		var q string
 		if i := strings.Index(text, "?"); i >= 0 {
 			q = text[i+1:]
 		} else {
