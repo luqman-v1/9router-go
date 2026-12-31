@@ -349,7 +349,11 @@ func ensureResponsesChatBody(ctx context.Context, provider, wireModel string, pr
 
 func (h *ChatHandler) handleResponsesSingleModel(ctx context.Context, w http.ResponseWriter, preparedReq map[string]any, modelInfo *ModelInfo, isStream bool) {
 	cw := newCommittedResponseWriter(w)
+	// The client's model id is the jailbreak key; rewrite the body to the
+	// resolved upstream model first, then inject against the original id.
+	requestedModel, _ := preparedReq["model"].(string)
 	preparedReq["model"] = h.wireModelForNode(modelInfo.Provider, modelInfo.Model)
+	ctx = h.applyJailbreak(ctx, preparedReq, requestedModel, jailbreakLegIDs(modelInfo.Provider, modelInfo.Model)...)
 	finalBody, err := json.Marshal(preparedReq)
 	if err != nil {
 		handlerutil.WriteJSONError(cw, http.StatusInternalServerError, "failed to marshal responses request")

@@ -151,7 +151,12 @@ func retryTransientUpstream(
 
 		if waitErr := sleepCtx(ctx, wait); waitErr != nil {
 			log.Debug("retry", "retry abandoned, client gone", "status", ue.StatusCode, "attempt", attempt)
-			return nil, err
+			// The client is gone: surface the cancellation, not the upstream
+			// error. The fallback loop classifies an *UpstreamError and parks
+			// the account for it — a cooldown the next caller inherits for a
+			// request nobody is waiting on. A non-UpstreamError rides the
+			// loop's transport-failure lane, which writes no lock.
+			return nil, waitErr
 		}
 		log.Debug("retry", "transient upstream failure, retrying", "status", ue.StatusCode, "attempt", attempt, "max", attempts, "delay_ms", waitMs)
 
