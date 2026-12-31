@@ -1,115 +1,59 @@
-/**
- * The preset editor must expose the delivery fields the backend already
- * understands, and the resolver panel must recognize every reason the
- * resolver can emit. There is no component harness under bun:test, so these
- * assertions pin the wiring at the source plus a Svelte compilation check.
- */
+/** Pins the delivery controls the preset editor exposes and the docs that cover them. */
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from 'svelte/compiler'
 
-const MODAL_SRC = readFileSync(join(import.meta.dirname, 'JailbreakPresetModal.svelte'), 'utf8')
-const VIEW_SRC = readFileSync(join(import.meta.dirname, '..', 'JailbreakView.svelte'), 'utf8')
-const PLAYGROUND_SRC = readFileSync(join(import.meta.dirname, 'JailbreakPlayground.svelte'), 'utf8')
-const ENDPOINTS_SRC = readFileSync(
-  join(import.meta.dirname, '..', '..', 'api', 'endpoints', 'jailbreak.ts'),
-  'utf8',
-)
-const DOCS_SRC = readFileSync(
-  join(import.meta.dirname, '..', '..', '..', '..', 'docs', 'jailbreak.md'),
-  'utf8',
-)
+const read = (rel: string) => readFileSync(join(import.meta.dirname, rel), 'utf8')
+const MODAL = read('JailbreakPresetModal.svelte')
+const VIEW = read('../JailbreakView.svelte')
+const PLAYGROUND = read('JailbreakPlayground.svelte')
+const ENDPOINTS = read('../../api/endpoints/jailbreak.ts')
+const DOCS = read('../../../../docs/jailbreak.md')
 
 describe('jailbreak delivery controls', () => {
-  test('the preset modal exposes position and mode and sends them on save', () => {
-    expect(() =>
-      compile(MODAL_SRC, { filename: 'JailbreakPresetModal.svelte', generate: 'client' }),
-    ).not.toThrow()
-    expect(MODAL_SRC).toContain('aria-label="Prompt position"')
-    expect(MODAL_SRC).toContain('aria-label="Prompt mode"')
-    expect(MODAL_SRC).toContain('position: presetForm.position')
-    expect(MODAL_SRC).toContain('mode: presetForm.mode')
-    expect(MODAL_SRC).toContain("disabled={presetForm.mode === 'chat'}")
-    expect(MODAL_SRC).toContain('selectJailbreakMode')
-  })
-
-  test('the view seeds and loads both delivery fields for create and edit', () => {
-    expect(VIEW_SRC).toContain('position: coerceJailbreakPosition(preset.position, preset.mode)')
-    expect(VIEW_SRC).toContain('mode: coerceJailbreakMode(preset.mode)')
-    expect(VIEW_SRC).toContain("position: ''")
-    expect(VIEW_SRC).toContain("mode: ''")
-  })
-
-  test('the API client accepts both fields for preset saves', () => {
-    const fallbackBlock = ENDPOINTS_SRC.slice(
-      ENDPOINTS_SRC.indexOf('saveJailbreak:'),
-      ENDPOINTS_SRC.indexOf('listJailbreakPresets:'),
-    )
-    expect(fallbackBlock).toContain('position?: string')
-    expect(fallbackBlock).toContain('mode?: string')
-    const presetBlock = ENDPOINTS_SRC.slice(
-      ENDPOINTS_SRC.indexOf('saveJailbreakPreset:'),
-      ENDPOINTS_SRC.indexOf('deleteJailbreakPreset:'),
-    )
-    expect(presetBlock).toContain('position?: string')
-    expect(presetBlock).toContain('mode?: string')
-  })
-
-  test('the resolver check explains every current resolver reason', () => {
-    for (const reason of [
-      'key-binding',
-      'key-disabled',
-      'exact-binding',
-      'variant',
-      'keyword',
-      'global-exclude',
-      'preset-exclude',
-      'empty-prompt',
-      'no-match',
+  test('preset modal, view and API client wire position and mode', () => {
+    expect(() => compile(MODAL, { filename: 'JailbreakPresetModal.svelte', generate: 'client' })).not.toThrow()
+    for (const needle of [
+      'aria-label="Prompt position"',
+      'aria-label="Prompt mode"',
+      'position: presetForm.position',
+      'mode: presetForm.mode',
+      "disabled={presetForm.mode === 'chat'}",
+      'selectJailbreakMode',
     ]) {
-      const key = reason.includes('-') ? `'${reason}':` : `${reason}:`
-      expect(PLAYGROUND_SRC).toContain(key)
+      expect(MODAL).toContain(needle)
+    }
+    for (const needle of [
+      'position: coerceJailbreakPosition(preset.position, preset.mode)',
+      'mode: coerceJailbreakMode(preset.mode)',
+      "position: ''",
+      "mode: ''",
+    ]) {
+      expect(VIEW).toContain(needle)
+    }
+    for (const call of ['saveJailbreak:', 'saveJailbreakPreset:']) {
+      const block = ENDPOINTS.slice(ENDPOINTS.indexOf(call), ENDPOINTS.indexOf('listJailbreakPresets:', ENDPOINTS.indexOf(call)))
+      expect(block).toContain('position?: string')
+      expect(block).toContain('mode?: string')
     }
   })
-})
 
-describe('jailbreak REST API documentation', () => {
-  test('documents placement, mode, key scopes, variants and disabled imports', () => {
-    expect(DOCS_SRC).toContain('**Position**')
-    expect(DOCS_SRC).toContain('**Mode**')
-    expect(DOCS_SRC).toContain('key-disabled')
-    expect(DOCS_SRC).toContain('empty-prompt')
-    expect(DOCS_SRC).toContain('join the library **disabled**')
-    expect(DOCS_SRC).toContain('### Variants (named personas)')
-    expect(DOCS_SRC).toContain('### Keeping a collection in sync')
-  })
-
-  test('lists every registered jailbreak and variant route', () => {
+  test('resolver reasons and REST reference stay documented', () => {
+    for (const reason of ['key-binding', 'key-disabled', 'exact-binding', 'variant', 'keyword', 'global-exclude', 'preset-exclude', 'empty-prompt', 'no-match']) {
+      expect(PLAYGROUND).toContain(reason.includes('-') ? `'${reason}':` : `${reason}:`)
+    }
+    for (const text of ['**Position**', '**Mode**', 'key-disabled', 'empty-prompt', 'join the library **disabled**', '### Variants (named personas)', '### Keeping a collection in sync']) {
+      expect(DOCS).toContain(text)
+    }
     for (const route of [
-      '/api/jailbreak',
-      '/api/jailbreak/presets',
-      '/api/jailbreak/presets/{id}',
-      '/api/jailbreak/presets/{id}/duplicate',
-      '/api/jailbreak/presets/order',
-      '/api/jailbreak/presets/upload',
-      '/api/jailbreak/models',
-      '/api/jailbreak/models/catalog',
-      '/api/jailbreak/keys/bindings',
-      '/api/jailbreak/keys/model',
-      '/api/jailbreak/excludes',
-      '/api/jailbreak/resolve',
-      '/api/jailbreak/preview',
-      '/api/jailbreak/usage',
-      '/api/jailbreak/import',
-      '/api/jailbreak/sync/sources',
-      '/api/jailbreak/sync/run',
-      '/api/jailbreak/github',
-      '/api/jailbreak/github/token',
-      '/api/variants',
-      '/api/variants/{name}',
+      '/api/jailbreak', '/api/jailbreak/presets', '/api/jailbreak/presets/{id}', '/api/jailbreak/presets/{id}/duplicate',
+      '/api/jailbreak/presets/order', '/api/jailbreak/presets/upload', '/api/jailbreak/models', '/api/jailbreak/models/catalog',
+      '/api/jailbreak/keys/bindings', '/api/jailbreak/keys/model', '/api/jailbreak/excludes', '/api/jailbreak/resolve',
+      '/api/jailbreak/preview', '/api/jailbreak/usage', '/api/jailbreak/import', '/api/jailbreak/sync/sources',
+      '/api/jailbreak/sync/run', '/api/jailbreak/github', '/api/jailbreak/github/token', '/api/variants', '/api/variants/{name}',
     ]) {
-      expect(DOCS_SRC).toContain(route)
+      expect(DOCS).toContain(route)
     }
   })
 })
