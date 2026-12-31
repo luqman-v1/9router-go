@@ -118,7 +118,7 @@ jobs:
       # without one unreviewable reformat commit that would conflict with every
       # open PR. Paying the baseline down is a separate, reviewable change.
       - name: golangci-lint (new findings only)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --timeout 10m --new-from-rev=${{ steps.base.outputs.rev }}
