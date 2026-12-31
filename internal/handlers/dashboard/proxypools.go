@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"9router/proxy/internal/db"
@@ -70,14 +69,6 @@ func (h *DashboardHandler) countProxyPoolBindings() map[string]int {
 		}
 	}
 	return boundCounts
-}
-
-func isPoolRotationStrategy(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "round-robin", "roundrobin", "random":
-		return true
-	}
-	return false
 }
 
 func (h *DashboardHandler) HandleGetProxyPools(w http.ResponseWriter, r *http.Request) {

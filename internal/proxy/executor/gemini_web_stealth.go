@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -210,8 +209,4 @@ func (s *geminiWebStealthClient) getRotatePage(ctx context.Context) (int, []*fht
 // retired upstream.
 func (s *geminiWebStealthClient) closeIdleConnections() {
 	s.client.CloseIdleConnections()
-}
-
-func geminiWebHeadersDisabled() bool {
-	return os.Getenv("GEMINI_WEB_PLAIN_HTTP") == "1"
 }

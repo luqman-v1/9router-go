@@ -83,7 +83,6 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 				})
 				return
 			}
-			raw = settingsOrEmpty(h)
 		}
 		// TOTP second factor (Pro v0.5.109-pro.38 login parity): no session
 		// cookie is issued until the code passes. A backup code (XXXX-XXXX)
