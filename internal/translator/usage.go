@@ -2,7 +2,10 @@ package translator
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,8 +81,14 @@ func isTruncatedJSON(err error) bool {
 	if err == nil {
 		return false
 	}
-	s := err.Error()
-	return strings.Contains(s, "unexpected end of JSON input") || strings.Contains(s, "unexpected EOF")
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return syntaxErr.Error() == "unexpected end of JSON input"
+	}
+	return false
 }
 
 var pruneInterval = 30 * time.Second
