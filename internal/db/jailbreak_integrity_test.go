@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,87 +10,56 @@ import (
 	"testing"
 )
 
-func TestSaveJailbreakPresetContextHonorsCancellation(t *testing.T) {
+func integrityRepo(t *testing.T) (*Repo, *sql.DB) {
+	t.Helper()
 	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := NewRepo(database)
+	t.Cleanup(cleanup)
+	return NewRepo(database), database
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := repo.SaveJailbreakPresetContext(ctx, &JailbreakDoc{ID: "canceled", Prompt: "SHOULD NOT LAND"})
-	if err == nil {
-		t.Fatal("SaveJailbreakPresetContext succeeded with a canceled context")
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want context.Canceled", err)
-	}
-	var count int
-	if err := database.QueryRow(
-		`SELECT COUNT(*) FROM kv WHERE scope = ? AND key = ?`,
-		jailbreakScope, jailbreakDocPrefix+"canceled",
-	).Scan(&count); err != nil {
-		t.Fatalf("count rows: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("canceled save wrote %d rows, want 0", count)
+func mustOK(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestDeleteJailbreakPresetCleansManyBindingsInChunks(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := NewRepo(database)
+func TestSaveJailbreakPresetContextHonorsCancellation(t *testing.T) {
+	repo, database := integrityRepo(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := repo.SaveJailbreakPresetContext(ctx, &JailbreakDoc{ID: "canceled", Prompt: "SHOULD NOT LAND"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	var count int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, jailbreakDocPrefix+"canceled").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("canceled save wrote %d rows (err=%v), want 0", count, err)
+	}
+}
 
-	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "bulk", Name: "Bulk", Prompt: "BULK RULE"}); err != nil {
-		t.Fatalf("save preset: %v", err)
+func TestDeleteJailbreakPresetCleansManyBindings(t *testing.T) {
+	repo, database := integrityRepo(t)
+	for _, p := range []struct{ id, prompt string }{{"bulk", "BULK RULE"}, {"keep", "KEEP RULE"}} {
+		mustOK(t, repo.SaveJailbreakPreset(&JailbreakDoc{ID: p.id, Name: p.id, Prompt: p.prompt}))
 	}
-	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "keep", Name: "Keep", Prompt: "KEEP RULE"}); err != nil {
-		t.Fatalf("save keep preset: %v", err)
-	}
-	if err := repo.SetJailbreakModelPreset("bulk/model-0000", "bulk", true); err != nil {
-		t.Fatalf("bind warm model: %v", err)
-	}
+	mustOK(t, repo.SetJailbreakModelPreset("bulk/model-0000", "bulk", true))
 	if doc, err := repo.ResolveJailbreakDoc("", "bulk/model-0000"); err != nil || doc == nil {
 		t.Fatalf("warm resolve: doc=%+v err=%v", doc, err)
 	}
-
-	const extra = jailbreakDeleteChunkSize + 37 // forces more than one DELETE chunk
 	tx, err := database.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	for i := 1; i <= extra; i++ {
-		raw, _ := json.Marshal(JailbreakModelConfig{Enabled: true, PresetID: "bulk"})
+	mustOK(t, err)
+	for i := 1; i <= 437; i++ {
 		key := jailbreakModelPrefix + fmt.Sprintf("bulk/model-%04d", i)
-		if _, err := tx.ExecContext(context.Background(),
-			`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`,
-			jailbreakScope, key, string(raw)); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("insert binding %d: %v", i, err)
-		}
+		_, err := tx.Exec(`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`, jailbreakScope, key, `{"enabled":true,"presetId":"bulk"}`)
+		mustOK(t, err)
 	}
-	if _, err := tx.ExecContext(context.Background(),
-		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`,
-		jailbreakScope, jailbreakModelPrefix+"keep/model-1", `{"enabled":true,"presetId":"keep"}`); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("insert keep binding: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed bindings: %v", err)
-	}
-
-	if err := repo.DeleteJailbreakPreset("bulk"); err != nil {
-		t.Fatalf("delete preset: %v", err)
-	}
+	_, err = tx.Exec(`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`, jailbreakScope, jailbreakModelPrefix+"keep/model-1", `{"enabled":true,"presetId":"keep"}`)
+	mustOK(t, err)
+	mustOK(t, tx.Commit())
+	mustOK(t, repo.DeleteJailbreakPreset("bulk"))
 	var remaining int
-	if err := database.QueryRow(
-		`SELECT COUNT(*) FROM kv WHERE scope = ? AND key LIKE ?`,
-		jailbreakScope, jailbreakModelPrefix+"%",
-	).Scan(&remaining); err != nil {
-		t.Fatalf("count remaining bindings: %v", err)
-	}
-	if remaining != 1 {
-		t.Fatalf("remaining bindings = %d, want 1 (the keep binding)", remaining)
+	if err := database.QueryRow(`SELECT COUNT(*) FROM kv WHERE scope = ? AND key LIKE ?`, jailbreakScope, jailbreakModelPrefix+"%").Scan(&remaining); err != nil || remaining != 1 {
+		t.Fatalf("remaining bindings = %d (err=%v), want 1", remaining, err)
 	}
 	if doc, err := repo.GetJailbreakPreset("bulk"); err != nil || doc.Prompt != "" {
 		t.Fatalf("deleted preset still readable: doc=%+v err=%v", doc, err)
@@ -103,105 +73,52 @@ func TestDeleteJailbreakPresetCleansManyBindingsInChunks(t *testing.T) {
 }
 
 func TestReorderJailbreakPresetsUpdatesPresetKeys(t *testing.T) {
-	t.Run("canonical default key preserves timestamps", func(t *testing.T) {
-		database, cleanup := setupTestDB(t)
-		defer cleanup()
-		repo := NewRepo(database)
+	repo, _ := integrityRepo(t)
+	for _, p := range []struct{ id, prompt string }{{"default", "DEFAULT RULE"}, {"coder", "CODER RULE"}} {
+		mustOK(t, repo.SaveJailbreakPreset(&JailbreakDoc{ID: p.id, Name: p.id, Prompt: p.prompt}))
+	}
+	before, err := repo.GetJailbreakPreset("default")
+	mustOK(t, err)
+	mustOK(t, repo.ReorderJailbreakPresets([]string{"default", "coder"}))
+	def, err := repo.GetJailbreakPreset("default")
+	if err != nil || def.Order != 1 || def.Prompt != "DEFAULT RULE" || def.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("default after reorder = %+v (err=%v), before=%+v", def, err, before)
+	}
+	if coder, err := repo.GetJailbreakPreset("coder"); err != nil || coder.Order != 2 {
+		t.Fatalf("coder after reorder = %+v (err=%v), want order 2", coder, err)
+	}
+}
 
-		if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "default", Name: "Default", Prompt: "DEFAULT RULE"}); err != nil {
-			t.Fatalf("save default: %v", err)
-		}
-		if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "coder", Name: "Coder", Prompt: "CODER RULE"}); err != nil {
-			t.Fatalf("save coder: %v", err)
-		}
-		before, err := repo.GetJailbreakPreset("default")
-		if err != nil {
-			t.Fatalf("get default before reorder: %v", err)
-		}
-		if err := repo.ReorderJailbreakPresets([]string{"default", "coder"}); err != nil {
-			t.Fatalf("reorder: %v", err)
-		}
-		def, err := repo.GetJailbreakPreset("default")
-		if err != nil {
-			t.Fatalf("get default: %v", err)
-		}
-		if def.Order != 1 || def.Prompt != "DEFAULT RULE" {
-			t.Fatalf("default after reorder = %+v, want order 1 and prompt preserved", def)
-		}
-		if def.UpdatedAt != before.UpdatedAt {
-			t.Errorf("reorder changed updatedAt from %q to %q", before.UpdatedAt, def.UpdatedAt)
-		}
-		coder, err := repo.GetJailbreakPreset("coder")
-		if err != nil {
-			t.Fatalf("get coder: %v", err)
-		}
-		if coder.Order != 2 {
-			t.Fatalf("coder order = %d, want 2", coder.Order)
-		}
-	})
-
-	t.Run("legacy doc:default row", func(t *testing.T) {
-		database, cleanup := setupTestDB(t)
-		defer cleanup()
-		repo := NewRepo(database)
-		raw, _ := json.Marshal(JailbreakDoc{ID: "default", Name: "Default", Prompt: "LEGACY RULE"})
-		if _, err := database.Exec(
-			`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`,
-			jailbreakScope, jailbreakDocPrefix+"default", string(raw)); err != nil {
-			t.Fatalf("insert legacy default: %v", err)
-		}
-		if err := repo.ReorderJailbreakPresets([]string{"default"}); err != nil {
-			t.Fatalf("reorder legacy default: %v", err)
-		}
-		doc, found, err := repo.lookupJailbreakDocByKey(jailbreakDocPrefix + "default")
-		if err != nil || !found {
-			t.Fatalf("read legacy default: found=%v err=%v", found, err)
-		}
-		if doc.Order != 1 || doc.Prompt != "LEGACY RULE" {
-			t.Fatalf("legacy default after reorder = %+v, want order 1 and prompt preserved", doc)
-		}
-	})
+func TestReorderLegacyDefaultRow(t *testing.T) {
+	repo, database := integrityRepo(t)
+	raw, _ := json.Marshal(JailbreakDoc{ID: "default", Name: "Default", Prompt: "LEGACY RULE"})
+	_, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`, jailbreakScope, jailbreakDocPrefix+"default", string(raw))
+	mustOK(t, err)
+	mustOK(t, repo.ReorderJailbreakPresets([]string{"default"}))
+	doc, found, err := repo.lookupJailbreakDocByKey(jailbreakDocPrefix + "default")
+	if err != nil || !found || doc.Order != 1 || doc.Prompt != "LEGACY RULE" {
+		t.Fatalf("legacy default after reorder = %+v found=%v err=%v", doc, found, err)
+	}
 }
 
 func TestListJailbreakModelConfigsPropagatesPresetQueryError(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := NewRepo(database)
-	if err := database.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
+	repo, database := integrityRepo(t)
+	mustOK(t, database.Close())
 	_, err := repo.ListJailbreakModelConfigs()
-	if err == nil {
-		t.Fatal("ListJailbreakModelConfigs swallowed a preset query error")
-	}
-	if !strings.Contains(err.Error(), "list jailbreak presets") {
+	if err == nil || !strings.Contains(err.Error(), "list jailbreak presets") {
 		t.Fatalf("error = %v, want wrapped list jailbreak presets failure", err)
 	}
 }
 
 func TestListJailbreakModelConfigsDoesNotDeleteOrphansOnRead(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := NewRepo(database)
-
-	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "keep", Name: "Keep", Prompt: "KEEP RULE"}); err != nil {
-		t.Fatalf("save keep preset: %v", err)
-	}
+	repo, database := integrityRepo(t)
+	mustOK(t, repo.SaveJailbreakPreset(&JailbreakDoc{ID: "keep", Name: "Keep", Prompt: "KEEP RULE"}))
 	orphanKey := jailbreakModelPrefix + "ghost/model"
-	if _, err := database.Exec(
-		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`,
-		jailbreakScope, orphanKey, `{"enabled":true,"presetId":"missing-preset"}`,
-	); err != nil {
-		t.Fatalf("insert orphan binding: %v", err)
-	}
-	if err := repo.SetJailbreakModelPreset("keep/model", "keep", true); err != nil {
-		t.Fatalf("bind keep model: %v", err)
-	}
-
+	_, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)`, jailbreakScope, orphanKey, `{"enabled":true,"presetId":"missing-preset"}`)
+	mustOK(t, err)
+	mustOK(t, repo.SetJailbreakModelPreset("keep/model", "keep", true))
 	cfgs, err := repo.ListJailbreakModelConfigs()
-	if err != nil {
-		t.Fatalf("list configs: %v", err)
-	}
+	mustOK(t, err)
 	if _, ok := cfgs["ghost/model"]; ok {
 		t.Errorf("orphan binding was listed: %+v", cfgs["ghost/model"])
 	}
@@ -209,10 +126,7 @@ func TestListJailbreakModelConfigsDoesNotDeleteOrphansOnRead(t *testing.T) {
 		t.Errorf("valid binding = %+v, want enabled keep binding", cfg)
 	}
 	var stored string
-	if err := database.QueryRow(
-		`SELECT value FROM kv WHERE scope = ? AND key = ?`,
-		jailbreakScope, orphanKey,
-	).Scan(&stored); err != nil {
+	if err := database.QueryRow(`SELECT value FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, orphanKey).Scan(&stored); err != nil {
 		t.Fatalf("orphan binding was deleted by a read: %v", err)
 	}
 }

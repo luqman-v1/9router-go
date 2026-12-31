@@ -156,9 +156,6 @@ func (r *Repo) LookupJailbreakPreset(id string) (*JailbreakDoc, bool, error) {
 }
 
 func (r *Repo) LookupJailbreakPresetContext(ctx context.Context, id string) (*JailbreakDoc, bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if id == "" || id == jailbreakDocKey {
 		for _, key := range []string{jailbreakDocKey, jailbreakDocPrefix + jailbreakDocKey} {
 			doc, found, err := r.lookupJailbreakDocByKeyContext(ctx, key)
@@ -203,9 +200,6 @@ func (r *Repo) lookupJailbreakDocByKey(key string) (*JailbreakDoc, bool, error) 
 }
 
 func (r *Repo) lookupJailbreakDocByKeyContext(ctx context.Context, key string) (*JailbreakDoc, bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var raw string
 	err := r.db.QueryRowContext(ctx,
 		`SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
@@ -229,9 +223,6 @@ func (r *Repo) SaveJailbreakPreset(d *JailbreakDoc) error {
 }
 
 func (r *Repo) SaveJailbreakPresetContext(ctx context.Context, d *JailbreakDoc) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if d == nil {
 		return fmt.Errorf("nil jailbreak doc")
 	}
@@ -284,47 +275,11 @@ func (r *Repo) SaveJailbreakPresetContext(ctx context.Context, d *JailbreakDoc) 
 	return err
 }
 
-const jailbreakDeleteChunkSize = 400
-
-type jailbreakKVExecer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-// deleteJailbreakKVKeys removes keys in bounded IN batches so one cleanup
-// statement cannot exceed SQLite's bind-variable ceiling or issue one round
-// trip per orphaned binding.
-func deleteJailbreakKVKeys(ctx context.Context, ex jailbreakKVExecer, keys []string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for start := 0; start < len(keys); start += jailbreakDeleteChunkSize {
-		end := start + jailbreakDeleteChunkSize
-		if end > len(keys) {
-			end = len(keys)
-		}
-		chunk := keys[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, 0, len(chunk)+1)
-		args = append(args, jailbreakScope)
-		for _, k := range chunk {
-			args = append(args, k)
-		}
-		if _, err := ex.ExecContext(ctx,
-			`DELETE FROM kv WHERE scope = ? AND key IN (`+placeholders+`)`, args...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (r *Repo) DeleteJailbreakPreset(id string) error {
 	return r.DeleteJailbreakPresetContext(context.Background(), id)
 }
 
 func (r *Repo) DeleteJailbreakPresetContext(ctx context.Context, id string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if id == "" {
 		return nil
 	}
@@ -337,42 +292,45 @@ func (r *Repo) DeleteJailbreakPresetContext(ctx context.Context, id string) erro
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := deleteJailbreakKVKeys(ctx, tx, keys); err != nil {
+	deleteKey := func(key string) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, key)
 		return err
 	}
-
-	// Automatically unbind every model armed to this preset.
-	var toDelete []string
-	if err := func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
-			jailbreakScope, jailbreakModelPrefix+"%")
-		if err != nil {
+	for _, key := range keys {
+		if err := deleteKey(key); err != nil {
 			return err
 		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var k, raw string
-			if err := rows.Scan(&k, &raw); err != nil {
-				continue
-			}
-			var cfg JailbreakModelConfig
-			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-				continue
-			}
-			targetPreset := cfg.PresetID
-			if targetPreset == "" {
-				targetPreset = "default"
-			}
-			if targetPreset == id {
-				toDelete = append(toDelete, k)
-			}
-		}
-		return rows.Err()
-	}(); err != nil {
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
+		jailbreakScope, jailbreakModelPrefix+"%")
+	if err != nil {
 		return err
 	}
-	if err := deleteJailbreakKVKeys(ctx, tx, toDelete); err != nil {
+	defer func() { _ = rows.Close() }()
+	var toDelete []string
+	for rows.Next() {
+		var k, raw string
+		if err := rows.Scan(&k, &raw); err != nil {
+			continue
+		}
+		var cfg JailbreakModelConfig
+		if json.Unmarshal([]byte(raw), &cfg) != nil {
+			continue
+		}
+		if cfg.PresetID == id || cfg.PresetID == "" && id == "default" {
+			toDelete = append(toDelete, k)
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, key := range toDelete {
+		if err := deleteKey(key); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -521,9 +479,6 @@ func (r *Repo) ReorderJailbreakPresets(order []string) error {
 }
 
 func (r *Repo) ReorderJailbreakPresetsContext(ctx context.Context, order []string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -534,29 +489,23 @@ func (r *Repo) ReorderJailbreakPresetsContext(ctx context.Context, order []strin
 		if id == "" {
 			continue
 		}
-		// The default preset lives at the canonical key, with a legacy
-		// "doc:default" fallback for rows written before that key existed.
-		candidates := []string{jailbreakDocPrefix + id}
+		key := jailbreakDocPrefix + id
 		if id == jailbreakDocKey {
-			candidates = []string{jailbreakDocKey, jailbreakDocPrefix + id}
+			key = jailbreakDocKey
 		}
-		var raw, key string
-		for _, candidate := range candidates {
-			err := tx.QueryRowContext(ctx,
-				`SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
-				jailbreakScope, candidate,
-			).Scan(&raw)
-			if isNoRows(err) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			key = candidate
-			break
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
+			jailbreakScope, key).Scan(&raw)
+		if id == jailbreakDocKey && isNoRows(err) {
+			key = jailbreakDocPrefix + id
+			err = tx.QueryRowContext(ctx, `SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
+				jailbreakScope, key).Scan(&raw)
 		}
-		if key == "" {
+		if isNoRows(err) {
 			continue // an id that no longer exists is skipped, not an error
+		}
+		if err != nil {
+			return err
 		}
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(raw), &doc); err != nil {

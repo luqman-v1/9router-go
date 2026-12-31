@@ -29,23 +29,10 @@ func (h *DashboardHandler) HandleGetJailbreak(w http.ResponseWriter, r *http.Req
 
 const maxJailbreakBodyBytes = 512 * 1024
 
-func readJailbreakBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes+1))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
-		return nil, false
-	}
-	if int64(len(body)) > limit {
-		handlerutil.WriteJSONError(w, http.StatusRequestEntityTooLarge,
-			fmt.Sprintf("request body exceeds %d bytes", limit))
-		return nil, false
-	}
-	return body, true
-}
-
-func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
-	if !ok {
 		return
 	}
 	var doc db.JailbreakDoc
@@ -123,8 +110,9 @@ func (h *DashboardHandler) HandleListJailbreakPresets(w http.ResponseWriter, r *
 }
 
 func (h *DashboardHandler) HandlePutJailbreakPreset(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes+1))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var doc db.JailbreakDoc
@@ -224,8 +212,9 @@ func (h *DashboardHandler) HandleGetJailbreakExcludes(w http.ResponseWriter, r *
 }
 
 func (h *DashboardHandler) HandlePutJailbreakExcludes(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes+1))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {
@@ -267,8 +256,9 @@ func slugify(s string) string {
 }
 
 func (h *DashboardHandler) HandleExplainJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {
@@ -311,10 +301,7 @@ func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter,
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "preset not found")
 		return
 	}
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
-		return
-	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4*1024))
 	var req struct {
 		ID string `json:"id"`
 	}
@@ -381,8 +368,9 @@ func (h *DashboardHandler) HandleJailbreakUsage(w http.ResponseWriter, r *http.R
 // forwarded, no upstream is contacted, and the request body is bounded like
 // every other jailbreak write.
 func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {
@@ -433,8 +421,9 @@ func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http
 }
 
 func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 16*1024)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {
@@ -474,8 +463,9 @@ func (h *DashboardHandler) HandleJailbreakModelCatalog(w http.ResponseWriter, r 
 }
 
 func (h *DashboardHandler) HandleDeleteJailbreakModel(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {

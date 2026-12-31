@@ -114,40 +114,28 @@ func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, err
 // read: bindings pointing at missing presets are omitted from the view but
 // never deleted here, because a GET handler must not mutate stored state.
 func (r *Repo) ListJailbreakModelConfigsContext(ctx context.Context) (map[string]JailbreakModelConfig, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	validPresets := map[string]bool{}
-	if err := func() error {
-		pRows, err := r.db.QueryContext(
-			ctx,
-			`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
-			jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
-		)
-		if err != nil {
-			// Without the preset list the orphan filter has no trustworthy
-			// valid set; failing is safer than treating every binding as
-			// orphaned.
-			return fmt.Errorf("list jailbreak presets: %w", err)
+	pRows, err := r.db.QueryContext(ctx,
+		`SELECT key FROM kv WHERE scope = ? AND (key LIKE ? OR key = ?)`,
+		jailbreakScope, jailbreakDocPrefix+"%", jailbreakDocKey,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list jailbreak presets: %w", err)
+	}
+	defer func() { _ = pRows.Close() }()
+	for pRows.Next() {
+		var pk string
+		if err := pRows.Scan(&pk); err != nil {
+			return nil, fmt.Errorf("scan jailbreak preset: %w", err)
 		}
-		defer func() { _ = pRows.Close() }()
-		for pRows.Next() {
-			var pk string
-			if err := pRows.Scan(&pk); err != nil {
-				return fmt.Errorf("scan jailbreak preset: %w", err)
-			}
-			if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
-				validPresets["default"] = true
-			} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
-				validPresets[pk[len(jailbreakDocPrefix):]] = true
-			}
+		if pk == jailbreakDocKey || pk == jailbreakDocPrefix+"default" {
+			validPresets["default"] = true
+		} else if strings.HasPrefix(pk, jailbreakDocPrefix) {
+			validPresets[pk[len(jailbreakDocPrefix):]] = true
 		}
-		if err := pRows.Err(); err != nil {
-			return fmt.Errorf("list jailbreak presets: %w", err)
-		}
-		return nil
-	}(); err != nil {
-		return nil, err
+	}
+	if err := pRows.Err(); err != nil {
+		return nil, fmt.Errorf("list jailbreak presets: %w", err)
 	}
 	// The default document is an implicit preset target: bindings in the
 	// "Default document" pool resolve through it even when no row was saved
@@ -158,42 +146,35 @@ func (r *Repo) ListJailbreakModelConfigsContext(ctx context.Context) (map[string
 	if len(validPresets) > 0 {
 		validPresets["default"] = true
 	}
-
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
+		jailbreakScope, jailbreakModelPrefix+"%",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
 	out := map[string]JailbreakModelConfig{}
-	if err := func() error {
-		rows, err := r.db.QueryContext(
-			ctx,
-			`SELECT key, value FROM kv WHERE scope = ? AND key LIKE ?`,
-			jailbreakScope, jailbreakModelPrefix+"%",
-		)
-		if err != nil {
-			return err
+	for rows.Next() {
+		var k, raw string
+		if err := rows.Scan(&k, &raw); err != nil {
+			return nil, err
 		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var k, raw string
-			if err := rows.Scan(&k, &raw); err != nil {
-				continue
-			}
-			var cfg JailbreakModelConfig
-			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-				continue // malformed row means off
-			}
-			if cfg.Enabled {
-				if cfg.PresetID == "" {
-					cfg.PresetID = "default"
-				}
-				if len(validPresets) > 0 && !validPresets[cfg.PresetID] {
-					continue // orphaned binding: omit, do not mutate on read
-				}
-			}
-			// A binding is listed whether it is on or off: turning one off is a
-			// temporary state the operator toggles back, so it must stay visible.
-			// Only the delete button removes a row.
-			out[k[len(jailbreakModelPrefix):]] = cfg
+		var cfg JailbreakModelConfig
+		if json.Unmarshal([]byte(raw), &cfg) != nil {
+			continue // malformed row means off
 		}
-		return rows.Err()
-	}(); err != nil {
+		if cfg.Enabled {
+			if cfg.PresetID == "" {
+				cfg.PresetID = "default"
+			}
+			if len(validPresets) > 0 && !validPresets[cfg.PresetID] {
+				continue // orphaned binding: omit, do not mutate on read
+			}
+		}
+		out[k[len(jailbreakModelPrefix):]] = cfg
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -22,8 +23,9 @@ func (h *DashboardHandler) HandleListJailbreakSyncSources(w http.ResponseWriter,
 }
 
 func (h *DashboardHandler) HandleSaveJailbreakSyncSources(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 64*1024)
-	if !ok {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
 	var req struct {
@@ -139,8 +141,9 @@ func (h *DashboardHandler) HandleGetJailbreakGithub(w http.ResponseWriter, r *ht
 }
 
 func (h *DashboardHandler) HandleSaveJailbreakGithubToken(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 8*1024)
-	if !ok {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
 	var req struct {

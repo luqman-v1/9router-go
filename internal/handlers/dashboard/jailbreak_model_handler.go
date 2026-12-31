@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -19,8 +20,9 @@ func (h *DashboardHandler) HandleListJailbreakModels(w http.ResponseWriter, r *h
 }
 
 func (h *DashboardHandler) HandleSetJailbreakModel(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	// The id travels in the body rather than the path on purpose: model ids
@@ -64,8 +66,9 @@ func (h *DashboardHandler) HandleSetJailbreakModel(w http.ResponseWriter, r *htt
 }
 
 func (h *DashboardHandler) HandleSetJailbreakKeyModel(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {
@@ -107,8 +110,9 @@ func (h *DashboardHandler) HandleSetJailbreakKeyModel(w http.ResponseWriter, r *
 }
 
 func (h *DashboardHandler) HandleDeleteJailbreakKeyModel(w http.ResponseWriter, r *http.Request) {
-	body, ok := readJailbreakBody(w, r, 4*1024)
-	if !ok {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var req struct {
@@ -140,7 +144,7 @@ func (h *DashboardHandler) HandleListJailbreakKeyBindings(w http.ResponseWriter,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid api key id")
 		return
 	}
-	configs, err := h.Repo.ListJailbreakModelConfigsContext(r.Context())
+	configs, err := h.Repo.ListJailbreakModelConfigs()
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
