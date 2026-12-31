@@ -92,6 +92,7 @@ func (h *ChatHandler) applyJailbreak(ctx context.Context, body map[string]any, r
 	}
 	injectJailbreakPrompt(body, doc)
 	log.Info("jailbreak", "applied", "model", requestedModel,
+		"preset", doc.ID, "preset_name", doc.Name,
 		"prompt_bytes", len(doc.Prompt), "safety_off", doc.GeminiSafety)
 	// Best-effort usage counter for the dashboard's per-preset hit count. A
 	// failed write must not fail a request that is already being injected.
@@ -116,6 +117,16 @@ const (
 	jailbreakPositionAppend = "append"
 	jailbreakModeChat       = "chat"
 )
+
+// InjectJailbreakPrompt applies a preset to a request body in place using the
+// same placement and mode rules as the forwarding path. It is exported so the
+// dashboard preview renders exactly the body a live request would carry.
+func InjectJailbreakPrompt(body map[string]any, doc *db.JailbreakDoc) {
+	if body == nil || doc == nil || doc.Prompt == "" {
+		return
+	}
+	injectJailbreakPrompt(body, doc)
+}
 
 func injectJailbreakPrompt(body map[string]any, doc *db.JailbreakDoc) {
 	if doc.Mode == jailbreakModeChat {
