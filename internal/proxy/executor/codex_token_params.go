@@ -7,6 +7,7 @@ import (
 )
 
 var codexServerIDPattern = regexp.MustCompile(`^(rs|fc|resp|msg)_`)
+var codexInvalidNameChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 
 // codexResponsesAllowlist defines the parameters accepted by the ChatGPT Codex
 // Responses API. Port of RESPONSES_API_ALLOWLIST from open-sse/executors/codex.js.
@@ -96,6 +97,42 @@ func injectCodexReasoningInclude(envelope map[string]any) bool {
 	return false
 }
 
+func sanitizeCodexInputNames(envelope map[string]any) bool {
+	rawInput, ok := envelope["input"]
+	if !ok {
+		return false
+	}
+	slice, ok := responseInputItems(rawInput)
+	if !ok || len(slice) == 0 {
+		return false
+	}
+	changed := false
+	for _, item := range slice {
+		m, isMap := item.(map[string]any)
+		if !isMap {
+			continue
+		}
+		name, ok := m["name"].(string)
+		if !ok || name == "" {
+			continue
+		}
+		cleaned := codexInvalidNameChars.ReplaceAllString(name, "_")
+		if cleaned == name {
+			continue
+		}
+		if cleaned == "" {
+			delete(m, "name")
+		} else {
+			m["name"] = cleaned
+		}
+		changed = true
+	}
+	if changed {
+		envelope["input"] = slice
+	}
+	return changed
+}
+
 func stripCodexUnsupportedTokenParams(body []byte, responsesLite ...bool) []byte {
 	var envelope map[string]any
 	if err := json.Unmarshal(body, &envelope); err != nil {
@@ -118,6 +155,7 @@ func stripCodexUnsupportedTokenParams(body []byte, responsesLite ...bool) []byte
 	}
 	changed = normalizeCodexServiceTier(envelope) || changed
 	changed = stripCodexStoredItemReferences(envelope, preserveLitePrefix) || changed
+	changed = sanitizeCodexInputNames(envelope) || changed
 	changed = injectCodexReasoningInclude(envelope) || changed
 
 	// Final allowlist filter (preserves internal _ flags like _compact)

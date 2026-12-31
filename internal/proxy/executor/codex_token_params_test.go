@@ -122,6 +122,32 @@ func TestStripCodexUnsupportedTokenParams_KeepsOtherFields(t *testing.T) {
 	}
 }
 
+func TestStripCodexUnsupportedTokenParams_SanitizesInputNames(t *testing.T) {
+	raw := []byte(`{
+		"model": "gpt-6.3-astra",
+		"input": [
+			{"type": "function_call", "name": "browse:browse", "call_id": "c1", "arguments": "{}"},
+			{"type": "message", "role": "user", "name": "team lead", "content": [{"type": "input_text", "text": "hi"}]},
+			{"type": "function_call", "name": "read_file.v1-beta", "call_id": "c2", "arguments": "{}"}
+		]
+	}`)
+
+	parsed := decodeBody(t, stripCodexUnsupportedTokenParams(raw))
+	items, ok := parsed["input"].([]any)
+	if !ok || len(items) != 3 {
+		t.Fatalf("input = %#v, want 3 items", parsed["input"])
+	}
+	if got := items[0].(map[string]any)["name"]; got != "browse_browse" {
+		t.Errorf("input[0].name = %v, want browse_browse", got)
+	}
+	if got := items[1].(map[string]any)["name"]; got != "team_lead" {
+		t.Errorf("input[1].name = %v, want team_lead", got)
+	}
+	if got := items[2].(map[string]any)["name"]; got != "read_file.v1-beta" {
+		t.Errorf("input[2].name = %v, want read_file.v1-beta", got)
+	}
+}
+
 // The unit tests above pin the helper; this one pins the wiring, because a
 // helper that ForwardCodex never calls would leave the 400 exactly as
 // reported. The fake upstream rejects the body the way ChatGPT does, so a
