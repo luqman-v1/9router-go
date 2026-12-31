@@ -7,9 +7,9 @@ toolchain go1.27.5
 require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/beevik/etree v1.8.1
-	github.com/bogdanfinn/fhttp v0.7.3
+	github.com/bogdanfinn/fhttp v0.7.5
 	github.com/bogdanfinn/tls-client v1.18.1
-	github.com/bogdanfinn/utls v1.8.2-barnius
+	github.com/bogdanfinn/utls v1.8.3-barnius
 	github.com/getlantern/systray v1.2.2
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/godbus/dbus/v5 v5.2.4
