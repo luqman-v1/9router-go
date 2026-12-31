@@ -176,9 +176,12 @@ func (h *MediaHandler) tryElevenLabsMusicConn(
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsMusicMaxResponse+1))
 	if err != nil {
 		return http.StatusBadGateway, "read response: " + err.Error(), r.Context().Err() == nil, false
+	}
+	if int64(len(respBody)) > elevenLabsMusicMaxResponse {
+		return http.StatusBadGateway, "elevenlabs music response exceeded size limit", false, false
 	}
 
 	if resp.StatusCode != http.StatusOK {

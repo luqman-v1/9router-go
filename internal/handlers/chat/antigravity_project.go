@@ -196,9 +196,13 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, antigravityProjectMaxResponse+1))
 	if err != nil {
 		log.Warn("antigravity", "loadCodeAssist read failed — trying onboarding", "error", err)
+		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
+	}
+	if int64(len(body)) > antigravityProjectMaxResponse {
+		log.Warn("antigravity", "loadCodeAssist response exceeded size limit — trying onboarding")
 		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -295,7 +299,7 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 			continue
 		}
 
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, antigravityProjectMaxResponse+1))
 		resp.Body.Close()
 		cancelAttempt()
 		if err != nil {
@@ -304,6 +308,10 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 				return "", false, false
 			}
 			continue
+		}
+		if int64(len(body)) > antigravityProjectMaxResponse {
+			log.Error("antigravity", "onboardUser response exceeded size limit")
+			return "", false, false
 		}
 
 		if resp.StatusCode != http.StatusOK {

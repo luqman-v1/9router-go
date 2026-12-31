@@ -322,9 +322,12 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		return &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("antigravity search upstream returned %d: %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
 	}
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, antigravitySearchMaxResponse+1))
 	if err != nil {
 		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("read antigravity search response: %v", err), Retryable: true}
+	}
+	if int64(len(respBytes)) > antigravitySearchMaxResponse {
+		return &searchUpstreamError{Status: http.StatusBadGateway, Message: "antigravity search response exceeded size limit", Retryable: false}
 	}
 
 	// Parse grounding metadata

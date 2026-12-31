@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -368,7 +369,13 @@ var qoderLiveDoer = func() executor.QoderDoer {
 			return 0, nil, err
 		}
 		defer func() { _ = resp.Body.Close() }()
-		data, err := io.ReadAll(resp.Body)
-		return resp.StatusCode, data, err
+		data, err := io.ReadAll(io.LimitReader(resp.Body, liveCatalogMaxResponse+1))
+		if err != nil {
+			return resp.StatusCode, nil, err
+		}
+		if int64(len(data)) > liveCatalogMaxResponse {
+			return resp.StatusCode, nil, fmt.Errorf("live catalog response exceeded size limit")
+		}
+		return resp.StatusCode, data, nil
 	}
 }
