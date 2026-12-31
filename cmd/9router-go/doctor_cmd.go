@@ -47,10 +47,6 @@ func (c DoctorCheck) Format() string {
 	return out
 }
 
-func runDoctor(portOverride int) error {
-	return runDoctorWithPort(portOverride, portOverride != 0)
-}
-
 func runDoctorWithPort(portOverride int, portSet bool) error {
 	cfg := config.LoadConfig()
 	probePort := portOverride
