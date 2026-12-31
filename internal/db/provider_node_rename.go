@@ -138,41 +138,43 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 }
 
 func renameCustomModels(tx *sql.Tx, oldID, newID string) ([]renamedCustomModel, error) {
-	rows, err := tx.Query(`SELECT key, value FROM kv WHERE scope = 'customModels'`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	type row struct{ key, value string }
 	var inserts, deletes []row
 	var moved []renamedCustomModel
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
+	if err := func() error {
+		rows, err := tx.QueryContext(context.Background(), `SELECT key, value FROM kv WHERE scope = 'customModels'`)
+		if err != nil {
+			return err
 		}
-		alias, rest, ok := splitCustomModelKey(key)
-		if !ok {
-			continue
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var key, value string
+			if err := rows.Scan(&key, &value); err != nil {
+				return err
+			}
+			alias, rest, ok := splitCustomModelKey(key)
+			if !ok {
+				continue
+			}
+			rewritten, valueChanged := rewriteCustomModelValue(value, oldID, newID)
+			if alias != oldID && !valueChanged {
+				continue
+			}
+			newKey := key
+			if alias == oldID {
+				newKey = newID + rest
+				moved = append(moved, renamedCustomModel{
+					oldKey: key,
+					newKey: newKey,
+					alias:  alias,
+					model:  customModelKeyModel(rest),
+				})
+			}
+			deletes = append(deletes, row{key: key})
+			inserts = append(inserts, row{key: newKey, value: rewritten})
 		}
-		rewritten, valueChanged := rewriteCustomModelValue(value, oldID, newID)
-		if alias != oldID && !valueChanged {
-			continue
-		}
-		newKey := key
-		if alias == oldID {
-			newKey = newID + rest
-			moved = append(moved, renamedCustomModel{
-				oldKey: key,
-				newKey: newKey,
-				alias:  alias,
-				model:  customModelKeyModel(rest),
-			})
-		}
-		deletes = append(deletes, row{key: key})
-		inserts = append(inserts, row{key: newKey, value: rewritten})
-	}
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	}(); err != nil {
 		return nil, err
 	}
 	for _, d := range deletes {
@@ -251,34 +253,36 @@ func renameDisabledModels(tx *sql.Tx, oldID, newID string) error {
 }
 
 func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
-	rows, err := tx.Query(`SELECT key, value FROM kv WHERE scope = 'modelAliases'`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	type row struct{ key, value string }
 	var inserts, deletes []row
-	for rows.Next() {
-		var key, raw string
-		if err := rows.Scan(&key, &raw); err != nil {
-			return err
-		}
-		rewritten, ok := replaceModelPrefix(parseJSONString(raw), oldID, newID)
-		if !ok {
-			continue
-		}
-		value, err := json.Marshal(rewritten)
+	if err := func() error {
+		rows, err := tx.QueryContext(context.Background(), `SELECT key, value FROM kv WHERE scope = 'modelAliases'`)
 		if err != nil {
 			return err
 		}
-		if key == oldID {
-			deletes = append(deletes, row{key: key})
-			inserts = append(inserts, row{key: newID, value: string(value)})
-			continue
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var key, raw string
+			if err := rows.Scan(&key, &raw); err != nil {
+				return err
+			}
+			rewritten, ok := replaceModelPrefix(parseJSONString(raw), oldID, newID)
+			if !ok {
+				continue
+			}
+			value, err := json.Marshal(rewritten)
+			if err != nil {
+				return err
+			}
+			if key == oldID {
+				deletes = append(deletes, row{key: key})
+				inserts = append(inserts, row{key: newID, value: string(value)})
+				continue
+			}
+			inserts = append(inserts, row{key: key, value: string(value)})
 		}
-		inserts = append(inserts, row{key: key, value: string(value)})
-	}
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	}(); err != nil {
 		return err
 	}
 	for _, d := range deletes {
@@ -315,31 +319,33 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string, moved []renamedCustomMo
 	// A node can also have been spelled out through a bare model id when the
 	// combo was authored before the node existed; only the fully qualified
 	// forms are rewritten, since the bare form is ambiguous across nodes.
-	rows, err := tx.Query(`SELECT id, models FROM combos`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	type update struct{ id, models string }
 	var updates []update
-	for rows.Next() {
-		var id, models string
-		if err := rows.Scan(&id, &models); err != nil {
+	if err := func() error {
+		rows, err := tx.QueryContext(context.Background(), `SELECT id, models FROM combos`)
+		if err != nil {
 			return err
 		}
-		rewritten := models
-		changed := false
-		for from, to := range byModel {
-			if strings.Contains(rewritten, from) {
-				rewritten = strings.ReplaceAll(rewritten, from, to)
-				changed = true
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, models string
+			if err := rows.Scan(&id, &models); err != nil {
+				return err
+			}
+			rewritten := models
+			changed := false
+			for from, to := range byModel {
+				if strings.Contains(rewritten, from) {
+					rewritten = strings.ReplaceAll(rewritten, from, to)
+					changed = true
+				}
+			}
+			if changed {
+				updates = append(updates, update{id: id, models: rewritten})
 			}
 		}
-		if changed {
-			updates = append(updates, update{id: id, models: rewritten})
-		}
-	}
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	}(); err != nil {
 		return err
 	}
 

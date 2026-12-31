@@ -100,7 +100,7 @@ func (r *Repo) readProviderPoolOrder(tx *sql.Tx, provider, id string) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var order []string
 	for rows.Next() {
 		var rowID string
