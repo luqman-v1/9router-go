@@ -30,6 +30,7 @@ type Repo struct {
 	// Every jailbreak write stores nil to invalidate it. Like activePoolIDs
 	// it lives on the Repo because the answer belongs to one database.
 	jbRules atomic.Value // *jailbreakRuleset
+	jbGen   atomic.Uint64
 	// nodeSpend caches the incremental spend base of a custom provider node's
 	// lifetime token quota (ProviderTokenUsage). Like activePoolIDs it lives on
 	// the Repo: the base is only true for the database it was summed from, so
