@@ -200,6 +200,32 @@ func TestDoRequest_AbandonsRetryWhenClientIsGone(t *testing.T) {
 	}
 }
 
+func TestRetryTransientUpstream_ClientGoneDuringBackoffReturnsContextError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls atomic.Int32
+	_, err := retryTransientUpstream(ctx, func(context.Context) (*http.Response, error) {
+		calls.Add(1)
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			cancel()
+		}()
+		return nil, &UpstreamError{
+			StatusCode: http.StatusServiceUnavailable,
+			Body:       []byte(`{"error":{"code":"service_overloaded"}}`),
+		}
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled when client disconnects during backoff, got %T: %v", err, err)
+	}
+	var ue *UpstreamError
+	if errors.As(err, &ue) {
+		t.Fatalf("abandoned retry must not surface *UpstreamError (got status %d)", ue.StatusCode)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("expected 1 upstream attempt before cancellation, got %d", got)
+	}
+}
+
 func TestSleepCtx_ReturnsImmediatelyForNonPositiveDelay(t *testing.T) {
 	if err := sleepCtx(context.Background(), 0); err != nil {
 		t.Errorf("zero delay should not report a context error, got %v", err)

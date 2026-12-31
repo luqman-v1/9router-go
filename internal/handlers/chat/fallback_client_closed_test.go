@@ -85,3 +85,44 @@ func TestClientClosedBodyMatchesCombo(t *testing.T) {
 		t.Errorf("clientClosedBody = %s, want %s", clientClosedBody, want)
 	}
 }
+
+func TestHandleAccountFallback_ClientGoneDuringRetryBackoffDoesNotParkAccount(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"error":{"code":"service_overloaded","message":"overloaded"}}`))
+		cancel()
+	}))
+	defer srv.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-1', 'conn-2')`); err != nil {
+		t.Fatalf("clear seeded connections: %v", err)
+	}
+	seedConnDB(t, database, "deepseek", "conn-backoff-cancel", "sk-cancel", srv.URL)
+
+	repo := db.NewRepo(database)
+	h := NewChatHandler(repo)
+	body := []byte(`{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}]}`)
+	rec := httptest.NewRecorder()
+	err := h.handleAccountFallback(ctx, rec, "deepseek", "deepseek-chat", "", body, false, false, "/v1/chat/completions")
+	if err == nil {
+		t.Fatal("expected an error when client cancels during retry backoff")
+	}
+
+	var ue *upstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != StatusClientClosedRequest {
+		t.Fatalf("expected 499 client-closed error, got %T: %v", err, err)
+	}
+
+	if locked, _ := repo.IsConnectionModelLocked(context.Background(), "conn-backoff-cancel", "deepseek-chat"); locked {
+		t.Fatal("connection model must not be locked when client disconnects during retry backoff")
+	}
+	if backoff := repo.GetConnectionBackoffLevel(context.Background(), "conn-backoff-cancel"); backoff != 0 {
+		t.Fatalf("expected backoff level 0 for client-gone retry abandonment, got %d", backoff)
+	}
+}
