@@ -84,6 +84,7 @@ func NormalizeJailbreakKeywords(in []JailbreakKeyword) ([]JailbreakKeyword, erro
 }
 
 type jailbreakRuleset struct {
+	gen     uint64
 	exact   map[string]JailbreakModelConfig
 	presets map[string]*JailbreakDoc
 	rules   []jailbreakKeywordRule // include rules, ordered by preset id
@@ -119,8 +120,11 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 					continue
 				}
 				cfg, ok := keyCfgs[id]
-				if !ok || !cfg.Enabled {
+				if !ok {
 					continue
+				}
+				if !cfg.Enabled {
+					return nil, nil // a key-scoped off suppresses global and keyword rules
 				}
 				presetID := cfg.PresetID
 				if presetID == "" {
@@ -241,6 +245,16 @@ func (rs *jailbreakRuleset) exactMatchFor(id string, ids []string) (*JailbreakMa
 			Detail:    "An exact binding matched, but that preset's own exclude list denies this id.",
 		}, true
 	}
+	if doc.Prompt == "" {
+		return &JailbreakMatch{
+			Injected:   false,
+			Reason:     "empty-prompt",
+			PresetID:   doc.ID,
+			PresetName: doc.Name,
+			MatchedID:  id,
+			Detail:     "An exact binding matched, but its preset has no prompt to inject.",
+		}, true
+	}
 	return &JailbreakMatch{
 		Injected:   true,
 		Reason:     "exact-binding",
@@ -274,31 +288,41 @@ func (rs *jailbreakRuleset) excluded(presetID string, ids []string) bool {
 }
 
 func (r *Repo) jailbreakRuleset() *jailbreakRuleset {
-	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil {
+	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil && rs.gen == r.jbGen.Load() {
 		return rs
 	}
 	r.jbBuild.Lock()
 	defer r.jbBuild.Unlock()
-	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil {
+	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil && rs.gen == r.jbGen.Load() {
 		return rs
 	}
-	rs, err := r.buildJailbreakRuleset()
-	if err != nil {
-		// One failed build must not become a query per request, and it must
-		// not inject anything either: an empty snapshot means pass-through.
-		log.Warn("jailbreak", "ruleset build failed", "error", err)
-		rs = &jailbreakRuleset{
-			exact:          map[string]JailbreakModelConfig{},
-			presets:        map[string]*JailbreakDoc{},
-			presetExcludes: map[string][]jailbreakKeywordRule{},
-			variants:       map[string]*JailbreakVariant{},
+	var rs *jailbreakRuleset
+	for attempt := 0; attempt < 8; attempt++ {
+		gen := r.jbGen.Load()
+		var err error
+		rs, err = r.buildJailbreakRuleset()
+		if err != nil {
+			// One failed build must not become a query per request, and it must
+			// not inject anything either: an empty snapshot means pass-through.
+			log.Warn("jailbreak", "ruleset build failed", "error", err)
+			rs = &jailbreakRuleset{
+				exact:          map[string]JailbreakModelConfig{},
+				presets:        map[string]*JailbreakDoc{},
+				presetExcludes: map[string][]jailbreakKeywordRule{},
+				variants:       map[string]*JailbreakVariant{},
+			}
+		}
+		rs.gen = gen
+		if r.jbGen.Load() == gen {
+			r.jbRules.Store(rs)
+			return rs
 		}
 	}
-	r.jbRules.Store(rs)
 	return rs
 }
 
 func (r *Repo) invalidateJailbreakRuleset() {
+	r.jbGen.Add(1)
 	r.jbRules.Store((*jailbreakRuleset)(nil))
 }
 
@@ -365,7 +389,7 @@ func (r *Repo) buildJailbreakRuleset() (*jailbreakRuleset, error) {
 			continue // a malformed row means off
 		}
 		var cfg JailbreakModelConfig
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil || !cfg.Enabled {
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			continue
 		}
 		if cfg.PresetID == "" {
@@ -542,8 +566,17 @@ func (r *Repo) ExplainJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakMa
 					continue
 				}
 				cfg, ok := keyCfgs[id]
-				if !ok || !cfg.Enabled {
+				if !ok {
 					continue
+				}
+				if !cfg.Enabled {
+					return &JailbreakMatch{
+						Injected:  false,
+						Reason:    "key-disabled",
+						PresetID:  cfg.PresetID,
+						MatchedID: id,
+						Detail:    "A key-scoped binding for this model is switched off, so the global binding and keyword rules are skipped.",
+					}, nil
 				}
 				presetID := cfg.PresetID
 				if presetID == "" {
@@ -560,6 +593,16 @@ func (r *Repo) ExplainJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakMa
 						PresetID:  presetID,
 						MatchedID: id,
 						Detail:    "A key-scoped binding matched, but that preset's own exclude list denies this id.",
+					}, nil
+				}
+				if doc.Prompt == "" {
+					return &JailbreakMatch{
+						Injected:   false,
+						Reason:     "empty-prompt",
+						PresetID:   presetID,
+						PresetName: doc.Name,
+						MatchedID:  id,
+						Detail:     "A key-scoped binding matched, but its preset has no prompt to inject.",
 					}, nil
 				}
 				return &JailbreakMatch{
