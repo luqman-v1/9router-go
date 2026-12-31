@@ -2,7 +2,9 @@ package translator
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -74,12 +76,12 @@ func NewSessionKey(prefix string) string {
 	return fmt.Sprintf("%s-%d-%d", prefix, sessionNow().UnixNano(), sessionCounter.Add(1))
 }
 
+// isTruncatedJSON reports whether the chunk failed to parse because the
+// payload ended mid-object. The v2 decoder reports every truncation shape as
+// a *jsontext.SyntacticError that unwraps to io.ErrUnexpectedEOF, so the
+// classification survives wrapping instead of matching the message text.
 func isTruncatedJSON(err error) bool {
-	if err == nil {
-		return false
-	}
-	s := err.Error()
-	return strings.Contains(s, "unexpected end of JSON input") || strings.Contains(s, "unexpected EOF")
+	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 var pruneInterval = 30 * time.Second
