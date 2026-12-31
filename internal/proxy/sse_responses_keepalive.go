@@ -10,14 +10,6 @@ const keepaliveFallbackModel = "keepalive"
 
 const maxPendingKeepAliveLine = 256 * 1024
 
-// syntheticKeepAliveSequenceNumber is the seed sequence for a
-// keep-alive emitted before the real stream has been observed; the
-// translator numbers its own first event 1, so the seed mirrors that
-// convention (OmniRoute open-sse/utils/responsesSequence.ts prior art).
-// With the id-stable contract such a tick is the comment frame instead
-// (see responsesKeepAlive), so the seed only bounds maxSeq.
-const syntheticKeepAliveSequenceNumber = 1
-
 // responsesKeepAlive rebuilds the Responses-lane keep-alive frame from the
 // identity of the real stream: once a whole identity-carrying data: line
 // (response.created / response.in_progress) has been written downstream, the

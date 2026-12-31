@@ -176,9 +176,13 @@ func (h *MediaHandler) tryElevenLabsMusicConn(
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	const elevenLabsMusicMaxResponse = 32 << 20 // 32MB, the STT lane's ceiling: a generated track is single-digit MB
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsMusicMaxResponse+1))
 	if err != nil {
 		return http.StatusBadGateway, "read response: " + err.Error(), r.Context().Err() == nil, false
+	}
+	if len(respBody) > elevenLabsMusicMaxResponse {
+		return http.StatusBadGateway, "elevenlabs music response exceeded size limit", r.Context().Err() == nil, false
 	}
 
 	if resp.StatusCode != http.StatusOK {
