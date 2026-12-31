@@ -60,9 +60,11 @@ func TestDeduplicateLinesMatchesReference(t *testing.T) {
 		"\n\n\n",
 		"  spaced  \n \tspaced\t \n  spaced  \n  spaced  \n  spaced  ",
 		"a\na\na\n\n\n\nb\nb\nb",
+		"\u00a0a\u00a0\na\na",
+		"\u2003x\nx\u2003\nx\n\u00a0x",
 	}
 	rng := rand.New(rand.NewSource(42))
-	alphabet := []string{"", "a", "bb", "  c  ", "\t", "longer line with content 123"}
+	alphabet := []string{"", "a", "bb", "  c  ", "\t", "longer line with content 123", "\u00a0a\u00a0", "\u2003a\u2003"}
 	for i := 0; i < 3000; i++ {
 		var sb strings.Builder
 		n := rng.Intn(30)

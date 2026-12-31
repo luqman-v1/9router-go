@@ -159,7 +159,7 @@ func DeduplicateLines(s string) (string, bool) {
 		}
 		// Extend the run over following lines equal to this one, byte-wise
 		// or whitespace-trimmed.
-		trimmedHead := trimRange(s[start:end])
+		trimmedHead := strings.TrimSpace(s[start:end])
 		j := next
 		count := 1
 		for j <= len(s) {
@@ -168,7 +168,7 @@ func DeduplicateLines(s string) (string, bool) {
 			if jEnd == len(s) {
 				jNext = len(s) + 1
 			}
-			if s[j:jEnd] != s[start:end] && (trimmedHead == "" || trimRange(s[j:jEnd]) != trimmedHead) {
+			if s[j:jEnd] != s[start:end] && (trimmedHead == "" || strings.TrimSpace(s[j:jEnd]) != trimmedHead) {
 				break
 			}
 			count++
@@ -205,25 +205,6 @@ func indexNL(s string, pos int) int {
 		return pos + i
 	}
 	return len(s)
-}
-
-func trimRange(s string) string {
-	l, r := 0, len(s)
-	for l < r && isSpace(s[l]) {
-		l++
-	}
-	for r > l && isSpace(s[r-1]) {
-		r--
-	}
-	return s[l:r]
-}
-
-func isSpace(c byte) bool {
-	switch c {
-	case ' ', '\t', '\n', '\v', '\f', '\r':
-		return true
-	}
-	return false
 }
 
 // DetectCategory identifies the command or tool domain of the given text.
