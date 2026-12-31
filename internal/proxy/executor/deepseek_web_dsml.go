@@ -16,13 +16,10 @@ var (
 	// An opening tag is `<` followed by the namespace. It cannot match a closing
 	// tag, whose `<` is followed by `/` — so a scan for openers never trips over
 	// a terminator.
-	deepSeekDSMLBlockOpen     = regexp.MustCompile(`<[｜|]{1,2}\s*DSML\s*[｜|]{1,2}`)
-	deepSeekDSMLCallsOpen     = regexp.MustCompile(`<[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*calls\b`)
 	deepSeekDSMLInvokeOpen    = regexp.MustCompile(`<[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*invoke\b`)
 	deepSeekDSMLParameterOpen = regexp.MustCompile(`<[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*parameter\b`)
 
 	// A closing tag may or may not carry the slash, so `/?` is deliberate.
-	deepSeekDSMLCallsClose     = regexp.MustCompile(`</?[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*calls\s*>`)
 	deepSeekDSMLInvokeClose    = regexp.MustCompile(`</?[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*invoke\s*>`)
 	deepSeekDSMLParameterClose = regexp.MustCompile(`</?[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*parameter\s*>`)
 	// Any opening or closing DSML tag, whatever element it names. The scrubber
@@ -207,10 +204,6 @@ func deepSeekDSMLAttribute(attributes, key string) string {
 
 func isDSMLAttrBreak(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
-func deepSeekDSMLArguments(body string) string {
-	return deepSeekDSMLArgumentsFrom(deepSeekDSMLParameters(body))
 }
 
 func deepSeekDSMLParameters(body string) map[string]string {
@@ -416,8 +409,4 @@ func deepSeekStripDSML(text string) string {
 	clean, _ := scrubber.scrub(text)
 	// The element is gone, and with it the whitespace that hugged it.
 	return strings.TrimSpace(clean)
-}
-
-func deepSeekDSMLInvokeCount(text string) int {
-	return len(deepSeekDSMLInvokeOpen.FindAllStringIndex(text, -1))
 }

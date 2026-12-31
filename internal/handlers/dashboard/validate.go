@@ -219,13 +219,6 @@ func validateRandomHex(n int) string {
 	return hex.EncodeToString(buf)
 }
 
-func validateTruncate(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
 func validateAuthHeaders(cfg providers.ProviderConfig, apiKey string) map[string]string {
 	headers := map[string]string{}
 	for k, v := range cfg.StaticHeaders {

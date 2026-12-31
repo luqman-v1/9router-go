@@ -127,7 +127,6 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 			invalidateLeaseForPinDrop(ctx, reason)
 			log.Warn("connections", "pinned connection ineligible, falling back to strategy",
 				"provider", provider, "conn", conn.ID, "reason", reason)
-			connectionID = ""
 			conn = nil
 		}
 	}
