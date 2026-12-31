@@ -288,9 +288,13 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 		return resp.StatusCode, errText, false, false
 	}
 
-	audioBytes, err := io.ReadAll(resp.Body)
+	const ttsForwardMaxResponse = 32 << 20 // 32MB, the audio lanes' ceiling
+	audioBytes, err := io.ReadAll(io.LimitReader(resp.Body, ttsForwardMaxResponse+1))
 	if err != nil {
 		return http.StatusBadGateway, "failed to read nvidia audio response", true, false
+	}
+	if len(audioBytes) > ttsForwardMaxResponse {
+		return http.StatusBadGateway, "nvidia audio response exceeded size limit", true, false
 	}
 
 	if h.Repo != nil {

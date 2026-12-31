@@ -118,7 +118,7 @@ jobs:
       # without one unreviewable reformat commit that would conflict with every
       # open PR. Paying the baseline down is a separate, reviewable change.
       - name: golangci-lint (new findings only)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --timeout 10m --new-from-rev=${{ steps.base.outputs.rev }}
@@ -216,10 +216,11 @@ jobs:
 
           # The titles that legitimately carry no fragment: a version bump
           # (VERSION plus the updater fallback, whose release page is written by
-          # hand at tag time) and the bot's image optimisation. Matching the
-          # documented exemption keeps the rule exactly that narrow.
+          # hand at tag time), Dependabot dependency bumps, and the bot's image
+          # optimisation. Matching the documented exemption keeps the rule
+          # exactly that narrow.
           case "${PR_TITLE}" in
-            chore:*|\[ImgBot\]*)
+            chore:*|chore\(deps\):*|chore\(deps-dev\):*|\[ImgBot\]*)
               echo "exempt title, no fragment required: ${PR_TITLE}"
               exit 0
               ;;
