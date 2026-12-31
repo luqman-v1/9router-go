@@ -150,6 +150,9 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 			} else if caps, ok := pCaps[baseModel]; ok {
 				res = mergeCapabilities(DefaultCapabilities, caps)
 				resolved = true
+			} else if caps, ok := pCaps[ResolveAlias(provider)+"/"+model]; ok {
+				res = mergeCapabilities(DefaultCapabilities, caps)
+				resolved = true
 			}
 		}
 	}

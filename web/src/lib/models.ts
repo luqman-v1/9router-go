@@ -4301,6 +4301,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Kimi K3.1 Pro Highspeed (Code)"
     },
     {
+      "id": "k3.2-flash",
+      "name": "Kimi K3.2 Flash (Code)"
+    },
+    {
       "id": "kimi-k3.1-pro",
       "name": "Kimi K3.1 Pro"
     },
@@ -9237,6 +9241,7 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     { "id": "k3", "name": "k3" },
     { "id": "k3.1-pro", "name": "k3.1-pro" },
     { "id": "k3.1-pro-highspeed", "name": "k3.1-pro-highspeed" },
+    { "id": "k3.2-flash", "name": "k3.2-flash" },
     { "id": "kimi-k3.1-pro", "name": "kimi-k3.1-pro" },
     { "id": "kimi-for-coding", "name": "kimi-for-coding" },
     { "id": "kimi-for-coding-highspeed", "name": "kimi-for-coding-highspeed" },

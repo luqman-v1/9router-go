@@ -47,7 +47,7 @@ func RegisterAll() {
 	Register("nanobanana", func() Executor { return ForwardOpenAI })
 	Register("opencode-go", func() Executor { return ForwardOpencodeGo })
 	Register("opencode-zen", func() Executor { return ForwardOpencodeZen })
-	Register("vercel-ai-gateway", func() Executor { return ForwardOpenAI })
+	Register("vercel-ai-gateway", func() Executor { return ForwardVercelAIGateway })
 	Register("volcengine-ark", func() Executor { return ForwardOpenAI })
 	Register("xiaomi-mimo", func() Executor { return ForwardOpenAI })
 	Register("xiaomi-tokenplan", func() Executor { return ForwardOpenAI })

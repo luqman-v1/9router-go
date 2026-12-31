@@ -58,7 +58,7 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 // builder that matches its surface. Kept apart from HandleEmbeddings so a
 // combo seat is prepared exactly like a top-level request.
 func (h *MediaHandler) embeddingsSeatPlan(body []byte, modelInfo *chat.ModelInfo) ([]byte, func(string) string) {
-	finalBody := handlerutil.UpdateModelInBody(body, modelInfo.Model)
+	finalBody := handlerutil.UpdateModelInBody(body, providers.UpstreamModelID(modelInfo.Provider, modelInfo.Model))
 	alias := providers.ResolveAlias(modelInfo.Provider)
 	// Google Gemini embeddings forward dimensions as outputDimensionality (upstream #1366).
 	if alias == "gemini" {
@@ -128,7 +128,7 @@ func (h *MediaHandler) HandleRerank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	finalBody := handlerutil.UpdateModelInBody(body, modelInfo.Model)
+	finalBody := handlerutil.UpdateModelInBody(body, providers.UpstreamModelID(modelInfo.Provider, modelInfo.Model))
 	h.forwardJSONMediaLane(w, r, body, finalBody, modelInfo, "/v1/rerank", false, buildRerankURL)
 }
 

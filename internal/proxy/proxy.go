@@ -167,6 +167,35 @@ func strictOnly(ctx context.Context) bool {
 	return ok && intended
 }
 
+type noReplayCtxKey struct{}
+
+// WithNoReplay marks ctx so a transport failure never replays the request
+// on a direct connection unless the failure proves the request was never
+// sent (decolua/9router 804f7fb2). Used for billable creation POSTs, where a
+// replay would start a second paid job.
+func WithNoReplay(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noReplayCtxKey{}, true)
+}
+
+func noReplay(ctx context.Context) bool {
+	v, ok := ctx.Value(noReplayCtxKey{}).(bool)
+	return ok && v
+}
+
+// isUnsentFailure reports whether err proves the request never reached the
+// upstream: a proxy CONNECT refusal, a refused dial to the proxy, or a TLS
+// certificate failure on the tunnel. Any other transport error is ambiguous
+// — the upstream may already hold the request.
+func isUnsentFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "proxyconnect") ||
+		strings.Contains(msg, "proxy") && strings.Contains(msg, "connection refused") ||
+		isCertificateFailure(err)
+}
+
 // StrictProxy reports whether ctx forbids routing around the assigned proxy.
 // Exported for the executor retry layer, which must not answer a strict-proxy
 // caller with a direct replay.

@@ -381,7 +381,7 @@ func (h *ChatHandler) resolvePrefixProvider(ctx context.Context, prefix string, 
 // provider all pass through unchanged.
 func (h *ChatHandler) wireModelForNode(provider, model string) string {
 	if !isCompatibleProviderID(provider) {
-		return model
+		return providers.UpstreamModelID(provider, model)
 	}
 	prefix := h.providerNodePrefixMap()[provider]
 	if prefix == "" {

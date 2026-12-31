@@ -134,6 +134,8 @@ func GetCapabilitiesDetailForModel(provider, model string) CapabilitiesDetail {
 			fill(c.ContextWindow, c.MaxOutput)
 		} else if c, found := pCaps[baseModel]; found {
 			fill(c.ContextWindow, c.MaxOutput)
+		} else if c, found := pCaps[ResolveAlias(provider)+"/"+model]; found {
+			fill(c.ContextWindow, c.MaxOutput)
 		}
 	}
 	if c, m := lookupCanonicalStaticLimits(provider, model); c > 0 || m > 0 {

@@ -20,6 +20,7 @@ import (
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/usagetracker"
 )
 
@@ -296,7 +297,11 @@ func (h *MediaHandler) tryMediaForwardConn(
 		}
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(attemptBody))
+	reqCtx := r.Context()
+	if isVideoCreateEndpoint(endpoint) {
+		reqCtx = proxy.WithNoReplay(reqCtx)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, targetURL, bytes.NewReader(attemptBody))
 	if err != nil {
 		log.Error("media", "create request failed", "endpoint", endpoint, "error", err)
 		return &mediaForwardAttemptErr{status: http.StatusInternalServerError, jsonMsg: "failed to create request", retryable: false}
@@ -339,7 +344,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		}
 	}
 	start := time.Now()
-	resp, err := doDirectOrClient(r.Context(), client, req, shouldRetryDirect(connData))
+	resp, err := doDirectOrClient(r.Context(), client, req, shouldRetryDirect(connData) && !isVideoCreateEndpoint(endpoint))
 	if err != nil {
 		log.Error("media", "upstream request failed", "endpoint", endpoint, "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connIDStr, "error", err)
 		return &mediaForwardAttemptErr{

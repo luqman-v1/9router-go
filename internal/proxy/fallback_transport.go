@@ -60,6 +60,10 @@ func (t *FallbackTransport) RoundTrip(req *http.Request) (*http.Response, error)
 			log.Warn("proxy", "proxy failed, strict forbids direct fallback", "url", req.URL.String(), "error", err)
 			return resp, err
 		}
+		if noReplay(req.Context()) && !isUnsentFailure(err) {
+			log.Warn("proxy", "proxy failed, no-replay forbids direct fallback", "url", req.URL.String(), "error", err)
+			return resp, err
+		}
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
