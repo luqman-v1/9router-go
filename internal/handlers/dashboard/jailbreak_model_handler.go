@@ -10,7 +10,7 @@ import (
 )
 
 func (h *DashboardHandler) HandleListJailbreakModels(w http.ResponseWriter, r *http.Request) {
-	configs, err := h.Repo.ListJailbreakModelConfigs()
+	configs, err := h.Repo.ListJailbreakModelConfigsContext(r.Context())
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return

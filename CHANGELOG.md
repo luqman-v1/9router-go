@@ -1,5 +1,47 @@
 # Changelog
 
+## [v1.9.23-exp.2] - 2026-12-31
+
+### fix(oauth): AutoClaw captcha popup completes after a correct drag
+
+- `runAutoclawCaptcha` resolved its callback promise with `undefined`, which the Aliyun SDK forwards as the biz result — with no result to forward, its result handler never ran and the popup spun in its verifying state after a correct slider drag (#3198). The callback now returns `{captchaResult: true, bizResult: true}` and settling happens from `onBizResultCallback(true)`/`success`, single-shot, with a throwing SDK `destroy()` no longer skipping cleanup. Covered by a unit test that fails on the base commit.
+
+### test(dashboard): provider connection speed e2e
+
+- Browser e2e from #3154 asserting toggle, group-switch, quota and Bulk Add request counts and visible state across two providers. Final slice of the #3154 split.
+
+### perf(dashboard): Bulk Add posts batches to the bulk endpoint
+
+- Bulk Add for plain API-key providers now posts up to 100 keys per request with progress and a Stop button; keys are saved enabled and shown as "unverified", with an optional check-each-key path keeping the old validate-then-save behaviour. Split from #3154.
+
+### test(dashboard): bulk endpoint provider sweep and benchmark
+
+- Exhaustive registered-provider eligibility test, tampered-seal refusal, batch limits, and the import benchmark from #3154 (300 creates into 535 existing rows).
+
+### test(dashboard): bulk connection endpoint core tests
+
+- SQLite tests for the bulk endpoint from #3154: duplicates, per-row database rejection, sealed storage, privileged-field refusal, auth and audit redaction, identity dedup and whole-batch rollback.
+
+### feat(dashboard): bulk connection import endpoint
+
+- New authenticated `POST /api/connections/bulk`: 1 to 100 plain API-key connections per request, 1 MiB cap, unknown fields rejected, one transaction with sealed credentials, duplicate checks and per-row results. Providers whose form needs more than a name and a key are refused. Split from #3154, with a PostgreSQL-backed endpoint test registered in pg-smoke.
+
+### perf(dashboard): quota reads only for visible active rows
+
+- Provider cards now read quota through the queue from the helpers slice: only enabled, quota-capable, on-screen rows, two at a time, 60 second cooldown, aborted when a row leaves the screen or the page hides. Split from #3154.
+
+### perf(dashboard): optimistic connection toggles
+
+- Single, provider-wide and overview switches now update rows immediately through the connection-updates helper, write only rows whose state differs (at most four at a time), roll failures back per row, and no longer reload unrelated lists. Split from #3154; builds on the helpers slice.
+
+### feat(db): transactional connection import layer
+
+- Adds the `ConnectionImport` transaction layer from #3154: writer lock before the duplicate snapshot (`BEGIN IMMEDIATE` on SQLite, `LOCK TABLE ... SHARE ROW EXCLUSIVE` on PostgreSQL), sealed-before-insert rows, and a savepoint per row so one rejected row cannot poison the batch. A direct SQLite/PostgreSQL differential test covers the layer here; the bulk endpoint follows in the next slice.
+
+### perf(dashboard): connection update and quota queue helpers
+
+- Adds the tested `connectionUpdates` helpers from #3154: optimistic toggles with rollback and stale-poll merging, group switches capped at four writes, and a quota queue limited to visible active rows. Wiring follows in later slices.
+
 ## [v1.9.23-exp.1] - 2026-12-29
 
 ### fix(guardrails): restore masked placeholders in streamed tool-call arguments
