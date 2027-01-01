@@ -170,14 +170,6 @@ func deepSeekAccumulateInto(accumulator *deepSeekStreamAccumulator, upstream io.
 	return accumulator, nil
 }
 
-func deepSeekToolPlainText(accumulator *deepSeekStreamAccumulator) string {
-	return deepSeekStripToolScaffold(accumulator.contentText())
-}
-
-func deepSeekWriteToolCall(w http.ResponseWriter, req *Request, model string, call deepSeekToolRequest, preamble string) error {
-	return deepSeekWriteToolCalls(w, req, model, []deepSeekToolRequest{call}, preamble)
-}
-
 func deepSeekWriteToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string) error {
 	return deepSeekWriteJSON(w, req, model, deepSeekToolCallMessage(calls, preamble))
 }
@@ -404,20 +396,4 @@ func deepSeekFinishReason(message map[string]any) string {
 		}
 	}
 	return "stop"
-}
-
-func deepSeekStripToolScaffold(text string) string {
-	trimmed := strings.TrimSpace(text)
-	if !strings.HasPrefix(trimmed, "{") {
-		return trimmed
-	}
-	end := strings.LastIndex(trimmed, "}")
-	if end > 0 && end < len(trimmed)-1 {
-		tail := strings.TrimSpace(trimmed[end+1:])
-		if tail != "" && !strings.HasPrefix(tail, "{") {
-			return trimmed[:end+1] + "\n" + tail
-		}
-		return trimmed[:end+1]
-	}
-	return trimmed
 }

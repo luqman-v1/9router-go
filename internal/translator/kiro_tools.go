@@ -25,12 +25,6 @@ const (
 
 var kiroToolNamePattern = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-type kiroToolSpec struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"-"`
-}
-
 func kiroNormalizeToolSpecs(tools []map[string]any) ([]any, map[string]string) {
 	specs := make([]any, 0, len(tools))
 	nameMap := make(map[string]string, len(tools))

@@ -14,8 +14,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-const freebuffSessionRequestTimeout = 15 * time.Second
-
 // freebuffUpstreamSession is the part of the upstream session payload the
 // dashboard needs in order to describe, and later release, the held seat.
 type freebuffUpstreamSession struct {
