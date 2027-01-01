@@ -100,20 +100,18 @@ func (r *Repo) readProviderPoolOrder(tx *sql.Tx, provider, id string) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
+	defer func() { _ = rows.Close() }()
 	var order []string
 	for rows.Next() {
 		var rowID string
 		if scanErr := rows.Scan(&rowID); scanErr != nil {
-			_ = rows.Close()
 			return nil, fmt.Errorf("reorder %s/%s: scan pool: %w", provider, id, scanErr)
 		}
 		order = append(order, rowID)
 	}
 	if err = rows.Err(); err != nil {
-		_ = rows.Close()
 		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
-	_ = rows.Close()
 	return order, nil
 }
 
