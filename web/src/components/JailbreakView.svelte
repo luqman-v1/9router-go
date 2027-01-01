@@ -2,6 +2,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, type APIKey, type JailbreakDoc, type JailbreakKeyword, type JailbreakModelConfig } from '../api/client'
+  import {
+    coerceJailbreakMode,
+    coerceJailbreakPosition,
+    type JailbreakMode,
+    type JailbreakPosition,
+  } from '../lib/jailbreakDelivery'
   import KeywordRules from './KeywordRules.svelte'
   import Button from '../lib/ui/Button.svelte'
   import Card from '../lib/ui/Card.svelte'
@@ -49,6 +55,8 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
     source: string
     keywords: JailbreakKeyword[]
     excludes: JailbreakKeyword[]
+    position: JailbreakPosition
+    mode: JailbreakMode
     order: number
   }>({
     id: '',
@@ -60,6 +68,8 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
     source: '',
     keywords: [],
     excludes: [],
+    position: '',
+    mode: '',
     order: 0,
   })
   let presetError = $state('')
@@ -170,6 +180,8 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
       source: '',
       keywords: [],
       excludes: [],
+      position: '',
+      mode: '',
       order: 0,
     }
     presetError = ''
@@ -190,6 +202,8 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
       source: preset.source || '',
       keywords: preset.keywords || [],
       excludes: preset.excludes || [],
+      position: coerceJailbreakPosition(preset.position, preset.mode),
+      mode: coerceJailbreakMode(preset.mode),
       order: preset.order || 0,
     }
     presetError = ''
@@ -267,7 +281,7 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
       </summary>
       <div class="pt-3 space-y-3 text-xs text-text-muted leading-relaxed">
         <p>
-          This feature prepends a <span class="text-text-main">system prompt</span> system prompt ahead of the original content for the models, providers, or combos you choose.
+          By default this feature prepends a <span class="text-text-main">system prompt</span> ahead of the original content for the models, providers, or combos you choose. A preset can instead <span class="text-text-main">append</span> its system prompt after the existing content or use <span class="text-text-main">chat mode</span> to send it as a trailing user turn.
           Injection is <span class="text-text-main">opt-in</span> and off by default: a model is never injected just because it exists, only because you armed it.
         </p>
         <p>
@@ -279,18 +293,26 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
           delivers it to the models you chose.
         </p>
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Three ways to arm a preset</div>
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Ways a preset is chosen</div>
           <ul class="space-y-1.5 pl-4">
             <li class="flex gap-2">
               <span class="text-brand-500 shrink-0">1.</span>
-              <span><span class="text-text-main">Exact binding</span> — bind one id to one preset. The precise tool: use it when one id needs a different preset from the rest of its family, or when a whole combo should be armed regardless of its legs.</span>
+              <span><span class="text-text-main">Key-scoped binding</span> — override one model for one client API key. An explicit off is authoritative and skips global bindings and keywords for that key.</span>
             </li>
             <li class="flex gap-2">
               <span class="text-brand-500 shrink-0">2.</span>
-              <span><span class="text-text-main">Keyword (include)</span> — one rule covers every model id that matches, across providers and combo legs. Three modes: <span class="font-code">word</span> (whole token, default), <span class="font-code">partial</span> (substring), <span class="font-code">regex</span> (RE2).</span>
+              <span><span class="text-text-main">Exact binding</span> — bind one id to one preset. The precise tool: use it when one id needs a different preset from the rest of its family, or when a whole combo should be armed regardless of its legs.</span>
             </li>
             <li class="flex gap-2">
               <span class="text-brand-500 shrink-0">3.</span>
+              <span><span class="text-text-main">Keyword (include)</span> — one rule covers every model id that matches, across providers and combo legs. Three modes: <span class="font-code">word</span> (whole token, default), <span class="font-code">partial</span> (substring), <span class="font-code">regex</span> (RE2).</span>
+            </li>
+            <li class="flex gap-2">
+              <span class="text-brand-500 shrink-0">4.</span>
+              <span><span class="text-text-main">Variant</span> — a custom name backed by one provider/model with its own prompt; matching the client-requested variant name injects it.</span>
+            </li>
+            <li class="flex gap-2">
+              <span class="text-brand-500 shrink-0">5.</span>
               <span><span class="text-text-main">Excludes (deny)</span> — two deny lists: per preset (a model matching a keyword still never gets this preset) and global (never injected at all, outranking everything).</span>
             </li>
           </ul>
@@ -299,7 +321,9 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
           <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Precedence</div>
           <ol class="space-y-1 pl-4 list-decimal">
             <li>Global exclude list — a match means no injection, whatever anything else says.</li>
+            <li>Key-scoped binding on the id the client sent; an explicit off skips global bindings and keywords for that key.</li>
             <li>Exact binding on the id the client sent.</li>
+            <li>Variant name on the id the client sent.</li>
             <li>Exclude of the winning preset.</li>
             <li>Keyword on the primary id, before a keyword on a forwarded leg.</li>
             <li>Among keyword hits on the same id, the longest wins; a tie goes to the lowest preset id.</li>
@@ -314,7 +338,7 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
         <div class="space-y-1.5">
           <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Checking without guessing</div>
           <ul class="space-y-1 pl-4">
-            <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Test match</span> — type an id and the page answers which preset wins and why (exact-binding, keyword, global-exclude, preset-exclude, or no-match), plus a preview of the final payload.</span></li>
+            <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Test match</span> — type an id and the page answers which preset wins and why (key-binding, key-disabled, exact-binding, variant, keyword, global-exclude, preset-exclude, empty-prompt, or no-match), plus a preview of the final payload.</span></li>
             <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Add</span> — one modal, two tabs: <span class="text-text-muted">Single</span> types one id by hand, <span class="text-text-muted">Bulk</span> picks many ids straight from the live catalog (1500+ models) and binds them all to one preset.</span></li>
             <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Statistik pemakaian</span> — every preset shows how many times it actually injected.</span></li>
           </ul>
