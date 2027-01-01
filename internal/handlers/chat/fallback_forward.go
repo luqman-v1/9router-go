@@ -688,6 +688,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		pipedBody = executor.EnsureKadoSafetyIdentifier(pipedBody, kadoKeyID, connectionID)
 	}
+	// Every body-shaping stage has run: whatever the lane, nothing downstream
+	// reads the decode and the relay must not hold it through the stream.
+	ctx = clearChatBodyDecode(ctx)
 	start := time.Now()
 	metrics := &streamMetrics{}
 	var fwdErr error
