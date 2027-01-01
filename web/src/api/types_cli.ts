@@ -826,7 +826,7 @@ export interface JailbreakImportResult {
 /** Why one model id resolved (or did not resolve) to a preset. */
 export interface JailbreakMatch {
   injected: boolean
-  /** global-exclude | exact-binding | key-binding | keyword | preset-exclude | no-match */
+  /** global-exclude | exact-binding | key-binding | key-disabled | variant | keyword | preset-exclude | empty-prompt | no-match */
   reason: string
   presetId?: string
   presetName?: string
