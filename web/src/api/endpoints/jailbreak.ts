@@ -10,6 +10,8 @@ const jailbreakEndpoints = {
     source?: string
     keywords?: JailbreakKeyword[]
     excludes?: JailbreakKeyword[]
+    position?: string
+    mode?: string
   }) =>
     request<{ success: boolean }>('/api/jailbreak', {
       method: 'PUT',
@@ -26,6 +28,8 @@ const jailbreakEndpoints = {
     kind?: string
     keywords?: JailbreakKeyword[]
     excludes?: JailbreakKeyword[]
+    position?: string
+    mode?: string
     order?: number
     syncOrigin?: string
     syncPath?: string
