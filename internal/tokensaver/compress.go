@@ -219,19 +219,6 @@ func bodyMentionsToolOutput(body []byte) bool {
 	return false
 }
 
-// compressToolText routes one tool-result payload: a resolved shell command
-// keeps the command-scoped path; a known tool with no command still gets the
-// normalize stage (upstream 7f621680); an unknown tool is content-scoped only.
-func compressToolText(text, command, toolName string, cfg RTKConfig) string {
-	if command != "" {
-		return CompressTextWithCommand(text, command, cfg)
-	}
-	if toolName != "" {
-		return compressTextWithTool(text, toolName, cfg)
-	}
-	return CompressTextWithCommand(text, "", cfg)
-}
-
 func compressToolTextDetailed(text, command, toolName string, cfg RTKConfig) RTKCompressResult {
 	if command != "" {
 		return CompressTextDetailedWithCommand(text, command, cfg)

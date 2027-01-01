@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 
@@ -11,7 +10,7 @@ import (
 )
 
 func (h *DashboardHandler) HandleListJailbreakModels(w http.ResponseWriter, r *http.Request) {
-	configs, err := h.Repo.ListJailbreakModelConfigs()
+	configs, err := h.Repo.ListJailbreakModelConfigsContext(r.Context())
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -20,9 +19,8 @@ func (h *DashboardHandler) HandleListJailbreakModels(w http.ResponseWriter, r *h
 }
 
 func (h *DashboardHandler) HandleSetJailbreakModel(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
 	// The id travels in the body rather than the path on purpose: model ids
@@ -66,9 +64,8 @@ func (h *DashboardHandler) HandleSetJailbreakModel(w http.ResponseWriter, r *htt
 }
 
 func (h *DashboardHandler) HandleSetJailbreakKeyModel(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -110,9 +107,8 @@ func (h *DashboardHandler) HandleSetJailbreakKeyModel(w http.ResponseWriter, r *
 }
 
 func (h *DashboardHandler) HandleDeleteJailbreakKeyModel(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
 	var req struct {

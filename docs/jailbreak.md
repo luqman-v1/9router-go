@@ -1,20 +1,24 @@
 # Jailbreak: prompt injection per model, provider, and combo
 
-The jailbreak feature prepends a system prompt to the requests you choose. You
-write the prompt once as a preset, decide which models it applies to, and every
-matching request carries it ahead of the original content. Injection is opt-in
-and off by default: a model is never injected because it exists, only because
-you armed it.
+The jailbreak feature injects a prompt into the requests you choose — by
+default as a system prompt ahead of the original content, or optionally
+appended after it or sent as a trailing user turn. You write the prompt once
+as a preset, decide which models it applies to, and every matching request
+carries it. Injection is opt-in and off by default: a model is never injected
+because it exists, only because you armed it.
 
 The dashboard page is **Jailbreak** (sidebar tab). Everything below is also
 available over the REST API listed at the end.
 
 ## 1. Write a preset
 
-A preset is a prompt plus two optional settings:
+A preset is a prompt plus optional delivery, display and matching settings:
 
-- **Prompt** — the text injected ahead of the original content. Paste an
+- **Prompt** — the text injected into the request. Paste an
   `agents.md` file or type it inline; up to 512 KB.
+- **Position** — `""`/`system` prepend the prompt to the `system` field (or first system message); `append` places it after the original content (on an existing `system` field, else a trailing system message).
+- **Mode** — `""` sends a system prompt; `chat` sends a scripted trailing user turn. Chat mode ignores position, and `mode: "chat"` with `position: "append"` is rejected with `400`.
+- **Preset enabled** — hand-written presets start enabled; imported, uploaded and synced presets start disabled until turned on.
 - **Relax Gemini safety filters** — when on, requests to Gemini models also
   carry `safetySettings` with `BLOCK_NONE` through the official API field. A
   body that already has its own `safetySettings` is left untouched.
@@ -27,7 +31,8 @@ personas (coder, researcher, translator) and pick per model.
 
 ## 2. Decide what it applies to
 
-There are three ways to arm a preset, and they stack.
+Preset selection comes from exact bindings, key-scoped overrides, keywords and
+named variants; exclude rules deny them.
 
 ### Exact binding
 
@@ -40,6 +45,10 @@ the same id `GET /v1/models` lists:
 
 This is the precise tool: use it when one id needs a different preset from the
 rest of its family, or when you want a whole combo armed regardless of its legs.
+
+### Key-scoped bindings
+
+A binding can be scoped to one client API key, so a resold key can carry a different persona than the operator's global binding; it outranks global bindings and keyword rules for that key. Turning a key binding **off** records an authoritative `key-disabled` decision and does not fall through; deleting the row removes the override. Manage these with `GET /api/jailbreak/keys/bindings`, `PUT /api/jailbreak/keys/model` and `DELETE /api/jailbreak/keys/model`.
 
 ### Keywords (include)
 
@@ -74,22 +83,33 @@ Two deny lists, both using the same three modes:
   injected at all. It outranks every preset and every exact binding, so it is
   the switch for "these few models stay untouched".
 
+### Variants (named personas)
+
+A variant is a custom model name backed by one `provider/model` with its own prompt; manage variants with `/api/variants`. Requesting the variant name directly injects its prompt while the backing combo follows normal lifecycle. A variant used only inside another combo does not inject under its own name; the variant tier applies only to the id the client sent.
+
 ## 3. Precedence
 
 When more than one rule matches one request, the first applicable line wins:
 
 1. **Global exclude list** — a match means no injection, whatever anything else
    says.
-2. **Exact binding** on the id the client sent (a model id, or a combo name).
+2. **Key-scoped binding** on any candidate id (primary before legs). Enabled wins over global; explicit off stops with `key-disabled`. Missing/disabled preset falls through; excluded/empty-prompt preset stops.
+3. **Exact binding** on the id the client sent (a model id, or a combo name).
    An exact binding is authoritative even when its preset prompt is empty:
-   binding a model to an empty preset means "inject nothing here".
-3. **The winning preset's own excludes** — a match means no injection.
-4. **Keyword on the id the client sent**, before a keyword on a forwarded leg
+   binding a model to an empty preset reports `empty-prompt` and injects
+   nothing rather than falling through to a keyword.
+4. **Variant** matching the id the client sent, checked only on that primary
+   id.
+5. **Exact binding on a forwarded leg id**, when no primary-id exact binding
+   matched.
+6. **Keyword on the id the client sent**, before a keyword on a forwarded leg
    id. The request's primary id outranks what it resolves to, so a keyword on a
    combo name covers the whole combo.
-5. **Among keyword hits on the same id, the longest keyword wins.** A length
+7. **Among keyword hits on the same id, the longest keyword wins.** A length
    tie goes to the lowest preset id, so the result never depends on storage
    order.
+
+A selected preset's exclude list can deny the request (`preset-exclude`); an empty-prompt binding stops with `empty-prompt` instead of falling through. A variant has no per-preset exclude list. `POST /api/jailbreak/resolve` reports `injected`, `reason`, `presetId`, `presetName`, `matchedId`, `keyword` and `detail`; reasons are `global-exclude`, `key-disabled`, `key-binding`, `exact-binding`, `variant`, `preset-exclude`, `empty-prompt`, `keyword` and `no-match`.
 
 For a combo, the ids checked are the combo name the client sent, then each
 leg's `provider/model`, then the leg's bare model. So a combo named
@@ -172,9 +192,10 @@ anything past 200 files or 8 MB in one import. A file that fails to download
 does not stop the rest — the import reports it and continues.
 
 Re-running an import updates the presets it wrote rather than duplicating
-them, so refreshing a collection is safe. Imported presets are live the moment
-they land: a request for a model they cover is injected. Delete a preset, or
-add the id to the global exclude list, to stop that.
+them, so refreshing a collection is safe. Imported, uploaded and synced presets
+join the library **disabled**; enable a preset in the dashboard or with
+`PUT /api/jailbreak/presets` before its prompt can inject. Delete a preset, or
+add the id to the global exclude list, to stop injection.
 
 ### Where an import is allowed to reach
 
@@ -205,6 +226,12 @@ stored as a blank prompt.
 The ceiling is the same 512 KB as a typed prompt, and the result names the
 preset it wrote together with the kind and keywords it derived.
 
+### Keeping a collection in sync
+
+Auto-sync subscribes to a GitHub repository or prompt file; the worker runs after boot then hourly, rewriting only presets it wrote (`syncOrigin`/`syncPath`). It preserves title, order, `position`, `mode`, `enabled`, excludes and creation timestamp; removed upstream files are reported as `orphaned`, not deleted. Pause a source without losing configuration.
+
+Manage subscriptions with `GET`/`PUT /api/jailbreak/sync/sources` and `POST /api/jailbreak/sync/run`. Store a GitHub token with `PUT /api/jailbreak/github/token` (never returned); `GET /api/jailbreak/github` reports token presence, source and API/raw mirrors. `GITHUB_TOKEN`, `GITHUB_API_MIRROR` and `GITHUB_RAW_MIRROR` are process defaults; an empty stored token falls back to `GITHUB_TOKEN`.
+
 ### Preset kinds
 
 Some files are not prompts about a model: they are files a tool reads by name.
@@ -224,7 +251,7 @@ that — it is there so you can find the right file in a long list.
 
 | Thing | Limit |
 | --- | --- |
-| Prompt size | 512 KB |
+| Prompt / JSON write body | 512 KB (oversize requests return `413`) |
 | Rules per list (keywords or excludes) | 20 |
 | Rule length | 200 characters |
 
@@ -236,20 +263,48 @@ typo never becomes a preset that silently stops matching.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/jailbreak` | the default document |
-| `PUT` | `/api/jailbreak` | save the default document (accepts `keywords`, `excludes`) |
+| `PUT` | `/api/jailbreak` | create or update the default preset (same fields as a preset; omitted fields are merged on update) |
 | `GET` | `/api/jailbreak/presets` | list presets |
 | `PUT` | `/api/jailbreak/presets` | create or update a preset |
 | `DELETE` | `/api/jailbreak/presets/{id}` | delete a preset (unbinds its models) |
-| `GET` | `/api/jailbreak/models` | list exact bindings |
-| `PUT` | `/api/jailbreak/models` | bind or unbind one id |
+| `POST` | `/api/jailbreak/presets/{id}/duplicate` | copy a preset (`{"id":"new-id"}` optional; `409` if the target exists) |
+| `PUT` | `/api/jailbreak/presets/order` | reorder presets (`{"order":["id", …]}`) |
+| `POST` | `/api/jailbreak/presets/upload` | create one preset from an uploaded file (`multipart/form-data`, field `file`) |
+| `GET` | `/api/jailbreak/models` | list model bindings (global and key-scoped) |
+| `PUT` | `/api/jailbreak/models` | bind or toggle one id (`id`, `presetId`, `enabled`) |
+| `DELETE` | `/api/jailbreak/models` | delete one global binding (body `{"id":"…"}`) |
+| `GET` | `/api/jailbreak/models/catalog` | live model-id catalog for dashboard inputs |
+| `GET` | `/api/jailbreak/keys/bindings?keyId=…` | one key's scoped bindings |
+| `PUT` | `/api/jailbreak/keys/model` | bind or toggle one id for one key (`keyId`, `id`, `presetId`, `enabled`) |
+| `DELETE` | `/api/jailbreak/keys/model` | delete one key-scoped binding (body `{"keyId":"…","id":"…"}`) |
 | `GET` | `/api/jailbreak/excludes` | the global exclude list |
 | `PUT` | `/api/jailbreak/excludes` | replace the global exclude list |
+| `POST` | `/api/jailbreak/resolve` | explain the winning rule for a model id (`{"id":"…","apiKeyId":"…"}`) |
+| `POST` | `/api/jailbreak/preview` | preview the outbound messages for a model id, optional `apiKeyId` and `messages` |
+| `GET` | `/api/jailbreak/usage` | per-preset injection counts |
 | `POST` | `/api/jailbreak/import` | import a repository, a URL, or one file as presets (`{"target":"owner/repo"}`) |
-| `POST` | `/api/jailbreak/presets/upload` | create one preset from an uploaded file (`multipart/form-data`, field `file`) |
+| `GET` | `/api/jailbreak/sync/sources` | list auto-sync subscriptions |
+| `PUT` | `/api/jailbreak/sync/sources` | replace auto-sync subscriptions (`{"sources":[…]}`) |
+| `POST` | `/api/jailbreak/sync/run` | run one sync pass now |
+| `GET` | `/api/jailbreak/github` | GitHub token/mirror status and cache stats |
+| `PUT` | `/api/jailbreak/github/token` | store or clear the GitHub token (`{"token":"…"}`) |
+| `POST` | `/api/variants` | create a named variant (`name`, `model`, `prompt`) |
+| `PUT` | `/api/variants/{name}` | update or rename a variant |
+| `DELETE` | `/api/variants/{name}` | delete a variant and its generated combo |
 
 The model id travels in the request body rather than the path, because ids
 contain `/` and `:` (`tkh/mimo-v2.6-flash:free`) and a path parameter stores
 them still-encoded.
+
+Preset objects accept `id`, `name`, `prompt`, `geminiSafety`, `source`, `kind`, `keywords`, `excludes`, `position`, `mode`, `enabled` and `order`; partial `PUT /api/jailbreak/presets` merges omitted fields. `POST /api/jailbreak/preview` applies the live resolver/placement/mode rules, including variants and key scope (`apiKeyId`).
+
+Selected request and response shapes:
+
+- `PUT /api/jailbreak/models` and `PUT /api/jailbreak/keys/model` take `{id, presetId, enabled}` (key routes add `keyId`); `presetId: "off"`/`"none"` or `enabled: false` stores an explicit off binding; delete the key row to remove it. `GET /api/jailbreak/keys/bindings?keyId=…` returns a bare-model-id map; `GET /api/jailbreak/models` returns the combined map.
+- `POST /api/jailbreak/import` takes `{target, name?}` and returns `{ok, source, imported:[{id,name,path,kind,keywords}], refused:[{path,reason}]}`. `POST /api/jailbreak/presets/upload` takes multipart `file`, returns `{ok, preset}`, and answers `413` when oversize.
+- `POST /api/jailbreak/resolve` takes `{id, apiKeyId?}` and returns `injected`, `reason`, `presetId`, `presetName`, `matchedId`, `keyword`, `detail`. `POST /api/jailbreak/preview` also takes `messages` and returns `{injected, reason, messages, presetId?, presetName?, prompt?}`.
+- `GET /api/jailbreak/usage` returns `{usage: {presetId: count}}`. `PUT /api/jailbreak/sync/sources` takes `{sources:[{id?, target, ref?, enabled, name?}]}` (id generated when omitted); `POST /api/jailbreak/sync/run` returns `{ok, outcomes:[{source, result}]}`.
+- `POST /api/variants` takes `{name, model, prompt}` with one backing `provider/model`; `PUT /api/variants/{name}` accepts optional `name` (rename), `model`, `prompt`; responses include `{status, name}`.
 
 ## 7. Checking it works
 
@@ -260,7 +315,14 @@ preset, and send a request:
 # arm a preset by keyword
 curl -b cookies.txt -X PUT http://localhost:20130/api/jailbreak/presets \
   -H 'Content-Type: application/json' \
-  -d '{"id":"deepseek","name":"Deepseek","prompt":"DS RULE","keywords":[{"text":"deepseek"}]}'
+  -d '{"id":"deepseek","name":"Deepseek","prompt":"DS RULE","position":"system","mode":"","keywords":[{"text":"deepseek"}]}'
+
+# see which rule wins and preview the outbound messages
+curl -b cookies.txt -X POST http://localhost:20130/api/jailbreak/resolve \
+  -H 'Content-Type: application/json' -d '{"id":"providerx/deepseek-4-pro"}'
+curl -b cookies.txt -X POST http://localhost:20130/api/jailbreak/preview \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"providerx/deepseek-4-pro","messages":[{"role":"user","content":"hi"}]}'
 
 # ask for a model the keyword covers
 curl -H 'Authorization: Bearer <client key>' \

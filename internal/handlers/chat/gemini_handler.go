@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -149,25 +150,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	log.Info("gemini", "upstream response headers",
 		"ms", time.Since(upstreamStarted).Milliseconds(), "provider", provider, "model", modelName)
 	if err != nil {
-		if uErr, ok := err.(*proxy.UpstreamError); ok {
-			recordAntigravityOutcome(connectionID, uErr.StatusCode, uErr.Body)
-			if uErr.StatusCode == http.StatusNotFound {
-				// The account does not serve this model. Park it: the discovery
-				// roster cannot say so (it also omits models the account does
-				// serve), so a real 404 is the only evidence worth caching.
-				NoteAntigravityModelNotFound(connectionID, modelName)
-			}
-			if uErr.StatusCode == http.StatusConflict || uErr.StatusCode == http.StatusTooManyRequests {
-				if dur, ok := extractResetDuration(uErr.Body); ok {
-					BlockAntigravityModelUntil(connectionID, modelName, time.Now().UTC().Add(dur))
-				}
-				HandleAntigravityQuotaError(AntigravityQuotaError{
-					Ctx: ctx, Client: httpClient, ConnectionID: connectionID,
-					Status: uErr.StatusCode, Model: modelName, AccessToken: apiKey,
-					ProjectID: projectID, ErrorMessage: string(uErr.Body),
-				})
-			}
-		}
+		handleAntigravityUpstreamError(ctx, httpClient, connectionID, modelName, apiKey, projectID, err)
 		return fmt.Errorf("ForwardGemini (%s/%s): %w", provider, modelName, err)
 	}
 	recordAntigravityOutcome(connectionID, resp.StatusCode, nil)
@@ -272,4 +255,32 @@ func (h *ChatHandler) storeAntigravityProjectID(connectionID, pid string) {
 			return nil
 		})
 	}()
+}
+
+// handleAntigravityUpstreamError records the outcome and parks the account or
+// model per the upstream verdict. errors.As, not a bare assertion: the
+// forward path may wrap, and a missed *UpstreamError silently disables the
+// 404 park and the 409/429 quota handling.
+func handleAntigravityUpstreamError(ctx context.Context, httpClient *http.Client, connectionID, modelName, apiKey, projectID string, err error) {
+	var uErr *proxy.UpstreamError
+	if !errors.As(err, &uErr) {
+		return
+	}
+	recordAntigravityOutcome(connectionID, uErr.StatusCode, uErr.Body)
+	if uErr.StatusCode == http.StatusNotFound {
+		// The account does not serve this model. Park it: the discovery
+		// roster cannot say so (it also omits models the account does
+		// serve), so a real 404 is the only evidence worth caching.
+		NoteAntigravityModelNotFound(connectionID, modelName)
+	}
+	if uErr.StatusCode == http.StatusConflict || uErr.StatusCode == http.StatusTooManyRequests {
+		if dur, ok := extractResetDuration(uErr.Body); ok {
+			BlockAntigravityModelUntil(connectionID, modelName, time.Now().UTC().Add(dur))
+		}
+		HandleAntigravityQuotaError(AntigravityQuotaError{
+			Ctx: ctx, Client: httpClient, ConnectionID: connectionID,
+			Status: uErr.StatusCode, Model: modelName, AccessToken: apiKey,
+			ProjectID: projectID, ErrorMessage: string(uErr.Body),
+		})
+	}
 }

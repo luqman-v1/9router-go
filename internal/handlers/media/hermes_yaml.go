@@ -255,11 +255,6 @@ func upsertEnvVar(envText, key, value string) string {
 	return envText + line + "\n"
 }
 
-func removeEnvVar(envText, key string) string {
-	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `=.*\r?\n?`)
-	return re.ReplaceAllString(envText, "")
-}
-
 var hermesLocalEndpointRE = regexp.MustCompile(`localhost|127\.0\.0\.1|0\.0\.0\.0`)
 
 // has9RouterConfig reports a block pointing at a local 9router endpoint.

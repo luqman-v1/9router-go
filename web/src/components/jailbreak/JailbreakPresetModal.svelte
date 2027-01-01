@@ -1,6 +1,12 @@
 <script lang="ts">
   import { api, type JailbreakImportEntry, type JailbreakImportResult, type JailbreakKeyword } from '../../api/client'
   import { renderMarkdown } from '../../lib/markdown'
+  import {
+    coerceJailbreakPosition,
+    selectJailbreakMode,
+    type JailbreakMode,
+    type JailbreakPosition,
+  } from '../../lib/jailbreakDelivery'
   import KeywordRules from '../KeywordRules.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
@@ -18,6 +24,8 @@
       source: string
       keywords: JailbreakKeyword[]
       excludes: JailbreakKeyword[]
+      position: JailbreakPosition
+      mode: JailbreakMode
       order: number
     }
     presetError: string
@@ -197,6 +205,10 @@
       presetError = 'Name and prompt are required.'
       return
     }
+    if (presetForm.mode === 'chat' && presetForm.position === 'append') {
+      presetError = 'Chat mode always sends the prompt as a trailing user turn; choose default or system position.'
+      return
+    }
     presetSaving = true
     presetError = ''
     try {
@@ -210,6 +222,10 @@
         source: presetForm.source.trim() || undefined,
         keywords: presetForm.keywords,
         excludes: presetForm.excludes,
+        // Send both fields explicitly, including empty values: omitting them
+        // on a PUT would preserve the previous position/mode server-side.
+        position: presetForm.position,
+        mode: presetForm.mode,
         order: presetForm.order || undefined,
       })
 
@@ -238,7 +254,7 @@
     icon={editingId ? 'edit' : presetModalTab === 'files' ? 'upload_file' : presetModalTab === 'source' ? 'cloud_download' : 'note_add'}
   >
     {#if !editingId}
-      <!-- Three tabs. Write builds one preset from eight fields; the other two
+      <!-- Three tabs. Write builds one preset field by field; the other two
            fill many presets at once and have no fields to fill, only a source
            and a result log. Editing an existing preset is always Write — the
            import paths create, they never modify. -->
@@ -365,12 +381,53 @@
         <span class="text-sm text-text-main">Preset enabled</span>
       </label>
       <p class="text-xs text-text-muted">
-        Disabled presets stay in the library but never inject. Synced and uploaded presets start disabled.
+        Disabled presets stay in the library but never inject. Imported, uploaded and synced presets start disabled.
       </p>
       <label class="flex items-center gap-2 cursor-pointer select-none">
         <input type="checkbox" bind:checked={presetForm.geminiSafety} class="w-4 h-4 accent-brand-500" />
         <span class="text-sm text-text-main">Relax Gemini safety filters</span>
       </label>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="block space-y-1.5">
+          <span class="text-xs text-text-muted">Position</span>
+          <select
+            aria-label="Prompt position"
+            value={presetForm.position}
+            onchange={(e) =>
+              (presetForm.position = coerceJailbreakPosition(
+                (e.currentTarget as HTMLSelectElement).value,
+                presetForm.mode,
+              ))}
+            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
+          >
+            <option value="">Default — prepend as system prompt</option>
+            <option value="system">System — prepend as system prompt</option>
+            <option value="append" disabled={presetForm.mode === 'chat'}>Append — after the original content</option>
+          </select>
+          <span class="block text-[11px] text-text-subtle">
+            Default and System both prepend the prompt; Append adds it after the existing conversation.
+          </span>
+        </label>
+        <label class="block space-y-1.5">
+          <span class="text-xs text-text-muted">Mode</span>
+          <select
+            aria-label="Prompt mode"
+            value={presetForm.mode}
+            onchange={(e) => {
+              const next = selectJailbreakMode((e.currentTarget as HTMLSelectElement).value, presetForm.position)
+              presetForm.mode = next.mode
+              presetForm.position = next.position
+            }}
+            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
+          >
+            <option value="">System prompt — default</option>
+            <option value="chat">Chat — trailing user turn</option>
+          </select>
+          <span class="block text-[11px] text-text-subtle">
+            Chat mode sends the prompt as a final user message for endpoints without a system slot.
+          </span>
+        </label>
+      </div>
       <KeywordRules
         label="Keywords (include)"
         hint="Every model id matching one of these rules resolves to this preset — across providers and combo legs."
