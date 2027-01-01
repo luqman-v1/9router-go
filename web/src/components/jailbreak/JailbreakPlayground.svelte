@@ -52,10 +52,14 @@
   // new reason in Go lands as itself rather than as a wrong sentence.
   const WHY: Record<string, string> = {
     'key-binding': "A binding stored for this API key won, over the same model's global binding.",
+    'key-disabled':
+      'A key-scoped binding for this model is switched off, so the global binding and keyword rules are skipped.',
     'exact-binding': 'An exact binding on this id won, over every keyword rule.',
+    variant: 'A variant name matched this id, so the variant prompt is injected for this name only.',
     keyword: 'A keyword rule matched this id.',
     'global-exclude': 'A global exclude rule matches this id, so nothing is ever injected.',
     'preset-exclude': "The winning preset's own exclude list denies this id.",
+    'empty-prompt': 'A binding matched, but its preset has no prompt to inject.',
     'no-match': 'No preset keyword or exact binding covers this id.',
   }
 

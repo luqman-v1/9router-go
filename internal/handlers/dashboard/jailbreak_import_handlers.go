@@ -97,9 +97,8 @@ func jailbreakImportKind(stem string) string {
 }
 
 func (h *DashboardHandler) HandleImportJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
 	var req struct {

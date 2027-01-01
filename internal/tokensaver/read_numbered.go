@@ -3,7 +3,6 @@ package tokensaver
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -113,99 +112,4 @@ func compressReadNumbered(s string) string {
 	result = append(result, fmt.Sprintf("... +%d lines truncated (file continues)", cut))
 	result = append(result, tail...)
 	return strings.Join(result, "\n")
-}
-
-// compressProtectedText applies the read-numbered truncation to a protected
-// tool's result when the result has that shape, and leaves it alone
-// otherwise.
-//
-// A protected tool's result is not rewritten by the generic path: the agent
-// asked for that content, and a rewritten copy is a different thing from what
-// it asked for. A long line-numbered file dump is the one shape upstream
-// truncates safely, and the truncation keeps the content recognisable, so it
-// is the one shape the protected path lets through.
-//
-// The protected path applies upstream's FIXED constants — 120 lines of head,
-// 60 of tail, the 250-line threshold — and deliberately does NOT consult the
-// operator's RTK config. None of cfg.Deduplicate, cfg.Filters (with
-// MatchFilter), the category switch, cfg.MaxLines or cfg.Intensity (via
-// resolveLimits) is consulted here, where the generic path in
-// CompressTextDetailedWithCommand applies all of them. Two reasons:
-//
-//  1. Upstream's readNumbered filter takes no config at all
-//     (open-sse/rtk/filters/readNumbered.js reads the constants and
-//     nothing else), so upstream's answer for a numbered dump is always
-//     120/60. Threading cfg.MaxLines or cfg.Intensity through would make
-//     this port's bytes differ from upstream's, which is the one thing the
-//     port of that filter exists to fix.
-//  2. cfg.Deduplicate and the filter set rewrite content. A protected
-//     tool's result must not be rewritten — that guarantee is the point of
-//     the protected list (PR #454) — so only this one safe shape is let
-//     through, and only as a truncation.
-//
-// The consequence is visible in the numbers: on the same 300-line dump the
-// protected path yields 181 lines (120 head + marker + 60 tail), while the
-// generic path with the default config yields 81 and with
-// intensity=aggressive 51. An operator who tightens the RTK config gets a
-// tighter budget for unprotected tools and upstream's fixed constants for a
-// protected read/grep result. That divergence is deliberate, and it is
-// recorded in the changelog fragment for this change.
-func compressProtectedText(text string) (string, bool) {
-	if len(text) <= MinCompressSize {
-		return text, false
-	}
-	if !isLineNumberedDump(text) {
-		return text, false
-	}
-	out := compressReadNumbered(text)
-	if out == text {
-		return text, false
-	}
-	return out, true
-}
-
-func compressProtectedParts(parts []any, acceptedTypes ...string) bool {
-	changed := false
-	for _, part := range parts {
-		partMap, ok := part.(map[string]any)
-		if !ok {
-			continue
-		}
-		partType, _ := partMap["type"].(string)
-		if !slices.Contains(acceptedTypes, partType) {
-			continue
-		}
-		text, ok := partMap["text"].(string)
-		if !ok {
-			continue
-		}
-		newText, didChange := compressProtectedText(text)
-		if !didChange {
-			continue
-		}
-		partMap["text"] = newText
-		changed = true
-	}
-	return changed
-}
-
-func compressProtectedBlock(block map[string]any) bool {
-	changed := false
-	if text, ok := block["text"].(string); ok {
-		if newText, did := compressProtectedText(text); did {
-			block["text"] = newText
-			changed = true
-		}
-	}
-	if content, ok := block["content"].(string); ok {
-		if newContent, did := compressProtectedText(content); did {
-			block["content"] = newContent
-			changed = true
-		}
-	} else if innerArr, ok := block["content"].([]any); ok {
-		if compressProtectedParts(innerArr, "text") {
-			changed = true
-		}
-	}
-	return changed
 }
