@@ -1,5 +1,87 @@
 # Changelog
 
+## [v1.9.23-exp.4] - 2027-01-02
+
+### fix(opencode-go): strip unsatisfiable minProperties in tool schemas
+- why: OpenCode Go models backed by strict grammar compilers (xgrammar) reject requests with HTTP 400 (`minProperties is greater than the number of properties, but additional properties aren't allowed: 1 > 0`) when a tool or response_format JSON schema declares `additionalProperties: false` and `minProperties > len(properties)` without `patternProperties`
+- what: recursively strip unsatisfiable `minProperties` keywords from `tools` and `response_format` schemas in `ForwardOpencodeGo` while preserving valid schemas (`additionalProperties: true`/omitted, `patternProperties` present, or `minProperties <= len(properties)`)
+- how verified: `go test ./internal/proxy/executor -run "TestSanitizeUnsatisfiableMinProperties|TestForwardOpencodeGo"` and `./scripts/sanitation-check.sh`
+
+### Fixed
+
+- Preserve exact numeric values in tool call arguments when translating OpenAI requests to Gemini, preventing large integer IDs and high-precision decimals from being rounded.
+
+### fix(executor): capture usage from oversized Responses SSE frames and avoid double-counting
+- why: `sseUsageAccumulator` discarded oversized SSE lines (> `maxUsageFrame` = 1 MiB) such as Codex `response.completed` frames carrying large outputs or `reasoning.encrypted_content`, dropping `usage` and `cached_tokens`; additionally, `captureUsageFromSSEPayload` ran `ParseResponseUsage` (which falls into `ParseClaudeUsage`) before `ParseResponsesUsage`, double-counting `cached_tokens` into `input_tokens` and dropping `output_tokens_details.reasoning_tokens`
+- what: retain a fixed 4 KiB trailing window (`maxUsageTail`) for oversized SSE lines to extract the final balanced `"usage":{...}` object, and prefer `ParseResponsesUsage` when the payload carries `"input_tokens"`
+- how verified: `TestCaptureUsageFromSSEChunk_OversizedResponsesFrame` (red on `main`, green after), `go test ./internal/proxy/executor -run "TestCaptureUsage|TestCodexStream|TestStreamChatToResponses"`, `go test ./internal/translator/...`, and `scripts/sanitation-check.sh`
+
+### fix(executor): sanitize invalid Responses input[].name for Codex
+- why: Codex rejects Responses requests with HTTP 400 when `input[N].name` contains characters outside `^[a-zA-Z0-9_.-]+$` (for example, MCP tool names containing `:` or spaces)
+- what: normalize invalid character runs in `input[].name` to `_` inside `stripCodexUnsupportedTokenParams` while leaving valid names untouched
+- how verified: `go test ./internal/proxy/executor/...` and `scripts/sanitation-check.sh`
+
+### fix(executor): close original response body before free-pi ownership retry
+- why: defer closing resp.Body captured resp by reference, so reassigning resp = retried leaked the original response body and double-closed the retry body
+- what: capture firstBody and retryBody before deferring Close in internal/proxy/executor/free_pi.go; add TestFreePiOwnershipRetryClosesBothBodiesOnce
+- how verified: go test ./internal/proxy/executor -run 'TestFreePi' (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag/... (pass)
+
+### fix(clientconfig): preserve foreign agent.explorer config on opencode Reset
+- why: opencodeAdapter.Reset appended deletion of agent.explorer outside the owned.explorer guard, wiping custom non-9router explorer configs
+- what: move agent.explorer deletion inside if owned.explorer and tighten TestOpenCodeResetKeepsForeignKey to parse JSON and verify agent.explorer survives
+- how verified: go test -count=1 ./internal/clientconfig/... (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag/... (pass)
+
+### fix(oauth): validate numeric app_port in Codex and ChatGPT loopback proxies
+- why: HandleCodexStartProxy and HandleChatGptStartProxy accepted arbitrary non-numeric app_port values and redirectToDashboard interpolated them directly into the Location header, allowing open redirects like http://localhost:@evil.example/callback
+- what: add validLoopbackPort requiring canonical TCP port 1..65535 and enforce it in both start handlers and redirectToDashboard; add codex_proxy_port_test.go
+- how verified: go test -count=1 ./internal/handlers/oauth/... (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag/... (pass)
+
+### fix(dashboard): enforce configured INITIAL_PASSWORD on password change
+- why: changeDashboardPassword accepted an empty string and default 123456 even when INITIAL_PASSWORD was explicitly configured, and compared without constant-time comparison
+- what: require non-empty currentPassword matching configured INITIAL_PASSWORD via subtle.ConstantTimeCompare with no default fallback, while keeping unset INITIAL_PASSWORD behavior intact; add TestHandleUpdateSettings_EnforcesConfiguredInitialPassword
+- how verified: targeted go test ./internal/handlers/dashboard (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag/... (pass)
+
+### fix(media): respect proxy assignment before direct retry in Antigravity and Xquik search
+- why: tryAntigravitySearchConn and tryXquikSearchConn retried transport failures through directHTTPClient without checking shouldRetryDirect(connData), leaking credentials from the host IP on proxy-assigned connections
+- what: add shouldRetryDirect(connData) to both direct-retry guards and add TestSearchDirectRetry_RespectsProxyAssignment
+- how verified: targeted go test ./internal/handlers/media (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag/... (pass)
+
+### fix(thinking): keep vendor thinking dialects off custom OpenAI-compatible nodes (Closes #3243)
+- why: a model-name pattern (deepseek/glm/minimax/qwen) resolved the vendor dialect on generic custom nodes, emitting a top-level `thinking` field strict OpenAI-compatible endpoints (OVH AI, Adaption Labs) reject with 400 `invalid_request` param `thinking`, while hitting the upstream directly worked
+- what: `resolveFormat` returns the generic openai format on the chat lane for `openai-compatible-*` providers, so intent is written as `reasoning_effort` and the vendor fields are stripped; vendor providers keep their own dialect (the registered `deepseek` provider is unchanged, and the compat-node budget passthrough from decolua/9router #5108 is superseded by the #3243 live 400s); regression tests in `internal/thinking` and the compatible-node handler test pin deepseek/glm/minimax/qwen models on a custom node
+- how verified: `go test ./internal/thinking/ ./internal/handlers/chat/ -run 'TestCompat|TestCompatibleNode'` (pass)
+
+### fix(resilience): preserve existing gate maxConcurrency when Block is called
+- why: Block called gateFor(key, defaultMaxConcurrency), which unconditionally overwrote maxConcurrency on existing gates and allowed extra queued waiters to wake early on MaxConcurrency=1 accounts
+- what: add gateForBlock(key) that leaves existing gate maxConcurrency untouched and only applies defaultMaxConcurrency when creating a new gate; add TestBlockPreservesExistingMaxConcurrency
+- how verified: go test -count=1 ./internal/resilience/... (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag/... (pass)
+
+### fix(chat): return cloned quota map from RefreshAntigravityQuota to prevent map race
+- why: RefreshAntigravityQuota returned the live agQuotaCache map reference after unlocking agQuotaMu, allowing concurrent readers and BlockAntigravityModelUntil writers to race on the same map
+- what: clone the cached map with maps.Clone while holding agQuotaMu on the coalesced wait, throttle hit, and fresh-write return paths; add isolation and concurrency regression test
+- how verified: go test ./internal/handlers/chat -run 'TestRefreshAntigravityQuota|TestAntigravityQuota|TestBlockAntigravity' (pass), Windows and Linux go vet (pass), go test ./internal/changelogfrag (pass)
+
+### Fixed
+
+- Keep scanning stored request detail rows for credentials after PII redaction rewrites a sibling field, so a row containing both PII and a secret masks both.
+
+### Keep Gemini thought signatures out of tool call IDs
+
+- Streaming and non-streaming tool calls no longer append a thought signature to the ID, so long signatures do not exceed client ID limits (Closes #3231).
+- The gateway restores signatures from the scoped store on replay and still accepts older IDs containing `__ts__`.
+
+### fix(providers): MartLLM notice no longer lists Claude
+
+- MartLLM stopped serving Claude models on 2026-12-25, so the `martllm` provider notice no longer names Claude among its makers. Text only; the provider, key link, live model fetch and seeded models are unchanged.
+
+### fix(oauth): Antigravity dashboard connect sends its pending state
+
+- The OAuth modal cleared the pending login from localStorage before auto-submitting the callback, so the Antigravity/agy-acp exchange went out with no `state` and was rejected as unknown or expired (#3186). The entry is now cleared by the exchange branch after the request is sent, covered by a Chromium e2e case asserting the submitted state.
+
+### feat(guardrails): fall back to API key identity for reversible mask restore
+
+- Reversible guardrail mask restore now scopes entries by `(keyID, sessionID, placeholder)` instead of `sessionID` alone (#3172). Authenticated clients that do not send a session header fall back to their API key ID and get restoration across buffered, streamed, and streamed tool-call argument responses, while different keys remain isolated even when sharing a client-chosen session header and keyless sessionless requests still record nothing.
+
 ## [v1.9.23-exp.3] - 2027-01-02
 
 ### test(dashboard): use dynamic future expireTime in GLM reset card tests
