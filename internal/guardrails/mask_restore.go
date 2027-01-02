@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-type restoreKey struct{ session, placeholder string }
+type restoreKey struct{ keyID, session, placeholder string }
 
 type restoreEntry struct {
 	value    string
@@ -56,11 +56,10 @@ func isPlaceholder(s string) bool {
 }
 
 // RecordMaskRestore stores the placeholder -> original pairs the inbound tap
-// just masked, scoped to the session. An empty session records nothing: with
-// no session identity there is no way to restore safely, and the placeholder
-// stays opaque.
-func RecordMaskRestore(sessionID string, pairs map[string]string) {
-	if sessionID == "" || len(pairs) == 0 {
+// just masked, scoped to (keyID, sessionID). When both are empty, nothing is
+// recorded so keyless, sessionless traffic cannot leak across callers.
+func RecordMaskRestore(keyID, sessionID string, pairs map[string]string) {
+	if (keyID == "" && sessionID == "") || len(pairs) == 0 {
 		return
 	}
 	now := time.Now().Unix()
@@ -79,7 +78,7 @@ func RecordMaskRestore(sessionID string, pairs map[string]string) {
 		if len(restoreTable) >= restoreMaxEntries && !evictOldestRestore() {
 			return
 		}
-		restoreTable[restoreKey{sessionID, placeholder}] = restoreEntry{value: value, seenUnix: now}
+		restoreTable[restoreKey{keyID, sessionID, placeholder}] = restoreEntry{value: value, seenUnix: now}
 	}
 }
 
@@ -97,11 +96,10 @@ func evictOldestRestore() bool {
 	return found
 }
 
-// MaskRestoreFor returns the pairs recorded for exactly this session, or nil.
-// An empty session never restores: there is nothing to match a record
-// against, and returning entries would leak them across sessions.
-func MaskRestoreFor(sessionID string) map[string]string {
-	if sessionID == "" {
+// MaskRestoreFor returns the pairs recorded for exactly (keyID, sessionID), or
+// nil. When both are empty it never restores, preventing cross-caller leaks.
+func MaskRestoreFor(keyID, sessionID string) map[string]string {
+	if keyID == "" && sessionID == "" {
 		return nil
 	}
 	cutoff := time.Now().Add(-restoreTTL).Unix()
@@ -109,7 +107,7 @@ func MaskRestoreFor(sessionID string) map[string]string {
 	defer restoreMu.Unlock()
 	var out map[string]string
 	for k, e := range restoreTable {
-		if k.session != sessionID {
+		if k.keyID != keyID || k.session != sessionID {
 			continue
 		}
 		if e.seenUnix < cutoff {
