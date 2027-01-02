@@ -201,7 +201,11 @@
     if (extra.systemId) customSystemId = extra.systemId
     callbackInput = cb.raw
     try {
-      clearPending(window.localStorage, pending.provider, pending.state)
+      // Antigravity/agy-acp re-read this entry in submitManualCallback() to
+      // send its state on exchange, so they clear it there instead.
+      if (providerId !== 'antigravity' && providerId !== 'agy-acp') {
+        clearPending(window.localStorage, pending.provider, pending.state)
+      }
       clearCallback(window.localStorage)
     } catch {
       /* noop */
@@ -1286,6 +1290,13 @@
         providerId === 'agy-acp'
           ? await api.agyACPExchange(code, exchangeRedirectUri, pending?.state)
           : await api.antigravityExchange(code, exchangeRedirectUri, pending?.state)
+      if (pending?.state) {
+        try {
+          clearPending(window.localStorage, providerId, pending.state)
+        } catch {
+          /* ignore */
+        }
+      }
       if (res?.success === false || (res as { error?: string })?.error) {
         oauthError = (res as { error?: string })?.error || 'Authorization failed'
       } else {
