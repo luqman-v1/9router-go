@@ -405,8 +405,9 @@ func TestGoogleAiPlanStreamFoldsInteractionsToGemini(t *testing.T) {
 }
 
 // TestGoogleAiPlanStreamCarriesToolCalls proves a call round-trips with its
-// packed thought signature and its arguments joined from the deltas.
+// packed thought signature stored server-side and its arguments joined from deltas.
 func TestGoogleAiPlanStreamCarriesToolCalls(t *testing.T) {
+	translator.ClearGeminiThoughtSignatures()
 	out, _, err := gaipRunStream(t, http.StatusOK, gaipToolStream(), nil)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
@@ -422,10 +423,11 @@ func TestGoogleAiPlanStreamCarriesToolCalls(t *testing.T) {
 	if !strings.Contains(out, `"arguments":"{\"q\":\"weather\"}"`) {
 		t.Errorf("call arguments not joined from the deltas: %s", out)
 	}
-	// The signature the stream gave the call rides the tool_call id as this
-	// gateway's __ts__ transport, so the thought history stays replayable.
-	if !strings.Contains(out, `"id":"call_a__ts__gaip1::call-sig"`) {
-		t.Errorf("call signature not carried: %s", out)
+	if !strings.Contains(out, `"id":"call_a"`) || strings.Contains(out, "__ts__") {
+		t.Errorf("tool_call id must stay clean without __ts__ suffix: %s", out)
+	}
+	if got := translator.GetGeminiThoughtSignature("call_a", "", "gemini-4-hydrogen"); got != "gaip1::call-sig" {
+		t.Errorf("stored thought signature = %q, want %q", got, "gaip1::call-sig")
 	}
 }
 

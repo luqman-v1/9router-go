@@ -287,11 +287,78 @@ func sseStream(o sseStreamOpts) error {
 }
 
 const maxUsageFrame = 1 << 20
+const maxUsageTail = 4096
 
 type sseUsageAccumulator struct {
 	acc     *translator.OpenAIUsage
 	pending []byte
+	tail    []byte
 	skip    bool
+}
+
+func (a *sseUsageAccumulator) appendTail(b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	if len(b) >= maxUsageTail {
+		a.tail = append(a.tail[:0], b[len(b)-maxUsageTail:]...)
+		return
+	}
+	a.tail = append(a.tail, b...)
+	if len(a.tail) > maxUsageTail {
+		copy(a.tail, a.tail[len(a.tail)-maxUsageTail:])
+		a.tail = a.tail[:maxUsageTail]
+	}
+}
+
+func (a *sseUsageAccumulator) processOversizedTail(ctx context.Context) {
+	if len(a.tail) == 0 {
+		return
+	}
+	marker := []byte(`"usage":`)
+	idx := bytes.LastIndex(a.tail, marker)
+	if idx < 0 {
+		return
+	}
+	rest := bytes.TrimSpace(a.tail[idx+len(marker):])
+	if len(rest) == 0 || rest[0] != '{' {
+		return
+	}
+	depth := 0
+	end := -1
+	inStr := false
+	escaped := false
+	for i, c := range rest {
+		if inStr {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+		} else if c == '{' {
+			depth++
+		} else if c == '}' {
+			depth--
+			if depth == 0 {
+				end = i + 1
+				break
+			}
+		}
+	}
+	if end < 0 {
+		return
+	}
+	wrapped := make([]byte, 0, len(rest[:end])+10)
+	wrapped = append(wrapped, `{"usage":`...)
+	wrapped = append(wrapped, rest[:end]...)
+	wrapped = append(wrapped, '}')
+	a.acc = captureUsageFromSSEPayload(ctx, a.acc, wrapped)
 }
 
 func (a *sseUsageAccumulator) Feed(ctx context.Context, chunk []byte) {
@@ -299,19 +366,24 @@ func (a *sseUsageAccumulator) Feed(ctx context.Context, chunk []byte) {
 	for len(data) > 0 {
 		nl := bytes.IndexByte(data, '\n')
 		if nl < 0 {
-			if !a.skip {
-				if len(a.pending)+len(data) > maxUsageFrame {
-					a.pending = a.pending[:0]
-					a.skip = true
-				} else {
-					a.pending = append(a.pending, data...)
-				}
+			if a.skip {
+				a.appendTail(data)
+			} else if len(a.pending)+len(data) > maxUsageFrame {
+				a.appendTail(a.pending)
+				a.appendTail(data)
+				a.pending = a.pending[:0]
+				a.skip = true
+			} else {
+				a.pending = append(a.pending, data...)
 			}
 			return
 		}
 		seg := data[:nl]
 		data = data[nl+1:]
 		if a.skip {
+			a.appendTail(seg)
+			a.processOversizedTail(ctx)
+			a.tail = a.tail[:0]
 			a.skip = false
 			continue
 		}
@@ -320,6 +392,11 @@ func (a *sseUsageAccumulator) Feed(ctx context.Context, chunk []byte) {
 			if len(a.pending)+len(seg) <= maxUsageFrame {
 				a.pending = append(a.pending, seg...)
 				line = a.pending
+			} else {
+				a.appendTail(a.pending)
+				a.appendTail(seg)
+				a.processOversizedTail(ctx)
+				a.tail = a.tail[:0]
 			}
 		} else {
 			line = seg
@@ -332,10 +409,13 @@ func (a *sseUsageAccumulator) Feed(ctx context.Context, chunk []byte) {
 }
 
 func (a *sseUsageAccumulator) Flush(ctx context.Context) {
-	if !a.skip && len(a.pending) > 0 {
+	if a.skip {
+		a.processOversizedTail(ctx)
+	} else if len(a.pending) > 0 {
 		a.processLine(ctx, a.pending)
 	}
 	a.pending = a.pending[:0]
+	a.tail = a.tail[:0]
 	a.skip = false
 }
 
@@ -361,7 +441,13 @@ func captureUsageFromSSEPayload(ctx context.Context, acc *translator.OpenAIUsage
 		translator.SetUsage(ctx, next)
 		return next
 	}
-	usage := translator.ParseResponseUsage(payload)
+	var usage *translator.OpenAIUsage
+	if bytes.Contains(payload, []byte(`"input_tokens"`)) {
+		usage = translator.ParseResponsesUsage(payload)
+	}
+	if usage == nil {
+		usage = translator.ParseResponseUsage(payload)
+	}
 	if usage == nil {
 		usage = translator.ParseResponsesUsage(payload)
 	}

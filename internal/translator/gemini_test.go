@@ -8,7 +8,7 @@ import (
 )
 
 func TestThoughtSignatureResponseRoundTrip(t *testing.T) {
-	// ── 1. Gemini Response → OpenAI (thought_sig di-encode ke tool call ID) ──
+	ClearGeminiThoughtSignatures()
 	geminiResp := `{
 		"candidates": [{
 			"content": {
@@ -71,18 +71,18 @@ func TestThoughtSignatureResponseRoundTrip(t *testing.T) {
 	if tc.Function.Name != "get_weather" {
 		t.Errorf("expected function name get_weather, got %s", tc.Function.Name)
 	}
-	if !strings.Contains(tc.ID, "__ts__") {
-		t.Errorf("tool call ID missing __ts__ encoding: %s", tc.ID)
+	if strings.Contains(tc.ID, "__ts__") || len(tc.ID) > 512 {
+		t.Errorf("tool call ID %q (len %d) must be compact without __ts__ suffix", tc.ID, len(tc.ID))
 	}
-	if !strings.HasSuffix(tc.ID, "__ts__EvEFCu4FAQw...") {
-		t.Errorf("expected thought_sig suffix in tool call ID, got %s", tc.ID)
+	if got := GetGeminiThoughtSignature(tc.ID, "", ""); got != "EvEFCu4FAQw..." {
+		t.Errorf("stored thought_signature = %q, want %q", got, "EvEFCu4FAQw...")
 	}
 	if tc.Type != "function" {
 		t.Errorf("expected type function, got %s", tc.Type)
 	}
 
-	// ── 2. OpenAI Request (echo back) → Gemini (thought_sig di-decode) ──
-	// Simulate what a client sends back: the tool call echoed in assistant message
+	// ── 2. OpenAI Request (echo back clean ID) → Gemini (thought_sig restored from store) ──
+	// Simulate what a client sends back: the clean tool call ID echoed in assistant message
 	openaiReq := `{
 		"model": "gemini-3.5-flash",
 		"messages": [
@@ -92,7 +92,7 @@ func TestThoughtSignatureResponseRoundTrip(t *testing.T) {
 				"content": "Let me check the weather.",
 				"tool_calls": [
 					{
-						"id": "call_get_weather_0__ts__EvEFCu4FAQw...",
+						"id": "` + tc.ID + `",
 						"type": "function",
 						"function": {
 							"name": "get_weather",
@@ -252,8 +252,11 @@ func TestThoughtSignatureStreamRoundTrip(t *testing.T) {
 		t.Fatal("expected tool_calls in stream chunk")
 	}
 	tc := parsed.Choices[0].Delta.ToolCalls[0]
-	if !strings.HasSuffix(tc.ID, "__ts__xyz123sig") {
-		t.Errorf("expected thought_sig in stream tool call ID, got %s", tc.ID)
+	if strings.Contains(tc.ID, "__ts__") {
+		t.Errorf("stream tool call ID must not carry __ts__ suffix, got %s", tc.ID)
+	}
+	if got := GetGeminiThoughtSignature(tc.ID, "", ""); got != "xyz123sig" {
+		t.Errorf("stored stream thought_signature = %q, want %q", got, "xyz123sig")
 	}
 }
 
@@ -464,12 +467,12 @@ func TestThoughtSignatureStreamMultiChunk(t *testing.T) {
 		}]
 	}`
 
-	openaiChunk, err := TranslateGeminiChunkToOpenAI([]byte(chunk2), state)
-	if err != nil {
-		t.Fatalf("chunk2 failed: %v", err)
+	id := streamedToolCallID(t, chunk2, state)
+	if strings.Contains(id, "__ts__") {
+		t.Errorf("functionCall in chunk2 must not append __ts__ suffix, got: %s", id)
 	}
-	if !strings.Contains(string(openaiChunk), "__ts__SIG_FROM_THINKING_CHUNK") {
-		t.Errorf("functionCall in chunk2 must inherit thoughtSignature from chunk1, got: %s", string(openaiChunk))
+	if got := GetGeminiThoughtSignature(id, "", ""); got != "SIG_FROM_THINKING_CHUNK" {
+		t.Errorf("stored thoughtSignature from chunk1 = %q, want %q", got, "SIG_FROM_THINKING_CHUNK")
 	}
 }
 
@@ -502,8 +505,39 @@ func TestTranslateGeminiResponseToOpenAI_PropagatesThoughtSig(t *testing.T) {
 		t.Fatalf("TranslateGeminiResponseToOpenAI failed: %v", err)
 	}
 
-	if !strings.Contains(string(openaiBytes), "__ts__SIG_ON_THOUGHT_PART") {
-		t.Errorf("functionCall tool_call id must inherit thought_signature from thought part, got: %s", string(openaiBytes))
+	if strings.Contains(string(openaiBytes), "__ts__") {
+		t.Errorf("functionCall tool_call id must not append __ts__ suffix, got: %s", string(openaiBytes))
+	}
+	id := firstToolCallID(t, openaiBytes)
+	if got := GetGeminiThoughtSignature(id, "", ""); got != "SIG_ON_THOUGHT_PART" {
+		t.Errorf("stored thought_signature from thought part = %q, want %q", got, "SIG_ON_THOUGHT_PART")
+	}
+}
+
+func TestTranslateGeminiResponseToOpenAIWithSession_ScopedRoundTrip(t *testing.T) {
+	ClearGeminiThoughtSignatures()
+	sigA, sigB := strings.Repeat("A", 1900), strings.Repeat("B", 1900)
+	resp := func(sig string) []byte {
+		return []byte(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"call_shared","name":"read_file","args":{}},"thoughtSignature":"` + sig + `"}]},"finishReason":"STOP"}]}`)
+	}
+	outA, _, err := TranslateGeminiResponseToOpenAIWithSession(resp(sigA), "sess-A", "claude-opus-4-6-thinking", "key-1")
+	if err != nil {
+		t.Fatalf("sess-A: %v", err)
+	}
+	if id := firstToolCallID(t, outA); id != "call_shared" || strings.Contains(id, "__ts__") || len(id) > 512 {
+		t.Fatalf("tool call ID = %q (len %d), want clean call_shared", id, len(id))
+	}
+	_, _, _ = TranslateGeminiResponseToOpenAIWithSession(resp(sigB), "sess-B", "claude-opus-4-6-thinking", "key-1")
+	reqBody := []byte(`{"model":"claude-opus-4-6-thinking","messages":[{"role":"assistant","content":"","tool_calls":[{"id":"call_shared","type":"function","function":{"name":"read_file","arguments":"{}"}}]}]}`)
+	for _, tc := range []struct{ sess, want string }{{"sess-A", sigA}, {"sess-B", sigB}} {
+		if gBytes, err := TranslateOpenAIToGeminiWithSession(reqBody, tc.sess, "key-1"); err != nil || !strings.Contains(string(gBytes), tc.want) {
+			t.Errorf("%s replay missed stored sig (err=%v)", tc.sess, err)
+		}
+	}
+	_, _, _ = TranslateGeminiResponseToOpenAIWithSession(resp(sigA), "", "gemini-3.8-flash", "key-A")
+	_, _, _ = TranslateGeminiResponseToOpenAIWithSession(resp(sigB), "", "gemini-3.8-flash", "key-B")
+	if GetGeminiThoughtSignature("call_shared", "", "gemini-3.8-flash", "key-A") != sigA || GetGeminiThoughtSignature("call_shared", "", "gemini-3.8-flash", "key-B") != sigB {
+		t.Error("apiKey-scoped non-stream signatures did not isolate cleanly")
 	}
 }
 

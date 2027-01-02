@@ -30,6 +30,7 @@
   export interface AutoPingSaveResult {
     reactive: boolean
     schedule: { enabled: false } | AutoPingSchedule
+    model?: string
   }
 
   let {
@@ -37,6 +38,7 @@
     connectionName = '',
     reactive = false,
     schedule = null,
+    model = '',
     timezone,
     onClose,
     onSave
@@ -45,6 +47,8 @@
     connectionName?: string
     reactive?: boolean
     schedule?: Partial<AutoPingSchedule> | null
+    /** Optional ping model override; empty uses the provider's default. */
+    model?: string
     /** The operator's own zone, resolved by the caller from the browser. */
     timezone: string
     onClose: () => void
@@ -77,6 +81,7 @@
   let anchor = $state(schedule?.anchor || PING_SCHEDULE_DEFAULTS.anchor)
   let windowHours = $state(String(schedule?.windowHours ?? PING_SCHEDULE_DEFAULTS.windowHours))
   let slotsPerDay = $state(String(schedule?.slotsPerDay ?? PING_SCHEDULE_DEFAULTS.slotsPerDay))
+  let pingModel = $state(model || '')
 
   const parsedWindow = $derived(Number(windowHours))
   const parsedSlots = $derived(Number(slotsPerDay))
@@ -117,7 +122,8 @@
               windowHours: parsedWindow,
               slotsPerDay: parsedSlots
             }
-          : { enabled: false }
+          : { enabled: false },
+      model: pingModel.trim()
     })
   }
 </script>
@@ -149,6 +155,15 @@
     {#if activeHint}
       <p class="text-xs text-text-muted">{activeHint}</p>
     {/if}
+
+    <Input
+      label="Ping model"
+      id="auto-ping-model"
+      type="text"
+      placeholder="Default (cheapest model)"
+      bind:value={pingModel}
+      inputClass="ring-1 ring-black/10 dark:ring-white/15"
+    />
 
     {#if mode === 'schedule'}
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">

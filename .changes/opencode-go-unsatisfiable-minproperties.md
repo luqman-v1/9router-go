@@ -1,0 +1,4 @@
+### fix(opencode-go): strip unsatisfiable minProperties in tool schemas
+- why: OpenCode Go models backed by strict grammar compilers (xgrammar) reject requests with HTTP 400 (`minProperties is greater than the number of properties, but additional properties aren't allowed: 1 > 0`) when a tool or response_format JSON schema declares `additionalProperties: false` and `minProperties > len(properties)` without `patternProperties`
+- what: recursively strip unsatisfiable `minProperties` keywords from `tools` and `response_format` schemas in `ForwardOpencodeGo` while preserving valid schemas (`additionalProperties: true`/omitted, `patternProperties` present, or `minProperties <= len(properties)`)
+- how verified: `go test ./internal/proxy/executor -run "TestSanitizeUnsatisfiableMinProperties|TestForwardOpencodeGo"` and `./scripts/sanitation-check.sh`

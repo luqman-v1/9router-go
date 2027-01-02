@@ -102,24 +102,13 @@ func TestGeminiNonStreamToolCallIDRoundTrip(t *testing.T) {
 	}
 }
 
-// An id leaving the gateway carries a "__ts__<sig>" suffix whenever the call had
-// a thought signature, and that is the id the client echoes back. The name must
-// still resolve through the suffix — this is the Antigravity thinking turn, and
-// the one path where a session-scoped store entry is the only record of the
-// tool that was called.
+// Legacy "__ts__<sig>" ids in historic conversations must still resolve their
+// tool name and strip the suffix before hitting Gemini wire.
 func TestGeminiToolCallNameResolvesThroughThoughtSignatureSuffix(t *testing.T) {
 	ClearGeminiToolCallNames()
 
-	state := &GeminiStreamState{MessageId: "msg", Model: "gemini-test"}
-	chunk := `{"candidates":[{"content":{"parts":[
-		{"thoughtSignature":"SIG123","functionCall":{"name":"read_file","args":{"path":"a.go"}}}
-	]},"finishReason":"STOP"}]}`
-
-	id := streamedToolCallID(t, chunk, state)
-	if !strings.Contains(id, "__ts__") {
-		t.Fatalf("id %q should carry a __ts__ transport suffix for a signed call", id)
-	}
-
+	StoreGeminiToolCallName("call_legacy", "read_file", "")
+	id := "call_legacy__ts__SIG123"
 	resp := firstFunctionResponse(t, translateToolOnlyResult(t, id))
 	if resp.Name != "read_file" {
 		t.Errorf("functionResponse name = %q, want read_file (suffixed id %q)", resp.Name, id)
@@ -129,6 +118,26 @@ func TestGeminiToolCallNameResolvesThroughThoughtSignatureSuffix(t *testing.T) {
 	// sees on the functionCall half of the pair.
 	if resp.ID != geminiCleanToolCallID(id) {
 		t.Errorf("functionResponse id = %q, want %q (the __ts__ suffix stripped)", resp.ID, geminiCleanToolCallID(id))
+	}
+}
+
+func TestGeminiToolCallNameAndSignatureStayCleanWithoutSuffix(t *testing.T) {
+	ClearGeminiToolCallNames()
+	ClearGeminiThoughtSignatures()
+
+	longSig := strings.Repeat("A", 1900)
+	state := &GeminiStreamState{MessageId: "msg", Model: "gemini-3.8-flash", APIKeyId: "key-1"}
+	chunk := `{"candidates":[{"content":{"parts":[{"thoughtSignature":"` + longSig + `","functionCall":{"name":"read_file","args":{"path":"a.go"}}}]},"finishReason":"STOP"}]}`
+	id := streamedToolCallID(t, chunk, state)
+	if strings.Contains(id, "__ts__") || len(id) > 512 {
+		t.Fatalf("id %q (len %d) must be compact without __ts__ suffix", id, len(id))
+	}
+	resp := firstFunctionResponse(t, translateToolOnlyResult(t, id))
+	if resp.Name != "read_file" || resp.ID != id {
+		t.Errorf("functionResponse = (%q, %q), want (read_file, %q)", resp.Name, resp.ID, id)
+	}
+	if got := GetGeminiThoughtSignature(id, "", "gemini-3.8-flash", "key-1"); got != longSig {
+		t.Errorf("GetGeminiThoughtSignature(apiKey scoped) len = %d, want %d", len(got), len(longSig))
 	}
 }
 

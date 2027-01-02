@@ -274,7 +274,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	}
 	upstreamStart := time.Now()
 	resp, err := client.Do(httpReq)
-	if err != nil && r.Context().Err() == nil {
+	if err != nil && r.Context().Err() == nil && shouldRetryDirect(connData) {
 		// Transport-level failure (proxy block, DNS, reset): retry once direct
 		// before giving up on this account. Never retry on a real upstream
 		// status — the direct client hits the same mock/sandbox and would

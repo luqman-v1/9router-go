@@ -185,12 +185,12 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 			return fmt.Errorf("read gemini response body: %w", err)
 		}
 		unwrapped := translator.UnwrapAntigravityResponse(raw)
-		return h.handleGeminiNonStream(ctx, w, bytes.NewReader(unwrapped), translateResponse, metrics)
+		return h.handleGeminiNonStream(ctx, w, bytes.NewReader(unwrapped), modelName, translateResponse, metrics)
 	}
 	if isStream {
 		contentType := resp.Header.Get("Content-Type")
 		if !strings.HasPrefix(strings.ToLower(contentType), "text/event-stream") {
-			return h.handleGeminiNonStream(ctx, w, resp.Body, translateResponse, metrics)
+			return h.handleGeminiNonStream(ctx, w, resp.Body, modelName, translateResponse, metrics)
 		}
 		// Long-decode continuation hops run on the streaming path too: a
 		// Hydrogen answer that still holds budget ends the hop with
@@ -210,9 +210,9 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 		}
 		stallReader := proxy.NewStallReaderWithFirstEvent(ctx, upstream, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), firstEventTimeout, provider)
 		defer func() { _ = stallReader.Close() }()
-		return h.handleGeminiStream(ctx, w, stallReader, translateResponse, metrics, start)
+		return h.handleGeminiStream(ctx, w, stallReader, modelName, translateResponse, metrics, start)
 	}
-	return h.handleGeminiNonStream(ctx, w, resp.Body, translateResponse, metrics)
+	return h.handleGeminiNonStream(ctx, w, resp.Body, modelName, translateResponse, metrics)
 }
 
 func (h *ChatHandler) StoreAntigravityProjectID(connectionID, pid string) {

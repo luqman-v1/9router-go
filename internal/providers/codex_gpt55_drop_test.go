@@ -25,8 +25,8 @@ func TestCodexRegistryDropsGpt55AndImageAndAutoPingAreGpt56(t *testing.T) {
 		t.Errorf("CodexImagesMainModel = %q, want a gpt-5.6- or gpt-6-family model", CodexImagesMainModel)
 	}
 
-	if !strings.HasPrefix(CodexAutoPingModel, "gpt-5.6-") {
-		t.Errorf("CodexAutoPingModel = %q, want a gpt-5.6-family model", CodexAutoPingModel)
+	if !strings.HasPrefix(CodexAutoPingModel, "gpt-6") {
+		t.Errorf("CodexAutoPingModel = %q, want a gpt-6-family model", CodexAutoPingModel)
 	}
 
 	// Live models for other providers must stay untouched

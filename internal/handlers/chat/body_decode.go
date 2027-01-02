@@ -54,6 +54,15 @@ func withChatBodyDecodeMap(ctx context.Context, body []byte, m map[string]any) c
 	return context.WithValue(ctx, chatBodyDecodeKey{}, &chatBodyDecode{bytes: body, m: m})
 }
 
+// clearChatBodyDecode drops any holder. The decoded maps are MB-class, and
+// the stages that could take them have either taken (which nils the holder's
+// map) or can never match again (the bytes were rewritten), so carrying the
+// value through the relay phase pins it for a whole stream instead of the
+// pre-dial window the sharing exists for.
+func clearChatBodyDecode(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chatBodyDecodeKey{}, (*chatBodyDecode)(nil))
+}
+
 // peekChatBodyDecode lends the decoded body for read-only use, or nil when
 // there is no holder, its bytes no longer match body, or take already
 // consumed it. The map stays in the holder: a later stage still owns it.

@@ -63,6 +63,10 @@ func (h *OAuthHandler) HandleChatGptStartProxy(w http.ResponseWriter, r *http.Re
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing app_port")
 		return
 	}
+	if !validLoopbackPort(appPort) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid app_port")
+		return
+	}
 	state := q.Get("state")
 	if state == "" || q.Get("code_verifier") == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing state or code_verifier")

@@ -62,14 +62,35 @@ func TestOpenCodeRoundTrip(t *testing.T) {
 func TestOpenCodeResetKeepsForeignKey(t *testing.T) {
 	home := t.TempDir()
 	path := opencodePaths(home).Files[0].Path
-	writeFixture(t, path, `{"model": "anthropic/claude", "agent": {"explorer": {"model": "anthropic/claude"}}}`+"\n")
+	writeFixture(t, path, `{"model": "anthropic/claude", "agent": {"explorer": {"model": "anthropic/claude", "description": "custom"}}}`+"\n")
 
 	if _, err := newOpenCodeAdapter().Reset(Options{Home: home}); err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
 	got := readFixture(t, path)
-	if !strings.Contains(got, `"model": "anthropic/claude"`) {
-		t.Errorf("Reset removed a model that was not ours:\n%s", got)
+	var parsed struct {
+		Model string `json:"model"`
+		Agent struct {
+			Explorer *struct {
+				Model       string `json:"model"`
+				Description string `json:"description"`
+			} `json:"explorer"`
+		} `json:"agent"`
+	}
+	if err := json.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("Reset produced invalid JSON: %v\n%s", err, got)
+	}
+	if parsed.Model != "anthropic/claude" {
+		t.Errorf("model = %q, want anthropic/claude:\n%s", parsed.Model, got)
+	}
+	if parsed.Agent.Explorer == nil {
+		t.Fatalf("Reset deleted foreign agent.explorer block:\n%s", got)
+	}
+	if parsed.Agent.Explorer.Model != "anthropic/claude" {
+		t.Errorf("agent.explorer.model = %q, want anthropic/claude:\n%s", parsed.Agent.Explorer.Model, got)
+	}
+	if parsed.Agent.Explorer.Description != "custom" {
+		t.Errorf("agent.explorer.description = %q, want custom:\n%s", parsed.Agent.Explorer.Description, got)
 	}
 }
 

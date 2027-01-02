@@ -85,15 +85,18 @@ type requestDetailResponse struct {
 }
 
 func redactStoredDetailBytes(row []byte) ([]byte, bool) {
-	if redacted, changed := redactStoredPIIRow(row); changed {
-		return redacted, true
+	// A row can contain both PII and a credential the PII pass does not
+	// recognize. Keep scanning after the PII pass rewrites a value.
+	redacted, piiChanged := redactStoredPIIRow(row)
+	if piiChanged {
+		row = redacted
 	}
 	if !guardrails.HasSecretShape(stripJSONMember(row, "apiKey")) {
-		return row, false
+		return row, piiChanged
 	}
 	var generic map[string]any
 	if err := json.Unmarshal(row, &generic); err != nil {
-		return row, false
+		return row, piiChanged
 	}
 	mutated, _ := storedSecretEngine.ScanJSON(generic)
 	compacted := compactOversizedImages(mutated)

@@ -164,7 +164,7 @@ func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request
 
 	upstreamStart := time.Now()
 	resp, err := client.Do(req)
-	if err != nil && r.Context().Err() == nil {
+	if err != nil && r.Context().Err() == nil && shouldRetryDirect(connData) {
 		directReq, err2 := handlerutil.NewOutboundRequest(r.Context(), http.MethodGet, baseURL+"?"+qp.Encode(), nil)
 		if err2 == nil {
 			directReq.Header = req.Header.Clone()

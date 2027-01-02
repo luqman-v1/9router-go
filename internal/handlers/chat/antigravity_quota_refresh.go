@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 )
@@ -32,7 +33,7 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 			return nil, ctx.Err()
 		}
 		agQuotaMu.RLock()
-		res := agQuotaCache[connectionID]
+		res := maps.Clone(agQuotaCache[connectionID])
 		agQuotaMu.RUnlock()
 		return res, nil
 	}
@@ -40,7 +41,7 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 	// Check 30s throttle
 	agQuotaMu.RLock()
 	lastRef := agLastRefreshAt[connectionID]
-	cached := agQuotaCache[connectionID]
+	cached := maps.Clone(agQuotaCache[connectionID])
 	agQuotaMu.RUnlock()
 
 	if now.Sub(lastRef) < MinAntigravityQuotaRefreshInterval && cached != nil {
@@ -174,7 +175,8 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 
 	agQuotaMu.Lock()
 	agQuotaCache[connectionID] = quotas
+	out := maps.Clone(quotas)
 	agQuotaMu.Unlock()
 
-	return quotas, nil
+	return out, nil
 }

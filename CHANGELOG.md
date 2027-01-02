@@ -1,5 +1,107 @@
 # Changelog
 
+## [v1.9.23-exp.3] - 2027-01-02
+
+### test(dashboard): use dynamic future expireTime in GLM reset card tests
+- why: `usage_glm_reset_test.go` hardcoded `"2026-12-31 23:59:59"` (parsed as UTC+8 / Asia/Shanghai), so the fixture expired on 2026-12-31 and caused `TestHandleGetGLMResetCards_Success` to panic (`index out of range [1] with length 1`) and `TestParseGLMResetCardsResponse*` to fail on `main`
+- what: add `futureBeijingTime` and `futureRFC3339Time` helpers and replace hardcoded future `expireTime` fixtures in GLM reset card tests (keeping deterministic parser tests in `TestParseGLMResetExpireTime` unchanged)
+- how verified: `go test ./internal/handlers/dashboard/...` and `./scripts/sanitation-check.sh`
+
+### fix(ci): exempt `chore(deps)` titles from the changelog fragment check
+
+- Adds `chore\(deps\):*` and `chore\(deps-dev\):*` to the exempt-title case in the `Changelog fragment` job (`.github/workflows/ci.yml`). The existing `chore:*` never matched Dependabot titles because `(` precedes `:`, so every `chore(deps)` PR failed that check — with all substantive checks green — and had to be admin-merged (12 PRs in the 2026-12-31 batch, #3209–#3220).
+- Parentheses are escaped: an unquoted `(` is a bash `case` syntax error.
+- Verified by running the shipped `case` block verbatim from `ci.yml`: `chore(deps):`/`chore(deps-dev):`/`chore:`/`[ImgBot]` titles exempt, `fix(ci):`/`feat:`/ `chore(depsXYZ):` still require a fragment; YAML parses and `actionlint` is clean.
+
+### Fixed
+
+- Return a clear `413` for oversize jailbreak dashboard write bodies instead of silently truncating or reporting a generic read failure.
+
+### docs(jailbreak): expose delivery controls and complete REST reference
+
+- The preset editor now exposes `position` (default/system prepend, or append) and `mode` (system prompt or trailing chat turn), rejects `chat` with `append`, and sends both fields explicitly so partial updates preserve or clear them correctly.
+- The resolver panel recognizes the `key-disabled`, `variant` and `empty-prompt` reasons; `docs/jailbreak.md` now documents placement/mode, key-scoped bindings, variants, precedence, disabled imports, auto-sync, GitHub settings and every jailbreak, sync and variant REST route with request/response shapes.
+- Added delivery-coercion unit tests and a Chromium e2e test covering the preset editor controls, chat/append coercion, explicit PUT payloads and saved-value round trip.
+
+### Changed
+
+- Batch jailbreak usage counter increments in memory and flush additive deltas periodically and on shutdown, while still including pending counts in dashboard usage reads.
+
+### Fixed
+
+- Make jailbreak preset deletion and reordering transactional, preserve stored metadata, and honor request-cancellation contexts on writes.
+- Make model binding listing a pure read that surfaces query errors and omits orphaned bindings without deleting them.
+
+### Fixed
+
+- Preserve omitted preset fields on partial dashboard updates and validate duplicate preset targets instead of creating blank or conflicting copies.
+- Render jailbreak previews with the same position/mode rules as live requests, including variant and empty-message previews, and log preset id/name when a preset is applied.
+
+### Fixed
+
+- Match jailbreak word keywords across punctuation and version spelling differences (for example `deepseekv4.1` against `deepseek-v4.1`) while keeping whole-token boundaries.
+- Retire stale jailbreak ruleset snapshots when a write races a cache rebuild, and align resolver/explain results for empty-prompt bindings.
+- Make a key-scoped binding that is switched off authoritative, so it no longer falls through to the global binding or keyword rules.
+
+### Fixed
+
+- Prevent the model-fusion judge path from injecting the armed jailbreak prompt twice or recording duplicate usage when the judge request is forwarded.
+
+### Fixed
+
+- Apply armed jailbreak presets to native `/v1/responses` requests and inject them into the Responses `instructions`/`input` wire shape using the configured position and chat mode.
+- Resolve Responses-lane presets with the original client model id while recording one usage hit per forwarded request.
+
+### chore: remove the dead code the unused/ineffassign baseline names
+- why: 29 orphaned symbols and 5 dead assignments the ratchet has been carrying; subtraction is the sanitation law's first move
+- what: deletion only — funcs, types, consts, vars, their orphaned imports, and two dead writes rewritten to the behavior they actually had; the `region` struct field left alone (constructor-populated, contract change)
+- how verified: `grep -w` per symbol before deletion; unused+ineffassign 0 in non-test files after; nine touched packages' suites green
+
+### perf(tokensaver): deduplicate lines by index walk, not Split/Join
+- why: Split + Join allocated a string per line before the run scan — ~28% of the compress path's allocation per the alloc profile
+- what: in-place line-window scan emitting through one pre-sized Builder; whitespace-equal grouping uses `strings.TrimSpace` (Unicode, not ASCII) and keeps the original non-empty-head rule
+- how verified: old algorithm kept as in-test reference, byte-equality asserted over fixed edges + 3000-case random corpus; standalone bench 2 allocs/op, compress bench −13% B/op same-session
+
+### perf(chat): drop the shared body decode once its last consumer ran
+- why: the MB-class decoded map rides the request ctx into panel waits and the stream relay on every lane where its two takers can never match (combo media strip, per-seat rewrites, token-saver rewrites)
+- what: `clearChatBodyDecode` + two release points — the combo branch entry and, on every lane, just before the upstream relay; the single-model take/re-stash flow is untouched
+- how verified: clear-semantics unit test (peek/take report nothing after clear, fresh install works) + full chat suite green
+
+### fix(updater): refuse archive entries that exceed the extraction cap
+- why: per-entry extraction was unbounded and the checksum runs after extraction, so a crafted archive inside the 150MB download budget expanded before verification (gosec G110)
+- what: gate each tar/zip entry on its declared size and limit the read; oversized entries are skipped without allocating
+- how verified: cap-override test red under the ungated read (`oversized entry was extracted`), green after; pre-existing tar/zip extraction tests unchanged
+
+### fix(media,chat): bound the upstream body reads that never got a cap
+- why: seven lanes `io.ReadAll` an upstream response whole — a hostile or buggy upstream balloons RSS before any status check; #2954 capped only the STT lane
+- what: `io.LimitReader(cap+1)` plus an over-cap error at each site; per-lane ceilings (4MB JSON, 10MB search, 32MB audio)
+- how verified: the live-catalog test drives the real doer against a 5MB stub (typed error, normal body unchanged); media + chat suites green
+
+### fix(chat): resolve the antigravity upstream error through errors.As
+- why: the failure contract (404 model park, 409/429 quota handling) dies silently the day the forward path wraps the error once — §4.E asks for errors.As and the fallback lane already uses it
+- what: extract the error block into `handleAntigravityUpstreamError` inspecting via `errors.As`; call site unchanged otherwise
+- how verified: wrapped-404 and wrapped-429 tests red under the bare assertion, green after; full chat package green
+
+### fix(translator): classify truncated JSON by error identity, not message text
+- why: the rejoin classifier matched decoder message substrings, which §4.E forbids and which dies silently the day a wrapper rewrites the text
+- what: `errors.Is(err, io.ErrUnexpectedEOF)` — the v2 decoder's SyntacticError unwraps to it; matched set proven identical for the v2-only caller
+- how verified: contract-pinning table test (all v2 truncation shapes, wrapped error, negatives) + full translator suite green
+
+### fix(db): close rows via defer in the reorder and rename readers
+- why: manual closes on every return path only stay correct while nobody adds an early return between scans; `sqlclosecheck` flags all of them
+- what: closure-scoped `defer func() { _ = rows.Close() }()` per reader (readProviderPoolOrder, renameCustomModels, renameModelAliases, the combo-models rewrite) so rows close before the Exec write loops, manual closes removed; checked `stmt.Close()` defer in the retention seeding test
+- how verified: `golangci-lint run internal/db/` shows 0 sqlclosecheck findings after 4 before; `go test ./internal/db/ -count=1` green
+
+### fix(proxy): a client-gone retry must not surface as an upstream failure
+- why: the abandonment branch returned the 503 `*UpstreamError`, which the fallback loop classifies and parks the account for — a cooldown the next caller inherits for a request whose client is gone
+- what: return the cancellation (`waitErr`) from the abandonment branch; the error then rides the fallback loop's transport-failure lane, which writes no lock
+- how verified: unit test red on main (`error = upstream returned 503, want context.Canceled`), green after; served-retry path pinned unchanged
+
+### fix(autoping): default Codex ping to gpt-6-luna and allow a configured ping model
+- Codex auto-ping now defaults to `gpt-6-luna` ($0.10/$0.50 per 1M tokens) instead of `gpt-5.6-terra`, which ChatGPT accounts reject with 400 `model_not_found`.
+- `codexAutoPing` / `claudeAutoPing` / `commandcode-goatAutoPing` settings gain an optional `model` field, editable from the Auto-ping settings modal; empty uses the provider default.
+- Probe pings bypass the Codex account `enabledModels` allowlist so a configured ping model outside the account's list still reaches upstream.
+
 ## [v1.9.23-exp.2] - 2026-12-31
 
 ### fix(oauth): AutoClaw captcha popup completes after a correct drag

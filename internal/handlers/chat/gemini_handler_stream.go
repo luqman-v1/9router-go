@@ -24,11 +24,11 @@ import (
 // be 30s later. Measuring TTFT from here reported single-digit milliseconds for
 // a request whose first byte took half a minute, and the client's tokens/s —
 // completion over (total - ttft) — came out an order of magnitude too low.
-func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translateResponse bool, metrics *streamMetrics, start time.Time) error {
+func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, wireModel string, translateResponse bool, metrics *streamMetrics, start time.Time) error {
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
 	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
-	geminiState := &translator.GeminiStreamState{SessionID: handlerutil.GetSessionID(ctx), APIKeyId: func() string {
+	geminiState := &translator.GeminiStreamState{SessionID: handlerutil.GetSessionID(ctx), SignatureModel: wireModel, APIKeyId: func() string {
 		if k := requestKeyFromContext(ctx); k != nil {
 			return k.ID
 		}
@@ -141,7 +141,7 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 	return err
 }
 
-func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translateResp bool, metrics *streamMetrics) error {
+func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, wireModel string, translateResp bool, metrics *streamMetrics) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return fmt.Errorf("read gemini response body: %w", err)
@@ -151,8 +151,14 @@ func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.Response
 		_, _ = metrics.ResponseBuf.Write(body)
 	}
 
-	// Use the full translator which handles tool calls, thinking, etc.
-	openaiResp, usage, err := translator.TranslateGeminiResponseToOpenAI(body)
+	var apiKeyID string
+	if k := requestKeyFromContext(ctx); k != nil {
+		apiKeyID = k.ID
+	}
+	if wireModel == "" {
+		wireModel = translator.RequestedModelFromContext(ctx)
+	}
+	openaiResp, usage, err := translator.TranslateGeminiResponseToOpenAIWithSession(body, handlerutil.GetSessionID(ctx), wireModel, apiKeyID)
 	if err == nil && usage != nil {
 		translator.SetUsage(ctx, usage)
 	}

@@ -124,37 +124,87 @@ func filterEnabledByID(cfg RTKConfig, id string) bool {
 
 // DeduplicateLines collapses consecutive identical lines into a summary count.
 func DeduplicateLines(s string) (string, bool) {
-	lines := strings.Split(s, "\n")
-	if len(lines) < 2 {
+	if !strings.Contains(s, "\n") {
 		return s, false
 	}
-	result := make([]string, 0, len(lines))
+	var b strings.Builder
+	b.Grow(len(s))
 	changed := false
-	i := 0
-	for i < len(lines) {
-		current := lines[i]
-		trimmed := strings.TrimSpace(current)
-		j := i + 1
-		for j < len(lines) && (lines[j] == current || (trimmed != "" && strings.TrimSpace(lines[j]) == trimmed)) {
-			j++
+	first := true
+	// Line windows over s (start, end) — Split's line list including a
+	// trailing empty line — scanned and compared without materialising the
+	// lines: Split plus Join allocated a string per line, and this runs on
+	// every tool output the savers compress.
+	write := func(start, end int) {
+		if !first {
+			b.WriteByte('\n')
 		}
-		count := j - i
-		result = append(result, current)
+		first = false
+		b.WriteString(s[start:end])
+	}
+	writeMarker := func(n int) {
+		if !first {
+			b.WriteByte('\n')
+		}
+		first = false
+		fmt.Fprintf(&b, "... (repeated %d times)", n)
+	}
+	pos := 0
+	for pos <= len(s) {
+		start := pos
+		end := indexNL(s, pos)
+		next := end + 1
+		if end == len(s) {
+			next = len(s) + 1
+		}
+		// Extend the run over following lines equal to this one, byte-wise
+		// or whitespace-trimmed.
+		trimmedHead := strings.TrimSpace(s[start:end])
+		j := next
+		count := 1
+		for j <= len(s) {
+			jEnd := indexNL(s, j)
+			jNext := jEnd + 1
+			if jEnd == len(s) {
+				jNext = len(s) + 1
+			}
+			if s[j:jEnd] != s[start:end] && (trimmedHead == "" || strings.TrimSpace(s[j:jEnd]) != trimmedHead) {
+				break
+			}
+			count++
+			j = jNext
+		}
 		if count >= 3 {
-			result = append(result, fmt.Sprintf("... (repeated %d times)", count-1))
+			write(start, end)
+			writeMarker(count - 1)
 			changed = true
-			i = j
-		} else if count == 2 {
-			result = append(result, lines[i+1])
-			i = j
+			pos = j
+			continue
+		}
+		write(start, end)
+		if count == 2 {
+			jEnd := indexNL(s, next)
+			write(next, jEnd)
+			pos = j
 		} else {
-			i++
+			if pos == len(s) {
+				break
+			}
+			pos = next
 		}
 	}
 	if !changed {
 		return s, false
 	}
-	return strings.Join(result, "\n"), true
+	return b.String(), true
+}
+
+// indexNL returns the index of the next '\n' at or after pos, or len(s).
+func indexNL(s string, pos int) int {
+	if i := strings.IndexByte(s[pos:], '\n'); i >= 0 {
+		return pos + i
+	}
+	return len(s)
 }
 
 // DetectCategory identifies the command or tool domain of the given text.

@@ -96,8 +96,8 @@ func (a opencodeAdapter) Reset(opts Options) (Result, error) {
 		edits = append(edits, Edit{KeyPath: []string{"agent", "explorer", "model"}, Delete: true})
 		edits = append(edits, Edit{KeyPath: []string{"agent", "explorer", "description"}, Delete: true})
 		edits = append(edits, Edit{KeyPath: []string{"agent", "explorer", "mode"}, Delete: true})
+		edits = append(edits, Edit{KeyPath: []string{"agent", "explorer"}, Delete: true})
 	}
-	edits = append(edits, Edit{KeyPath: []string{"agent", "explorer"}, Delete: true})
 	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: edits}}, nil)
 }
 
