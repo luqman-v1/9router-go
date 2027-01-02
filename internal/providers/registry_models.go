@@ -3,7 +3,7 @@ package providers
 import "strings"
 
 // CodexAutoPingModel is the model used to auto-ping the Codex 5h reset window.
-const CodexAutoPingModel = "gpt-5.6-terra"
+const CodexAutoPingModel = "gpt-6-luna"
 
 // CodexImagesMainModel is the main model answering Codex tool-call image
 // requests. It hosts the image_generation tool (gpt-6-sol); if rejected by a

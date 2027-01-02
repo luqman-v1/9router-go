@@ -77,7 +77,14 @@ func (s *Scheduler) reactiveTick(ctx context.Context) []error {
 			}
 			keep[provider+":"+connID] = struct{}{}
 			last := s.reactiveState(provider, connID)
-			state, pinged, err := s.Reactive.ReactiveTick(ctx, provider, connID, cfg, last, s.Ping)
+			ping := s.Ping
+			if cfg.Model != "" {
+				base := ping
+				ping = func(ctx context.Context, provider, connID string) error {
+					return base(WithPingModel(ctx, cfg.Model), provider, connID)
+				}
+			}
+			state, pinged, err := s.Reactive.ReactiveTick(ctx, provider, connID, cfg, last, ping)
 			if err != nil {
 				errs = append(errs, err)
 			}
