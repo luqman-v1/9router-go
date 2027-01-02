@@ -247,10 +247,8 @@ func TestRefreshBackgroundConnection_SerializesWithRefreshLock(t *testing.T) {
 	}
 }
 
-// GHSA-gchx-v9mh-5rg8: a refresh already in flight when the operator
-// reconnects must not overwrite the newer grant (success path) nor park the
-// reconnected account (dead-grant path). The mock refresher plays the
-// reconnect by rewriting the row mid-exchange.
+// GHSA-gchx-v9mh-5rg8: an in-flight refresh must not overwrite or park a
+// row reconnected mid-exchange; the mock refresher plays the reconnect.
 func TestRefreshBackgroundConnection_SnapshotGuard(t *testing.T) {
 	for _, mode := range []string{"reconnect-success", "reconnect-dead", "rotate"} {
 		t.Run(mode, func(t *testing.T) {

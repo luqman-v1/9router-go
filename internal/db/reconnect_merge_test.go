@@ -312,7 +312,6 @@ func testRecordConnectionOAuthFailureIfUnchanged(t *testing.T, repo *Repo) {
 	if err != nil || after == nil || ConnectionRequiresReauth(after.Data) || !strings.Contains(after.Data, "rt-new") {
 		t.Fatalf("rebound row was parked or overwritten: err=%v data=%q", err, after.Data)
 	}
-	// Toggling isActive mid-exchange must reject both CAS rotation and dead-grant parking.
 	if err := repo.UpdateProviderConnection(id, "AG", nil, false, after.Data); err != nil {
 		t.Fatal(err)
 	}
