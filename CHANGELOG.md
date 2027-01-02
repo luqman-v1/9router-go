@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.9.24-exp.1] - 2027-01-02
+
+### fix(security): background OAuth refresh writes are snapshot-guarded (GHSA-gchx-v9mh-5rg8)
+- why: an in-flight refresh committed by ID only — a stale success overwrote a reconnected grant, a stale rejection parked it
+- what: `UpdateOAuthDataIfUnchanged`/`RecordConnectionOAuthFailureIfUnchanged` write only on a snapshot match (bytes, sealed material, provider/authType/isActive); background refresh uses both and clears quarantine in the same write; reconnect merge shares the guarded writer and sheds the old park. Adapted from the reporter candidate (`ea380642`), narrowed to refresh/reconnect; CAS helpers registered in the PG suite (§4.H)
+- how verified: `go test ./internal/db/ ./internal/proxy/oauth/` pass; new CAS/snapshot tests fail on base, pass after
+
+### fix(security): reorder endpoint returns only connection refs, no credential data (GHSA-56m7-5v55-3p4r)
+- why: `HandleReorderConnection` returned the raw provider-connection rows (including the `Data` credential JSON) to any caller authorized for the route, on both `/api/connections/{id}/reorder` and `/api/providers/{id}/reorder`
+- what: both reorder branches now return `{id, provider, priority}` refs only; the dashboard already refetches the pool after reordering, and the TypeScript response type is updated to match. Regression test seeds recognisable apiKeys in `Data` and pins that neither the named-target nor the direction form leaks them
+- how verified: `go test ./internal/handlers/dashboard/ -run TestHandleReorderConnection` (pass)
+
 ## [v1.9.23-exp.4] - 2027-01-02
 
 ### fix(opencode-go): strip unsatisfiable minProperties in tool schemas
