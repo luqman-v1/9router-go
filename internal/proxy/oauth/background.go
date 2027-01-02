@@ -203,7 +203,7 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 				if errors.As(err, &refreshErr) && refreshErr.Status != 0 {
 					status = refreshErr.Status
 				}
-				if until, failures, lockErr := repo.RecordConnectionOAuthFailure(c.ID, status, err); lockErr != nil {
+				if until, failures, lockErr := repo.RecordConnectionOAuthFailureIfUnchanged(context.WithoutCancel(ctx), conn, status, err); lockErr != nil {
 					log.Printf("[BG_TOKEN_REFRESH] park failed conn=%s: %v", c.ID, lockErr)
 				} else {
 					log.Printf("[BG_TOKEN_REFRESH] parked conn=%s until=%s failures=%d", c.ID, until.Format(time.RFC3339), failures)
@@ -253,20 +253,21 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 			}
 			existing["providerSpecificData"] = psd
 		}
+		// A successful refresh sheds the quarantine marker inside the same
+		// guarded write, so the account is selectable again on the next tick
+		// instead of staying parked for the rest of the cooldown window.
+		db.ClearOAuthQuarantine(existing)
 		merged, err := json.Marshal(existing)
 		if err != nil {
 			log.Printf("[BG_TOKEN_REFRESH] marshal failed conn=%s: %v", c.ID, err)
 			return nil
 		}
-		if err := repo.UpdateConnectionData(ctx, c.ID, string(merged)); err != nil {
+		// Conditional on the pre-exchange snapshot: a reconnect that landed
+		// while the refresh was in flight owns the credential now and its
+		// newer grant must not be overwritten (GHSA-gchx-v9mh-5rg8).
+		if err := repo.UpdateOAuthDataIfUnchanged(context.WithoutCancel(ctx), conn, string(merged)); err != nil {
 			log.Printf("[BG_TOKEN_REFRESH] persist failed conn=%s: %v", c.ID, err)
 			return nil
-		}
-		// A successful refresh sheds the quarantine marker so the account is
-		// selectable again on the next tick instead of staying parked out of
-		// rotation for the rest of the cooldown window.
-		if err := repo.ClearConnectionOAuthLock(c.ID); err != nil {
-			log.Printf("[BG_TOKEN_REFRESH] clear lock failed conn=%s: %v", c.ID, err)
 		}
 		log.Printf("[BG_TOKEN_REFRESH] refreshed conn=%s provider=%s", c.ID, fresh.Provider)
 		return nil

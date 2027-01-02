@@ -86,4 +86,9 @@ func TestPGReconnectMergeGuardedUpdate(t *testing.T) {
 	if raw != before {
 		t.Errorf("row changed despite a rejected PG merge:\n before=%s\n after =%s", before, raw)
 	}
+
+	// GHSA-gchx-v9mh-5rg8: the same snapshot CAS guards refresh writes on PG.
+	testReconnectQuarantine(t, repo)
+	testOAuthDataCAS(t, repo)
+	testRecordConnectionOAuthFailureIfUnchanged(t, repo)
 }

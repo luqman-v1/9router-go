@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"9router/proxy/internal/models"
@@ -255,6 +256,13 @@ func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authTy
 	if err := json.Unmarshal([]byte(snapshot), &data); err != nil {
 		return fmt.Errorf("merge reconnect %s: decode data: %w", id, err)
 	}
+	if data == nil {
+		return fmt.Errorf("merge reconnect %s: expected an object", id)
+	}
+	// A fresh grant sheds the old grant's quarantine (GHSA-gchx-v9mh-5rg8):
+	// the reconnect owns the credential now, so a park recorded against the
+	// previous grant must not follow it. Unrelated locks/status stay.
+	ClearOAuthQuarantine(data)
 	for _, name := range []string{"email", "accessToken", "apiKey", "idToken", "expiresAt", "refreshToken"} {
 		if value, ok := fields[name]; ok && value != nil {
 			data[name] = value
@@ -264,26 +272,65 @@ func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authTy
 	if err != nil {
 		return fmt.Errorf("merge reconnect %s: marshal: %w", id, err)
 	}
-	// prepareSeal performs no writes: the plaintext merged payload never
-	// reaches the database before the guarded statement runs.
-	prepared, err := r.prepareSeal(id, string(encoded))
+	if err := r.writeOAuthSnapshot(ctx, id, provider, authType, &identity, nil, snapshot, snapshotPair, string(encoded)); err != nil {
+		return fmt.Errorf("merge reconnect %s: %w", id, err)
+	}
+	return nil
+}
+
+// UpdateOAuthDataIfUnchanged writes rotated OAuth data only when the row still
+// matches the pre-exchange snapshot — same id/provider/authType/isActive and
+// the exact stored bytes plus sealed material. A reconnect (or any other
+// writer) landing mid-exchange wins; the stale result is dropped instead of
+// overwriting the newer grant (GHSA-gchx-v9mh-5rg8).
+func (r *Repo) UpdateOAuthDataIfUnchanged(ctx context.Context, before *models.ProviderConnection, data string) error {
+	if before == nil || before.ID == "" {
+		return fmt.Errorf("refresh connection: missing snapshot")
+	}
+	snapshot, pair, err := r.rawConnectionSnapshot(ctx, before.ID)
+	if err != nil {
+		return fmt.Errorf("refresh connection %s: snapshot: %w", before.ID, err)
+	}
+	original, valid := decodeObject(before.Data)
+	current, ok := decodeObject(r.openConnectionData(before.ID, snapshot, pair))
+	if !valid || !ok || !reflect.DeepEqual(original, current) {
+		return fmt.Errorf("connection %s changed during OAuth refresh", before.ID)
+	}
+	active := before.IsActive != 0
+	return r.writeOAuthSnapshot(ctx, before.ID, before.Provider, before.AuthType, nil, &active, snapshot, pair, data)
+}
+
+// writeOAuthSnapshot performs the single guarded UPDATE behind both the
+// reconnect merge and the refresh CAS. prepareSeal performs no writes: the
+// plaintext payload never reaches the database before the guarded statement
+// runs. A nil identity skips the email guard (email-less grants); a nil
+// isActive skips the active guard (reconnect may legitimately rebind it).
+func (r *Repo) writeOAuthSnapshot(ctx context.Context, id, provider, authType string, identity *string, isActive *bool, snapshot string, snapshotPair [6]string, data string) error {
+	prepared, err := r.prepareSeal(id, data)
 	if err != nil {
 		return err
 	}
 	pair := prepared.sealedPair
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE providerConnections SET data = ?, `+sealedColumnsUpdate+`, updatedAt = ?
-			WHERE id = ? AND data = ? AND lower(trim(json_extract(data, '$.email'))) = ?
-			  AND provider = ? AND authType = ?
-			  AND COALESCE(secretWrappedDEK, '') = ? AND COALESCE(secretCiphertext, '') = ?
+	where := `WHERE id = ? AND data = ?`
+	args := []any{prepared.data, pair[0], pair[1], pair[2], pair[3], pair[4], pair[5], nowUTC(), id, snapshot}
+	if identity != nil {
+		where += ` AND lower(trim(json_extract(data, '$.email'))) = ?`
+		args = append(args, strings.ToLower(strings.TrimSpace(*identity)))
+	}
+	where += ` AND provider = ? AND authType = ?`
+	args = append(args, provider, authType)
+	if isActive != nil {
+		where += ` AND isActive = ?`
+		args = append(args, *isActive)
+	}
+	where += ` AND COALESCE(secretWrappedDEK, '') = ? AND COALESCE(secretCiphertext, '') = ?
 			  AND COALESCE(tokenWrappedDEK, '') = ? AND COALESCE(tokenCiphertext, '') = ?
-			  AND COALESCE(refreshWrappedDEK, '') = ? AND COALESCE(refreshCiphertext, '') = ?`,
-		prepared.data, pair[0], pair[1], pair[2], pair[3], pair[4], pair[5],
-		nowUTC(), id, snapshot, strings.ToLower(strings.TrimSpace(identity)), provider, authType,
-		snapshotPair[0], snapshotPair[1], snapshotPair[2], snapshotPair[3], snapshotPair[4], snapshotPair[5],
-	)
+			  AND COALESCE(refreshWrappedDEK, '') = ? AND COALESCE(refreshCiphertext, '') = ?`
+	args = append(args, snapshotPair[0], snapshotPair[1], snapshotPair[2], snapshotPair[3], snapshotPair[4], snapshotPair[5])
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE providerConnections SET data = ?, `+sealedColumnsUpdate+`, updatedAt = ? `+where, args...)
 	if err != nil {
-		return fmt.Errorf("merge reconnect %s: %w", id, err)
+		return fmt.Errorf("write connection %s: %w", id, err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("connection %s changed while signing in (or its account no longer matches); nothing was written", id)
