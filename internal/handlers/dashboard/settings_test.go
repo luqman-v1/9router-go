@@ -258,6 +258,36 @@ func TestHandleUpdateSettings_PasswordChange(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateSettings_EnforcesConfiguredInitialPassword(t *testing.T) {
+	t.Setenv("INITIAL_PASSWORD", "ops-secret-123")
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	for _, bad := range []string{"", defaultInitialPassword, "wrong"} {
+		body := `{"newPassword":"attacker-pass","currentPassword":"` + bad + `"}`
+		req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("currentPassword=%q: got status %d, want 401: %s", bad, rec.Code, rec.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"newPassword":"rotated-ops-pass","currentPassword":"ops-secret-123"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with configured INITIAL_PASSWORD, got %d: %s", rec.Code, rec.Body.String())
+	}
+	h := &DashboardHandler{Repo: repo}
+	if !h.verifyDashboardPassword("rotated-ops-pass") {
+		t.Error("new password should verify after update")
+	}
+}
+
 func TestHandleExportDatabase_RequiresPassword(t *testing.T) {
 	repo, cleanup := setupSettingsTestDB(t)
 	defer cleanup()

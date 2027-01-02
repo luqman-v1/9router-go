@@ -266,11 +266,12 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 			return errors.New("Invalid current password")
 		}
 	} else {
-		initial := config.LoadConfig().InitialPassword
-		if initial == "" {
-			initial = defaultInitialPassword
-		}
-		if currentPassword != "" && currentPassword != initial && currentPassword != defaultInitialPassword {
+		configuredInitial := config.LoadConfig().InitialPassword
+		if configuredInitial != "" {
+			if currentPassword == "" || subtle.ConstantTimeCompare([]byte(configuredInitial), []byte(currentPassword)) != 1 {
+				return errors.New("Invalid current password")
+			}
+		} else if currentPassword != "" && subtle.ConstantTimeCompare([]byte(defaultInitialPassword), []byte(currentPassword)) != 1 {
 			return errors.New("Invalid current password")
 		}
 	}
