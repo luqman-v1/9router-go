@@ -156,8 +156,15 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string, api
 			firstFunctionCallSeen := false
 			for _, tc := range msg.ToolCalls {
 				var args map[string]any
-				if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+				// Keep raw values so large integers and decimals are not rounded through float64.
+				var rawArgs map[string]jsontext.Value
+				if err := json.Unmarshal([]byte(tc.Function.Arguments), &rawArgs); err != nil {
 					args = make(map[string]any)
+				} else if rawArgs != nil {
+					args = make(map[string]any, len(rawArgs))
+					for key, value := range rawArgs {
+						args[key] = value
+					}
 				}
 				ts := extractThoughtSig(tc.ID)
 				if ts == "" {
