@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -78,6 +79,57 @@ func TestHandleReorderConnection_BetweenRejectsBadTargets(t *testing.T) {
 	}
 	if code := reorderViaAPI(t, repo, "a", `{"direction":"down","targetId":"a"}`); code != http.StatusInternalServerError {
 		t.Errorf("target equals source: expected 500 from the db layer, got %d", code)
+	}
+}
+
+// GHSA-56m7-5v55-3p4r: the reorder response must not carry the stored
+// credential blob. Both forms (named target and direction fallback) are
+// pinned: the pool fixture seeds Data with a recognisable apiKey per row.
+func TestHandleReorderConnection_ResponseOmitsCredentials(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	seedReorderPool(t, repo)
+
+	for name, body := range map[string]string{
+		"named target": `{"direction":"down","targetId":"c"}`,
+		"direction":    `{"direction":"down"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := chi.NewRouter()
+			r.Post("/api/connections/{id}/reorder", NewDashboardHandler(repo).HandleReorderConnection)
+			req := httptest.NewRequest(http.MethodPost, "/api/connections/a/reorder", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			out := rec.Body.String()
+			for _, leaked := range []string{`"apiKey"`, "k-a", "k-b", `"data"`} {
+				if strings.Contains(out, leaked) {
+					t.Errorf("response leaks %s: %s", leaked, out)
+				}
+			}
+			var decoded struct {
+				Status string `json:"status"`
+				ID     string `json:"id"`
+				Conns  []struct {
+					ID       string `json:"id"`
+					Provider string `json:"provider"`
+					Priority *int   `json:"priority"`
+				} `json:"connections"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if decoded.Status != "ok" || decoded.ID != "a" || len(decoded.Conns) != 4 {
+				t.Fatalf("unexpected response shape: %+v", decoded)
+			}
+			for _, c := range decoded.Conns {
+				if c.Provider != "prov" || c.Priority == nil {
+					t.Errorf("ref missing provider/priority: %+v", c)
+				}
+			}
+		})
 	}
 }
 

@@ -113,8 +113,14 @@ const connectionsEndpoints = {
   // single SQLite transaction, so the pool can never end up with two rows
   // sharing a priority. Reordering client-side with two PUTs could not: a
   // partial failure left a tied pair that no later click could undo.
+  // The response carries only id/provider/priority refs (GHSA-56m7-5v55-3p4r):
+  // callers refetch the pool via onRefresh instead of trusting this payload.
   reorderConnection: (id: string, direction: 'up' | 'down', targetId?: string) =>
-    request<{ status: string; id: string; connections: ProviderConnection[] }>(
+    request<{
+      status: string
+      id: string
+      connections: Array<{ id: string; provider: string; priority?: number }>
+    }>(
       `/api/connections/${encodeURIComponent(id)}/reorder`,
       {
         method: 'POST',
