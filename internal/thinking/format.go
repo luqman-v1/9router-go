@@ -192,6 +192,14 @@ func resolveFormat(target, provider, model string, caps providers.Capabilities) 
 	if target == "openai-responses" && !nativeOnlyFormats[caps.ThinkingFormat] {
 		return "openai-responses"
 	}
+	// A custom OpenAI-compatible node never declared a vendor dialect: its
+	// endpoint speaks generic Chat Completions, so a model-name pattern must
+	// not pull in deepseek/zai/minimax writers that emit a top-level
+	// "thinking" field strict endpoints reject with 400 (#3243). The node's
+	// own feed outranks the static family guess (§3.E).
+	if strings.HasPrefix(provider, "openai-compatible-") && target == "openai" {
+		return "openai"
+	}
 	if provider != "" {
 		if pf := providers.ThinkingFormatFor(provider); pf != "" {
 			return pf

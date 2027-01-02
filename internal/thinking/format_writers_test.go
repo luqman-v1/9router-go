@@ -281,11 +281,16 @@ func TestApplyQwenDeepseekKimiMinimaxHunyuan(t *testing.T) {
 	if !reflect.DeepEqual(out["thinking"], map[string]any{"type": "enabled"}) || out["reasoning_effort"] != "high" {
 		t.Fatalf("deepseek → %+v", out)
 	}
-	// Strict DeepSeek-compatible nodes preserve explicit budget_tokens (decolua/9router #5108)
+	// Compat nodes lose the vendor dialect (#3243 supersedes the
+	// decolua/9router #5108 budget passthrough): strict generic endpoints
+	// (OVH AI, Adaption Labs) answer 400 to a top-level "thinking" field, so
+	// a budget intent on a compat node maps to reasoning_effort instead. The
+	// registered deepseek provider below keeps its dialect.
 	out = apply(t, "openai", "openai-compatible-sglang", "deepseek-v4-pro",
 		map[string]any{"thinking": map[string]any{"type": "enabled", "budget_tokens": 4096.0}}, nil)
-	if !reflect.DeepEqual(out["thinking"], map[string]any{"type": "enabled", "budget_tokens": 4096}) {
-		t.Fatalf("openai-compatible deepseek budget → %+v", out["thinking"])
+	mustAbsent(t, out, "thinking")
+	if out["reasoning_effort"] == nil {
+		t.Fatalf("openai-compatible deepseek budget → %+v", out)
 	}
 	// Registered deepseek provider keeps legacy bare marker
 	out = apply(t, "openai", "deepseek", "deepseek-v4-pro",

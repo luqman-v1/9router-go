@@ -91,6 +91,19 @@ func TestCompatibleNodeProviderThinking(t *testing.T) {
 			wantEffort:      "none",
 		},
 		{
+			name:         "deepseek-named model on custom node drops vendor thinking dialect",
+			settingsJSON: `{}`,
+			requestBody: map[string]any{
+				"model":    "amd/deepseek-v4-flash",
+				"stream":   false,
+				"thinking": map[string]any{"type": "enabled", "budget_tokens": 8000},
+				"messages": []map[string]any{{"role": "user", "content": "hi"}},
+			},
+			wantHasThinking: false,
+			wantHasEffort:   true,
+			wantEffort:      "high",
+		},
+		{
 			name:         "client thinking budget on openai-dialect model translates to reasoning_effort and strips thinking",
 			settingsJSON: `{}`,
 			requestBody: map[string]any{
