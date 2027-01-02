@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/handlers/chat"
@@ -26,12 +27,10 @@ import (
 // (src/shared/constants/config.js:66-93).
 //
 // claude: "claude-haiku-4-5-20251001", one token.
-// codex:  "gpt-5.6-terra" — the lightweight model the upstream comment names
-//
-//	for the Codex 5h reset window.
+// codex:  "gpt-6-luna" — cheapest Codex model; per-provider model is configurable.
 const (
 	ClaudePingModel = "claude-haiku-4-5-20251001"
-	CodexPingModel  = "gpt-5.6-terra"
+	CodexPingModel  = "gpt-6-luna"
 	// CommandCodeGoatPingModel is the cheapest model the Command Code Provider
 	// API serves on its OpenAI lane. The ping only needs one token; a model on
 	// /chat/completions keeps the request on the lane the plain body below is
@@ -62,8 +61,7 @@ const (
 //   - `reasoning: {effort:"none"}` suppresses reasoning tokens. Without it the
 //     model runs its default effort, and max_tokens is stripped before the
 //     request leaves (codex_token_params.go), so the ping's output is
-//     unbounded as well as expensive. gpt-5.6-terra at default effort can cost
-//     10-50x what a one-token ping should.
+//     unbounded as well as expensive.
 //   - `instructions` is carried through by buildResponsesBody
 //     (internal/proxy/executor/transform.go) into the Responses `instructions`
 //     field; a system message would do the same, but the upstream reference
@@ -115,6 +113,15 @@ func PingModel(provider string) string {
 	}
 }
 
+// PingModelFor resolves the configured per-provider ping model, falling back
+// to the cheap provider default when none is set.
+func PingModelFor(provider, override string) string {
+	if trimmed := strings.TrimSpace(override); trimmed != "" {
+		return trimmed
+	}
+	return PingModel(provider)
+}
+
 // PingTimeout bounds one ping. A provider that never answers must not hold
 // the scheduler's tick open — the tick is shared by every connection, so one
 // hung account would delay every other account's ping.
@@ -147,13 +154,30 @@ func PingConnection(ctx context.Context, chatH *chat.ChatHandler, provider, conn
 	ctx, cancel := context.WithTimeout(ctx, PingTimeout)
 	defer cancel()
 
-	model := PingModel(provider)
+	model := PingModelFor(provider, pingModelOverrideFromContext(ctx))
 	body, err := buildPingBody(provider, model)
 	if err != nil {
 		return fmt.Errorf("build ping body: %w", err)
 	}
 
 	return chatH.PingConnection(ctx, provider, model, connectionID, body)
+}
+
+type pingModelContextKey struct{}
+
+var pingModelKey = pingModelContextKey{}
+
+// WithPingModel carries a configured per-provider ping model to PingConnection.
+func WithPingModel(ctx context.Context, model string) context.Context {
+	return context.WithValue(ctx, pingModelKey, strings.TrimSpace(model))
+}
+
+func pingModelOverrideFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	model, _ := ctx.Value(pingModelKey).(string)
+	return model
 }
 
 // SettingsReader reads the settings blob as the dashboard stores it.

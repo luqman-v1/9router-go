@@ -175,6 +175,13 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	return nil
 }
 
+// updaterMaxEntryBytes caps one archive entry's extraction. The download
+// itself is capped at 150MB and the checksum pins the extracted binary, but
+// that digest runs AFTER extraction — without this cap a crafted archive
+// inside the download budget expands before verification ever runs. The
+// installed binary is far below it; a legit release never hits the gate.
+var updaterMaxEntryBytes int64 = 150 << 20
+
 // extractExecutableBytes handles .tar.gz, .zip, and raw binaries.
 // Uses a scoring heuristic to prefer the actual executable binary over
 // README, LICENSE, checksum, or other non-executable files in the archive.
@@ -200,8 +207,11 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 				if header.Typeflag != tar.TypeReg {
 					continue
 				}
-				extracted, err := io.ReadAll(tarReader)
-				if err != nil {
+				if header.Size > updaterMaxEntryBytes {
+					continue
+				}
+				extracted, err := io.ReadAll(io.LimitReader(tarReader, updaterMaxEntryBytes+1))
+				if err != nil || int64(len(extracted)) > updaterMaxEntryBytes {
 					continue
 				}
 				score := scoreArchiveEntry(header.Name, extracted)
@@ -226,13 +236,16 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 				if file.FileInfo().IsDir() {
 					continue
 				}
+				if int64(file.UncompressedSize64) > updaterMaxEntryBytes {
+					continue
+				}
 				rc, err := file.Open()
 				if err != nil {
 					continue
 				}
-				extracted, err := io.ReadAll(rc)
+				extracted, err := io.ReadAll(io.LimitReader(rc, updaterMaxEntryBytes+1))
 				_ = rc.Close()
-				if err != nil {
+				if err != nil || int64(len(extracted)) > updaterMaxEntryBytes {
 					continue
 				}
 				score := scoreArchiveEntry(file.Name, extracted)

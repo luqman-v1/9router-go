@@ -127,7 +127,6 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 			invalidateLeaseForPinDrop(ctx, reason)
 			log.Warn("connections", "pinned connection ineligible, falling back to strategy",
 				"provider", provider, "conn", conn.ID, "reason", reason)
-			connectionID = ""
 			conn = nil
 		}
 	}
@@ -644,7 +643,7 @@ func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *mode
 		return true, "quota cache"
 	}
 
-	if !codexAccountServesModel(conn, model) {
+	if !handlerutil.IsProbeContext(ctx) && !codexAccountServesModel(conn, model) {
 		return true, "model not enabled on account"
 	}
 

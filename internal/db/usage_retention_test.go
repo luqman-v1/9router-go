@@ -134,6 +134,7 @@ func TestPruneRequestDetails_EnforcesRowCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
+	defer func() { _ = stmt.Close() }()
 	for i := range over {
 		if _, err := stmt.Exec(fmt.Sprintf("req-%07d", i),
 			now.Add(-time.Duration(i)*time.Second).Format("2006-01-02T15:04:05.000Z")); err != nil {

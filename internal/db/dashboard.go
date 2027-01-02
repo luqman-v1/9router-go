@@ -100,20 +100,18 @@ func (r *Repo) readProviderPoolOrder(tx *sql.Tx, provider, id string) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
+	defer func() { _ = rows.Close() }()
 	var order []string
 	for rows.Next() {
 		var rowID string
 		if scanErr := rows.Scan(&rowID); scanErr != nil {
-			_ = rows.Close()
 			return nil, fmt.Errorf("reorder %s/%s: scan pool: %w", provider, id, scanErr)
 		}
 		order = append(order, rowID)
 	}
 	if err = rows.Err(); err != nil {
-		_ = rows.Close()
 		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
-	_ = rows.Close()
 	return order, nil
 }
 
@@ -146,12 +144,11 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 	if idx < 0 {
 		return fmt.Errorf("reorder %s/%s: connection not found in provider pool", provider, id)
 	}
+	// A target off either edge is already at the boundary: the renumber
+	// below normalises a pool carrying stale or duplicate priorities even
+	// on a no-move request, so nothing is swapped.
 	target := idx + direction
-	if target < 0 || target >= len(order) {
-		// Already at the edge: still renumber, so a pool carrying stale or
-		// duplicate priorities is normalised even on a no-move request.
-		target = idx
-	} else {
+	if target >= 0 && target < len(order) {
 		order[idx], order[target] = order[target], order[idx]
 	}
 

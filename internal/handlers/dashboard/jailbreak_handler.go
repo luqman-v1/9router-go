@@ -29,10 +29,23 @@ func (h *DashboardHandler) HandleGetJailbreak(w http.ResponseWriter, r *http.Req
 
 const maxJailbreakBodyBytes = 512 * 1024
 
-func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes+1))
+func readJailbreakBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+	if int64(len(body)) > limit {
+		handlerutil.WriteJSONError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("request body exceeds %d bytes", limit))
+		return nil, false
+	}
+	return body, true
+}
+
+func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Request) {
+	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
+	if !ok {
 		return
 	}
 	var doc db.JailbreakDoc
@@ -59,41 +72,33 @@ func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.Repo.SaveJailbreakDoc(&doc); err != nil {
+	if err := h.Repo.SaveJailbreakPresetContext(r.Context(), &doc); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "doc": doc})
 }
 
-// mergeJailbreakPresetUpdate carries fields the request did not send across
-// from the stored preset. The dashboard editor submits only the fields its
-// form shows, so a synced preset's ownership markers (syncOrigin/syncPath),
-// delivery placement (position/mode), arrangement (order), explicit enable
-// switch when omitted, and store-owned createdAt must survive an edit. Wiping
-// syncOrigin made the next sync pass treat the preset as new, rewriting its
-// Enabled to nil and switching the operator's persona off.
+// mergeJailbreakPresetUpdate carries every field the request did not send
+// across from the stored preset. The dashboard submits partial documents (the
+// editor names only the fields its form shows), so an omitted field must keep
+// its stored value instead of being zeroed: ownership markers
+// (syncOrigin/syncPath), placement (position/mode), arrangement (order),
+// explicit enable switch, prompt metadata and the store-owned timestamps.
+// Explicit values, including false and empty lists/strings, still win.
 func mergeJailbreakPresetUpdate(dst, existing *db.JailbreakDoc, fields map[string]json.RawMessage) {
 	if existing == nil {
 		return
 	}
-	if _, ok := fields["syncOrigin"]; !ok {
-		dst.SyncOrigin = existing.SyncOrigin
+	merged := map[string]json.RawMessage{}
+	if raw, err := json.Marshal(existing); err == nil {
+		_ = json.Unmarshal(raw, &merged)
 	}
-	if _, ok := fields["syncPath"]; !ok {
-		dst.SyncPath = existing.SyncPath
+	for key, value := range fields {
+		merged[key] = value
 	}
-	if _, ok := fields["position"]; !ok {
-		dst.Position = existing.Position
-	}
-	if _, ok := fields["mode"]; !ok {
-		dst.Mode = existing.Mode
-	}
-	if _, ok := fields["order"]; !ok {
-		dst.Order = existing.Order
-	}
-	if _, ok := fields["enabled"]; !ok {
-		dst.Enabled = existing.Enabled
+	if raw, err := json.Marshal(merged); err == nil {
+		_ = json.Unmarshal(raw, dst)
 	}
 	if existing.CreatedAt != "" {
 		dst.CreatedAt = existing.CreatedAt
@@ -110,9 +115,8 @@ func (h *DashboardHandler) HandleListJailbreakPresets(w http.ResponseWriter, r *
 }
 
 func (h *DashboardHandler) HandlePutJailbreakPreset(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes+1))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
+	if !ok {
 		return
 	}
 	var doc db.JailbreakDoc
@@ -148,7 +152,7 @@ func (h *DashboardHandler) HandlePutJailbreakPreset(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.Repo.SaveJailbreakPreset(&doc); err != nil {
+	if err := h.Repo.SaveJailbreakPresetContext(r.Context(), &doc); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -161,7 +165,7 @@ func (h *DashboardHandler) HandleDeleteJailbreakPreset(w http.ResponseWriter, r 
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing preset id")
 		return
 	}
-	if err := h.Repo.DeleteJailbreakPreset(id); err != nil {
+	if err := h.Repo.DeleteJailbreakPresetContext(r.Context(), id); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -212,9 +216,8 @@ func (h *DashboardHandler) HandleGetJailbreakExcludes(w http.ResponseWriter, r *
 }
 
 func (h *DashboardHandler) HandlePutJailbreakExcludes(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes+1))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -256,9 +259,8 @@ func slugify(s string) string {
 }
 
 func (h *DashboardHandler) HandleExplainJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -292,20 +294,27 @@ func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing preset id")
 		return
 	}
-	src, err := h.Repo.GetJailbreakPreset(id)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
-	if src == nil {
-		handlerutil.WriteJSONError(w, http.StatusNotFound, "preset not found")
-		return
-	}
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 4*1024))
 	var req struct {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(body, &req)
+
+	// LookupJailbreakPreset distinguishes an absent row from a stored preset
+	// whose prompt is empty; GetJailbreakPreset returned an empty document for
+	// both, letting a missing source duplicate into a blank preset.
+	src, found, err := h.Repo.LookupJailbreakPreset(id)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !found {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "preset not found")
+		return
+	}
 
 	newID := strings.TrimSpace(req.ID)
 	if newID == "" {
@@ -315,33 +324,57 @@ func (h *DashboardHandler) HandleDuplicateJailbreakPreset(w http.ResponseWriter,
 		}
 		newID = base + "-copy"
 		for n := 2; ; n++ {
-			existing, err := h.Repo.GetJailbreakPreset(newID)
+			_, exists, err := h.Repo.LookupJailbreakPreset(newID)
 			if err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			// An absent preset comes back as an empty doc, not nil, so the
-			// "is this id free?" test is an empty prompt rather than a nil
-			// pointer — checking for nil looped forever.
-			if existing == nil || existing.Prompt == "" {
+			if !exists {
 				break
 			}
 			newID = fmt.Sprintf("%s-copy-%d", base, n)
+		}
+	} else {
+		if newID == src.ID {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "duplicate id must differ from the source")
+			return
+		}
+		_, exists, err := h.Repo.LookupJailbreakPreset(newID)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if exists {
+			handlerutil.WriteJSONError(w, http.StatusConflict, fmt.Sprintf("preset %q already exists", newID))
+			return
 		}
 	}
 	if newID == src.ID {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "duplicate id must differ from the source")
 		return
 	}
+	name := src.Name
+	if name == "" {
+		name = src.Source
+	}
+	if name == "" {
+		name = src.ID
+	}
 	clone := &db.JailbreakDoc{
 		ID:           newID,
-		Name:         src.Name + " (copy)",
+		Name:         name + " (copy)",
 		Prompt:       src.Prompt,
-		Kind:         src.Kind,
 		GeminiSafety: src.GeminiSafety,
 		Source:       src.Source,
-		Keywords:     src.Keywords,
-		Excludes:     src.Excludes,
+		Kind:         src.Kind,
+		Keywords:     append([]db.JailbreakKeyword(nil), src.Keywords...),
+		Excludes:     append([]db.JailbreakKeyword(nil), src.Excludes...),
+		Position:     src.Position,
+		Mode:         src.Mode,
+	}
+	if src.Enabled != nil {
+		enabled := *src.Enabled
+		clone.Enabled = &enabled
 	}
 	if err := h.Repo.SaveJailbreakPreset(clone); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
@@ -359,18 +392,19 @@ func (h *DashboardHandler) HandleJailbreakUsage(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"usage": usage})
 }
 
-// HandlePreviewJailbreak shows the exact outbound body one request would carry:
-// the preset's prompt prepended as the first system message, the original
-// messages intact after it. POST /api/jailbreak/preview with
-// {"id":"providerx/deepseek-4-pro","messages":[…]}.
+// HandlePreviewJailbreak shows the outbound chat messages one request would
+// carry after the resolved preset is applied — prepended as a system prompt,
+// appended as a system message, or added as a trailing user turn for chat
+// mode — with the client's original messages kept in order. POST
+// /api/jailbreak/preview with {"id":"providerx/deepseek-4-pro","messages":[…]}. An
+// optional apiKeyId scopes resolution to that client key.
 //
 // It is a pure function of the resolver plus the supplied messages — nothing is
 // forwarded, no upstream is contacted, and the request body is bounded like
 // every other jailbreak write.
 func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxJailbreakBodyBytes))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, maxJailbreakBodyBytes)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -395,35 +429,65 @@ func (h *DashboardHandler) HandlePreviewJailbreak(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	msgs := make([]map[string]any, 0, len(req.Messages)+1)
-	msgs = append(msgs, req.Messages...)
+	reqMsgs := req.Messages
+	if reqMsgs == nil {
+		reqMsgs = []map[string]any{}
+	}
+	msgs := make([]any, 0, len(reqMsgs)+1)
+	for _, m := range reqMsgs {
+		msgs = append(msgs, m)
+	}
 	out := map[string]any{
 		"injected": match.Injected,
 		"reason":   match.Reason,
-		"messages": msgs,
+		"messages": reqMsgs,
 	}
 	if match.Injected && match.PresetID != "" {
-		doc, err := h.Repo.GetJailbreakPreset(match.PresetID)
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-			return
+		var doc *db.JailbreakDoc
+		if match.Reason == "variant" {
+			variant, err := h.Repo.GetVariant(r.Context(), match.PresetID)
+			if err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if variant != nil {
+				doc = &db.JailbreakDoc{ID: variant.Name, Name: variant.Name, Prompt: variant.Prompt}
+			}
+		} else {
+			doc, err = h.Repo.GetJailbreakPreset(match.PresetID)
+			if err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 		}
 		if doc != nil && doc.Prompt != "" {
+			name := doc.Name
+			if name == "" {
+				name = match.PresetName
+			}
 			out["presetId"] = doc.ID
-			out["presetName"] = doc.Name
+			out["presetName"] = name
 			out["prompt"] = doc.Prompt
-			out["messages"] = append([]map[string]any{
-				{"role": "system", "content": doc.Prompt},
-			}, msgs...)
+			body := map[string]any{"messages": msgs}
+			// Reuse the chat lane's placement/mode logic so append, system and
+			// chat-mode presets preview the body a live request would carry.
+			chat.InjectJailbreakPrompt(body, doc)
+			injected, _ := body["messages"].([]any)
+			injectedMsgs := make([]map[string]any, 0, len(injected))
+			for _, m := range injected {
+				if mm, ok := m.(map[string]any); ok {
+					injectedMsgs = append(injectedMsgs, mm)
+				}
+			}
+			out["messages"] = injectedMsgs
 		}
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 16*1024)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -441,7 +505,7 @@ func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, 
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "too many presets")
 		return
 	}
-	if err := h.Repo.ReorderJailbreakPresets(req.Order); err != nil {
+	if err := h.Repo.ReorderJailbreakPresetsContext(r.Context(), req.Order); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -463,9 +527,8 @@ func (h *DashboardHandler) HandleJailbreakModelCatalog(w http.ResponseWriter, r 
 }
 
 func (h *DashboardHandler) HandleDeleteJailbreakModel(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	body, ok := readJailbreakBody(w, r, 4*1024)
+	if !ok {
 		return
 	}
 	var req struct {

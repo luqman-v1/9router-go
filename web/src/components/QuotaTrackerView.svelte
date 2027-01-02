@@ -95,6 +95,7 @@
   interface AutoPingSettings {
     connections?: Record<string, boolean>
     schedules?: Record<string, unknown>
+    model?: string
   }
 
   interface Props {
@@ -181,6 +182,11 @@
     claude: {},
     codex: {},
     'commandcode-goat': {},
+  })
+  let autoPingModels = $state<Record<AutoPingProvider, string>>({
+    claude: '',
+    codex: '',
+    'commandcode-goat': '',
   })
 
   // The connection whose auto-ping settings are being edited. Null closes the
@@ -356,13 +362,21 @@
 
     const nextConnections = { ...(autoPingMaps[provider] || {}), [conn.id]: result.reactive }
     const nextSchedules = { ...(autoPingSchedules[provider] || {}), [conn.id]: result.schedule }
+    const nextModel = result.model?.trim() ?? ''
+    if (nextModel !== (autoPingModels[provider] ?? '')) {
+      autoPingModels = { ...autoPingModels, [provider]: nextModel }
+    }
 
     autoPingMaps = { ...autoPingMaps, [provider]: nextConnections }
     autoPingSchedules = { ...autoPingSchedules, [provider]: nextSchedules }
 
     try {
       await api.updateSettings({
-        [key]: { connections: nextConnections, schedules: nextSchedules },
+        [key]: {
+          connections: nextConnections,
+          schedules: nextSchedules,
+          model: nextModel,
+        },
       })
     } catch (err) {
       console.error('Failed to update autoPing schedule:', err)
@@ -970,6 +984,11 @@
           claude: claudeConfig?.schedules || {},
           codex: codexConfig?.schedules || {},
           'commandcode-goat': commandCodeConfig?.schedules || {},
+        }
+        autoPingModels = {
+          claude: claudeConfig?.model || '',
+          codex: codexConfig?.model || '',
+          'commandcode-goat': commandCodeConfig?.model || '',
         }
       })
       .catch(() => {})
@@ -1686,6 +1705,7 @@
     schedule={(autoPingSchedules[autoPingEditing.provider as AutoPingProvider]?.[
       autoPingEditing.id
     ] as AutoPingSchedule | null) ?? null}
+    model={autoPingModels[autoPingEditing.provider as AutoPingProvider] || ''}
     timezone={localTimezone}
     onClose={() => (autoPingEditing = null)}
     onSave={saveAutoPingSchedule}

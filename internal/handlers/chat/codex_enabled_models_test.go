@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
 )
 
@@ -271,5 +272,28 @@ func TestGetBestConnection_CodexEnabledModelsIgnoresSuffix(t *testing.T) {
 	}
 	if codexAccountServesModel(conn, "gpt-6.2-sol(fast)") {
 		t.Error("a different base model must still be refused")
+	}
+}
+
+// TestPingProbeBypassesEnabledModels pins that an auto-ping probe may use a
+// model outside the account's enabledModels list, still pinned to that account.
+func TestPingProbeBypassesEnabledModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n" +
+				"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n" +
+				"data: [DONE]\n\n",
+		))
+	}))
+	defer srv.Close()
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	clearSeededConns(t, database)
+	seedCodexConn(t, database, "conn-cx-a", "providerSpecificData", []string{codexAstra}, srv.URL+"/v1/responses")
+	h := NewChatHandler(db.NewRepo(database))
+	body := []byte(`{"model":"` + codexLuna + `","input":[{"role":"user","content":"hi"}]}`)
+	if err := h.PingConnection(handlerutil.WithProbeContext(context.Background()), "codex", codexLuna, "conn-cx-a", body); err != nil {
+		t.Fatalf("probe ping must bypass enabledModels: %v", err)
 	}
 }
