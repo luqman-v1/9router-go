@@ -246,3 +246,65 @@ func TestRefreshBackgroundConnection_SerializesWithRefreshLock(t *testing.T) {
 		t.Fatal("concurrent rotated refresh token was not preserved")
 	}
 }
+
+// GHSA-gchx-v9mh-5rg8: an in-flight refresh must not overwrite or park a
+// row reconnected mid-exchange; the mock refresher plays the reconnect.
+func TestRefreshBackgroundConnection_SnapshotGuard(t *testing.T) {
+	for _, mode := range []string{"reconnect-success", "reconnect-dead", "rotate"} {
+		t.Run(mode, func(t *testing.T) {
+			ResetRefreshSlots()
+			ResetRefreshCache()
+			const prov = "bg-snapshot-guard-test"
+			repo := setupBackgroundRepo(t)
+			id := "conn-bg-snapshot-" + mode
+			prio := 1
+			seed := `{"accessToken":"old","refreshToken":"initial","expiresAt":"2000-01-01T00:00:00Z","oauthFailureCount":3,"testStatus":"error"}`
+			if err := repo.CreateProviderConnectionFull(context.Background(), id, prov, "oauth", id, &prio, seed); err != nil {
+				t.Fatalf("seed connection: %v", err)
+			}
+			Register(prov, func(ctx context.Context, p *Params) (*TokenResult, error) {
+				if mode != "rotate" {
+					if err := repo.UpdateConnectionData(ctx, id, `{"accessToken":"reconnected","refreshToken":"new-grant"}`); err != nil {
+						t.Errorf("reconnect write: %v", err)
+					}
+				}
+				if mode == "reconnect-dead" {
+					return nil, &providers.OAuthRefreshError{Status: http.StatusUnauthorized, Body: "invalid_grant"}
+				}
+				return &TokenResult{AccessToken: "rotated", RefreshToken: "next", ExpiresIn: 3600}, nil
+			})
+			t.Cleanup(func() {
+				Unregister(prov)
+				ResetRefreshSlots()
+				ResetRefreshCache()
+			})
+
+			refreshBackgroundConnection(context.Background(), repo, ConnectionNeedingRefresh{ID: id, Provider: prov})
+
+			conn, err := repo.GetProviderConnectionByID(id)
+			if err != nil || conn == nil {
+				t.Fatalf("read connection: %v", err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(conn.Data), &got); err != nil {
+				t.Fatalf("decode data: %v", err)
+			}
+			switch mode {
+			case "rotate":
+				if got["refreshToken"] != "next" || got["oauthFailureCount"] != float64(0) || got["oauthLockedUntil"] != nil {
+					t.Fatalf("rotation or quarantine clear lost: %v", got)
+				}
+			default:
+				if got["accessToken"] != "reconnected" || got["refreshToken"] != "new-grant" {
+					t.Fatalf("stale refresh overwrote reconnected grant: %v", got)
+				}
+				if db.ConnectionRequiresReauth(conn.Data) {
+					t.Fatal("stale dead-grant parked the reconnected account")
+				}
+				if _, locked := db.ConnectionOAuthLockUntil(conn.Data); locked {
+					t.Fatal("stale refresh locked the reconnected account")
+				}
+			}
+		})
+	}
+}

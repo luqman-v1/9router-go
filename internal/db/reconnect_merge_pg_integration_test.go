@@ -26,7 +26,8 @@ func TestPGReconnectMergeGuardedUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open pg: %v", err)
 	}
-	defer func() { _ = db.Close() }()
+	// Cleanup, not defer: later helper cleanups run first (LIFO).
+	t.Cleanup(func() { _ = db.Close() })
 	if err := EnsureCoreSchema(db); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
@@ -86,4 +87,9 @@ func TestPGReconnectMergeGuardedUpdate(t *testing.T) {
 	if raw != before {
 		t.Errorf("row changed despite a rejected PG merge:\n before=%s\n after =%s", before, raw)
 	}
+
+	// GHSA-gchx-v9mh-5rg8: the same snapshot CAS guards refresh writes on PG.
+	testReconnectQuarantine(t, repo)
+	testOAuthDataCAS(t, repo)
+	testRecordConnectionOAuthFailureIfUnchanged(t, repo)
 }

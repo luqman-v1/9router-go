@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/vault"
 )
 
@@ -188,3 +189,140 @@ func TestMergeReconnectOAuthData_Vaultless(t *testing.T) {
 }
 
 type sealedSnapshot [6]string
+
+func TestMergeReconnectOAuthData_Quarantine(t *testing.T) {
+	testReconnectQuarantine(t, reconnectEnv(t))
+}
+
+func testReconnectQuarantine(t *testing.T, repo *Repo) {
+	for _, status := range []string{providers.StatusReauthRequired, "operator-status"} {
+		t.Run(status, func(t *testing.T) {
+			id := "reconnect-quarantine-" + status
+			const email = "user@example.com"
+			data := `{"email":"user@example.com","accessToken":"old","refreshToken":"grant","testStatus":"` + status + `","oauthLockedUntil":"2099-01-01T00:00:00Z","oauthFailureCount":2,"accountLockedUntil":"2099-01-01T00:00:00Z","rateLimitedUntil":"2099-01-01T00:00:00Z","modelLock_example":"locked"}`
+			if err := repo.CreateProviderConnectionFull(t.Context(), id, "gemini-cli", "oauth", id, nil, data); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := repo.DeleteProviderConnection(id); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := repo.MergeReconnectOAuthData(t.Context(), id, "gemini-cli", "oauth", email, map[string]any{"accessToken": "new"}); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := decodeObject(rawReconnectData(t, repo, id))
+			if !ok || got["oauthLockedUntil"] != nil || got["oauthFailureCount"] != float64(0) || got["testStatus"] == providers.StatusReauthRequired {
+				t.Error("OAuth quarantine survived reconnect")
+			}
+			if status != providers.StatusReauthRequired && got["testStatus"] != status || got["modelLock_example"] != "locked" || got["accountLockedUntil"] == nil || got["rateLimitedUntil"] == nil {
+				t.Error("reconnect changed unrelated status or locks")
+			}
+		})
+	}
+}
+
+func TestOAuthDataCAS(t *testing.T) {
+	testOAuthDataCAS(t, reconnectEnv(t))
+}
+
+func testOAuthDataCAS(t *testing.T, repo *Repo) {
+	t.Helper()
+	const id = "acp-email-less-refresh-cas"
+	ctx := t.Context()
+	if err := repo.CreateProviderConnectionFull(ctx, id, "agy-acp", "oauth", "ACP", nil, `{"accessToken":"old","refreshToken":"old-refresh","permissionMode":"plan"}`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := repo.DeleteProviderConnection(id); err != nil {
+			t.Error(err)
+		}
+	})
+	before, err := repo.GetProviderConnectionByID(id)
+	if err != nil || before == nil {
+		t.Fatal(err)
+	}
+	const rotated = `{"accessToken":"rotated","refreshToken":"new-refresh","permissionMode":"plan"}`
+	if err := repo.UpdateOAuthDataIfUnchanged(ctx, before, rotated); err != nil {
+		t.Fatal(err)
+	}
+	raw, seals, err := repo.rawConnectionSnapshot(ctx, id)
+	if err != nil || strings.Contains(raw, "rotated") || strings.Contains(raw, "new-refresh") || seals[2] == "" || seals[4] == "" {
+		t.Fatalf("rotation not sealed: %v", err)
+	}
+	if err := repo.UpdateOAuthDataIfUnchanged(ctx, before, before.Data); err == nil {
+		t.Fatal("accepted stale sealed material with unchanged JSON")
+	}
+	current, err := repo.GetProviderConnectionByID(id)
+	if err != nil || current == nil || !strings.Contains(current.Data, "new-refresh") {
+		t.Fatalf("lost rotated grant: %v", err)
+	}
+	if err := repo.UpdateConnectionData(ctx, id, `{"sourceConnection":"A"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateOAuthDataIfUnchanged(ctx, current, rotated); err == nil {
+		t.Fatal("accepted stale inline write after binding changed")
+	}
+	after, finalSeals, err := repo.rawConnectionSnapshot(ctx, id)
+	if err != nil || !strings.Contains(after, "sourceConnection") || finalSeals != seals {
+		t.Fatalf("guard changed JSON or sealed material: %v", err)
+	}
+}
+
+func TestRecordConnectionOAuthFailureIfUnchanged(t *testing.T) {
+	testRecordConnectionOAuthFailureIfUnchanged(t, reconnectEnv(t))
+}
+
+func testRecordConnectionOAuthFailureIfUnchanged(t *testing.T, repo *Repo) {
+	t.Helper()
+	ctx := t.Context()
+	const id = "acp-dead-grant-cas"
+	if err := repo.CreateProviderConnectionFull(ctx, id, "antigravity", "oauth", "AG", nil, `{"accessToken":"at-old","refreshToken":"rt-old"}`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := repo.DeleteProviderConnection(id); err != nil {
+			t.Error(err)
+		}
+	})
+	before, err := repo.GetProviderConnectionByID(id)
+	if err != nil || before == nil {
+		t.Fatal(err)
+	}
+	deadErr := &providers.OAuthRefreshError{Status: 400, Body: `{"error":"invalid_grant"}`}
+	if _, failures, err := repo.RecordConnectionOAuthFailureIfUnchanged(ctx, before, 400, deadErr); err != nil || failures != 1 {
+		t.Fatalf("park unchanged row failed: failures=%d err=%v", failures, err)
+	}
+	raw, seals, err := repo.rawConnectionSnapshot(ctx, id)
+	if err != nil || strings.Contains(raw, "at-old") || strings.Contains(raw, "rt-old") || seals[2] == "" || seals[4] == "" {
+		t.Fatalf("parked row lost sealing: %v", err)
+	}
+	parked, err := repo.GetProviderConnectionByID(id)
+	if err != nil || parked == nil || !ConnectionRequiresReauth(parked.Data) {
+		t.Fatalf("unchanged row not parked: %v", err)
+	}
+	const rebound = `{"accessToken":"at-new","refreshToken":"rt-new"}`
+	if err := repo.UpdateConnectionData(ctx, id, rebound); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.RecordConnectionOAuthFailureIfUnchanged(ctx, parked, 400, deadErr); err == nil {
+		t.Fatal("stale dead-grant error parked rebound row")
+	}
+	after, err := repo.GetProviderConnectionByID(id)
+	if err != nil || after == nil || ConnectionRequiresReauth(after.Data) || !strings.Contains(after.Data, "rt-new") {
+		t.Fatalf("rebound row was parked or overwritten: err=%v data=%q", err, after.Data)
+	}
+	if err := repo.UpdateProviderConnection(id, "AG", nil, false, after.Data); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateOAuthDataIfUnchanged(ctx, after, `{"accessToken":"at-stale","refreshToken":"rt-stale"}`); err == nil {
+		t.Fatal("stale rotation succeeded after isActive toggled")
+	}
+	if _, _, err := repo.RecordConnectionOAuthFailureIfUnchanged(ctx, after, 400, deadErr); err == nil {
+		t.Fatal("stale dead-grant park succeeded after isActive toggled")
+	}
+	disabled, err := repo.GetProviderConnectionByID(id)
+	if err != nil || disabled == nil || disabled.IsActive != 0 || ConnectionRequiresReauth(disabled.Data) || !strings.Contains(disabled.Data, "rt-new") {
+		t.Fatalf("disabled row was modified by stale CAS write: err=%v active=%d data=%q", err, disabled.IsActive, disabled.Data)
+	}
+}
