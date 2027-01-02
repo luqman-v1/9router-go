@@ -541,6 +541,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 		if strings.HasPrefix(strings.ToLower(cleanModel), "deepseek") {
 			delete(reqGoMap, "response_format")
 		}
+		sanitizeOpencodeGoSchemas(reqGoMap)
 		// Deterministic marshaling keeps the serialized request prefix
 		// stable across turns, which DeepSeek's prefix prompt cache
 		// requires; json/v2 randomizes map member order by default.
