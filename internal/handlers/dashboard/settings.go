@@ -263,16 +263,16 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 	hash, _ := raw["password"].(string)
 	if hash != "" {
 		if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(currentPassword)); err != nil {
-			return errors.New("Invalid current password")
+			return errors.New("invalid current password")
 		}
 	} else {
 		configuredInitial := config.LoadConfig().InitialPassword
 		if configuredInitial != "" {
 			if currentPassword == "" || subtle.ConstantTimeCompare([]byte(configuredInitial), []byte(currentPassword)) != 1 {
-				return errors.New("Invalid current password")
+				return errors.New("invalid current password")
 			}
 		} else if currentPassword != "" && subtle.ConstantTimeCompare([]byte(defaultInitialPassword), []byte(currentPassword)) != 1 {
-			return errors.New("Invalid current password")
+			return errors.New("invalid current password")
 		}
 	}
 
