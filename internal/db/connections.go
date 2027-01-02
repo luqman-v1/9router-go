@@ -259,9 +259,7 @@ func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authTy
 	if data == nil {
 		return fmt.Errorf("merge reconnect %s: expected an object", id)
 	}
-	// A fresh grant sheds the old grant's quarantine (GHSA-gchx-v9mh-5rg8):
-	// the reconnect owns the credential now, so a park recorded against the
-	// previous grant must not follow it. Unrelated locks/status stay.
+	// A fresh grant sheds the old grant's park (GHSA-gchx-v9mh-5rg8).
 	ClearOAuthQuarantine(data)
 	for _, name := range []string{"email", "accessToken", "apiKey", "idToken", "expiresAt", "refreshToken"} {
 		if value, ok := fields[name]; ok && value != nil {
@@ -279,10 +277,7 @@ func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authTy
 }
 
 // UpdateOAuthDataIfUnchanged writes rotated OAuth data only when the row still
-// matches the pre-exchange snapshot — same id/provider/authType/isActive and
-// the exact stored bytes plus sealed material. A reconnect (or any other
-// writer) landing mid-exchange wins; the stale result is dropped instead of
-// overwriting the newer grant (GHSA-gchx-v9mh-5rg8).
+// matches the pre-exchange snapshot (GHSA-gchx-v9mh-5rg8).
 func (r *Repo) UpdateOAuthDataIfUnchanged(ctx context.Context, before *models.ProviderConnection, data string) error {
 	if before == nil || before.ID == "" {
 		return fmt.Errorf("refresh connection: missing snapshot")
@@ -300,11 +295,8 @@ func (r *Repo) UpdateOAuthDataIfUnchanged(ctx context.Context, before *models.Pr
 	return r.writeOAuthSnapshot(ctx, before.ID, before.Provider, before.AuthType, nil, &active, snapshot, pair, data)
 }
 
-// writeOAuthSnapshot performs the single guarded UPDATE behind both the
-// reconnect merge and the refresh CAS. prepareSeal performs no writes: the
-// plaintext payload never reaches the database before the guarded statement
-// runs. A nil identity skips the email guard (email-less grants); a nil
-// isActive skips the active guard (reconnect may legitimately rebind it).
+// writeOAuthSnapshot is the single guarded UPDATE behind reconnect merge and
+// refresh CAS; nil identity/isActive skip their guards.
 func (r *Repo) writeOAuthSnapshot(ctx context.Context, id, provider, authType string, identity *string, isActive *bool, snapshot string, snapshotPair [6]string, data string) error {
 	prepared, err := r.prepareSeal(id, data)
 	if err != nil {

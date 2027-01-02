@@ -26,7 +26,8 @@ func TestPGReconnectMergeGuardedUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open pg: %v", err)
 	}
-	defer func() { _ = db.Close() }()
+	// Cleanup, not defer: later helper cleanups run first (LIFO).
+	t.Cleanup(func() { _ = db.Close() })
 	if err := EnsureCoreSchema(db); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
