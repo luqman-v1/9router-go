@@ -354,11 +354,16 @@ func (p *codexProxy) runExchange(ctx context.Context, code string, sess *codexSe
 	return exchange(ctx, code, sess)
 }
 
+func validLoopbackPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == s
+}
+
 func (p *codexProxy) redirectToDashboard(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	appPort := p.appPort
 	p.mu.Unlock()
-	if appPort == "" {
+	if !validLoopbackPort(appPort) {
 		http.Error(w, "codex login was not started by this dashboard", http.StatusBadRequest)
 		return
 	}
@@ -393,6 +398,10 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 	appPort := q.Get("app_port")
 	if appPort == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing app_port")
+		return
+	}
+	if !validLoopbackPort(appPort) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid app_port")
 		return
 	}
 	state := q.Get("state")
