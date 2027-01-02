@@ -274,9 +274,9 @@ func TestBlockPreservesExistingMaxConcurrency(t *testing.T) {
 	}
 
 	var (
-		wg          sync.WaitGroup
-		activeCount atomic.Int32
-		maxActive   atomic.Int32
+		wg           sync.WaitGroup
+		activeCount  atomic.Int32
+		maxActive    atomic.Int32
 		grantedEarly atomic.Int32
 	)
 	activeCount.Store(1)
