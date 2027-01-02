@@ -132,3 +132,38 @@ func TestStreamChatToResponses_RecordsUsageInContext(t *testing.T) {
 		t.Errorf("CachedTokens = %d, want 1200", usage.GetCachedTokens())
 	}
 }
+
+func TestCaptureUsageFromSSEChunk_OversizedResponsesFrame(t *testing.T) {
+	ctx := translator.WithUsageCapture(context.Background())
+
+	padding := strings.Repeat("a", maxUsageFrame+1024)
+	chunk := []byte(`event: response.completed` + "\n" +
+		`data: {"type":"response.completed","response":{"id":"resp_big","encrypted_content":"` + padding + `","usage":{"input_tokens":648598,"output_tokens":342,"total_tokens":648940,"input_tokens_details":{"cached_tokens":614400},"output_tokens_details":{"reasoning_tokens":128}}}}` + "\n\n")
+
+	var acc sseUsageAccumulator
+	for i := 0; i < len(chunk); i += 32768 {
+		end := i + 32768
+		if end > len(chunk) {
+			end = len(chunk)
+		}
+		acc.Feed(ctx, chunk[i:end])
+	}
+	acc.Flush(ctx)
+
+	usage := translator.GetAndClearUsage(ctx)
+	if usage == nil {
+		t.Fatal("expected usage from oversized response.completed frame, got nil")
+	}
+	if usage.PromptTokens != 648598 {
+		t.Errorf("PromptTokens = %d, want 648598", usage.PromptTokens)
+	}
+	if usage.CompletionTokens != 342 {
+		t.Errorf("CompletionTokens = %d, want 342", usage.CompletionTokens)
+	}
+	if usage.GetCachedTokens() != 614400 {
+		t.Errorf("CachedTokens = %d, want 614400", usage.GetCachedTokens())
+	}
+	if usage.ReasoningTokens() != 128 {
+		t.Errorf("ReasoningTokens = %d, want 128", usage.ReasoningTokens())
+	}
+}
