@@ -191,7 +191,8 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		return execSSEStream(w, peeked, req)
 	}
 
-	defer func() { _ = resp.Body.Close() }()
+	firstBody := resp.Body
+	defer func() { _ = firstBody.Close() }()
 
 	// The 200-body refusal check runs HERE, not in the switch above: that switch
 	// only sees a status, and this refusal carries a 200. Reading the body is the
@@ -209,8 +210,9 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 	if refusal, ok := freePiOwnershipRefusalInBody(body); ok {
 		retried, retryErr := freePiOwnershipRecovery(ctx, client, req, state, refusal)
 		if retried != nil {
+			retryBody := retried.Body
+			defer func() { _ = retryBody.Close() }()
 			resp = retried
-			defer func() { _ = resp.Body.Close() }()
 			body, err = io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 			if err != nil {
 				return fmt.Errorf("read upstream response: %w", err)
