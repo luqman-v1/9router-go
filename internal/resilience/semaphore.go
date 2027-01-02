@@ -75,6 +75,17 @@ func gateFor(key string, maxConcurrency int) *gate {
 	return g
 }
 
+func gateForBlock(key string) *gate {
+	semMu.Lock()
+	defer semMu.Unlock()
+	if g, ok := semGates[key]; ok {
+		return g
+	}
+	g := &gate{maxConcurrency: defaultMaxConcurrency}
+	semGates[key] = g
+	return g
+}
+
 func cleanupGate(key string, g *gate) {
 	g.mu.Lock()
 	idle := g.running == 0 && len(g.queue) == 0 &&
@@ -204,7 +215,7 @@ func Block(key string, duration time.Duration) {
 	if duration <= 0 {
 		return
 	}
-	g := gateFor(key, defaultMaxConcurrency)
+	g := gateForBlock(key)
 	until := time.Now().Add(duration)
 	g.mu.Lock()
 	if g.blockedUntil.Before(until) {

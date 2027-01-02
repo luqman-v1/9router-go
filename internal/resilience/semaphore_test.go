@@ -264,3 +264,95 @@ func TestSemaphoreStatsReportsBlock(t *testing.T) {
 		t.Error("SemaphoreStats() is missing the blocked gate")
 	}
 }
+
+func TestBlockPreservesExistingMaxConcurrency(t *testing.T) {
+	ResetSemaphores()
+	key := "k-block-preserve-max"
+	first, err := Acquire(context.Background(), key, SemaphoreOptions{MaxConcurrency: 1, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatalf("first Acquire: %v", err)
+	}
+
+	var (
+		wg           sync.WaitGroup
+		activeCount  atomic.Int32
+		maxActive    atomic.Int32
+		grantedEarly atomic.Int32
+	)
+	activeCount.Store(1)
+	maxActive.Store(1)
+
+	var firstHeld atomic.Bool
+	firstHeld.Store(true)
+
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rel, err := Acquire(context.Background(), key, SemaphoreOptions{MaxConcurrency: 1, Timeout: 2 * time.Second})
+			if err != nil {
+				t.Errorf("waiter Acquire: %v", err)
+				return
+			}
+			if firstHeld.Load() {
+				grantedEarly.Add(1)
+			}
+			cur := activeCount.Add(1)
+			for {
+				prev := maxActive.Load()
+				if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+			activeCount.Add(-1)
+			rel()
+		}()
+	}
+
+	// Wait until both waiters are queued behind slot 1.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		var queued int
+		for _, s := range SemaphoreStats() {
+			if s.Key == key {
+				queued = s.Queued
+			}
+		}
+		if queued == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	Block(key, 20*time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+
+	if got := grantedEarly.Load(); got != 0 {
+		t.Fatalf("Block woke %d waiter(s) while MaxConcurrency=1 slot was still held", got)
+	}
+	var found bool
+	for _, s := range SemaphoreStats() {
+		if s.Key == key {
+			found = true
+			if s.MaxConcurrency != 1 {
+				t.Fatalf("MaxConcurrency = %d, want 1 after Block", s.MaxConcurrency)
+			}
+			if s.Running != 1 {
+				t.Fatalf("Running = %d, want 1 while slot 1 is held", s.Running)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("gate missing from SemaphoreStats()")
+	}
+
+	firstHeld.Store(false)
+	activeCount.Add(-1)
+	first()
+	wg.Wait()
+
+	if got := maxActive.Load(); got != 1 {
+		t.Fatalf("max concurrent holders = %d, want 1", got)
+	}
+}
