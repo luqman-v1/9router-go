@@ -6,10 +6,28 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"9router/proxy/internal/connlimit"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/models"
 )
+
+// reorderConnRef is the only connection shape the reorder endpoint returns:
+// the swap result needs ids and ranks, never the stored credential blob in
+// Data (GHSA-56m7-5v55-3p4r).
+type reorderConnRef struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Priority *int   `json:"priority,omitempty"`
+}
+
+func reorderRefs(conns []*models.ProviderConnection) []reorderConnRef {
+	return lo.Map(conns, func(c *models.ProviderConnection, _ int) reorderConnRef {
+		return reorderConnRef{ID: c.ID, Provider: c.Provider, Priority: c.Priority}
+	})
+}
 
 func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
@@ -68,7 +86,7 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": reorderRefs(conns)})
 		return
 	}
 
@@ -103,7 +121,7 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": reorderRefs(conns)})
 }
 
 func mergeMapField(target map[string]any, key string, source map[string]any) {
