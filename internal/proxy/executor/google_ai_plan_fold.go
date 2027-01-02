@@ -758,7 +758,7 @@ func ForwardGoogleAiPlan(w http.ResponseWriter, req *Request) error {
 	if req.IsStream {
 		return gaipStreamGemini(w, resp.Body, req, strings.TrimPrefix(model, "models/"))
 	}
-	return gaipNonStreamGemini(req.Ctx, w, resp.Body, strings.TrimPrefix(model, "models/"))
+	return gaipNonStreamGemini(w, resp.Body, req, strings.TrimPrefix(model, "models/"))
 }
 
 func gaipDoWithPermissionRetry(
@@ -825,7 +825,7 @@ func gaipStreamGemini(w http.ResponseWriter, body io.Reader, req *Request, model
 			break
 		}
 	}
-	return geminiStream(w, io.MultiReader(bytes.NewReader(head), source.reader), req.Ctx, req)
+	return geminiStream(w, io.MultiReader(bytes.NewReader(head), source.reader), req.Ctx, req, model)
 }
 
 // gaipSourceError maps a pipe error onto the upstream error the fallback
@@ -840,7 +840,7 @@ func gaipSourceError(source *gaipFoldSource, pipeErr error) error {
 	return fmt.Errorf("ForwardGoogleAiPlan: %w", pipeErr)
 }
 
-func gaipNonStreamGemini(ctx context.Context, w http.ResponseWriter, body io.Reader, model string) error {
+func gaipNonStreamGemini(w http.ResponseWriter, body io.Reader, req *Request, model string) error {
 	fold := newGaipFold(model)
 	reader := newGaipSSEReader(io.LimitReader(body, constants.MaxUpstreamBodyBytes))
 	for {
@@ -861,5 +861,5 @@ func gaipNonStreamGemini(ctx context.Context, w http.ResponseWriter, body io.Rea
 	if err != nil {
 		return fmt.Errorf("google-ai-plan: marshal response: %w", err)
 	}
-	return geminiNonStream(ctx, w, bytes.NewReader(raw))
+	return geminiNonStreamWithRequest(req.Ctx, w, bytes.NewReader(raw), req, model)
 }

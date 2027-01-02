@@ -399,7 +399,7 @@ func TestHandleGeminiStream_ResponsesClient(t *testing.T) {
 	ctx := translator.WithResponsesBridge(translator.WithClientFormat(context.Background(), translator.ClientFormatResponses))
 	metrics := &streamMetrics{}
 
-	if err := (&ChatHandler{}).handleGeminiStream(ctx, rec, strings.NewReader(upstream), false, metrics, time.Now().Add(-30*time.Second)); err != nil {
+	if err := (&ChatHandler{}).handleGeminiStream(ctx, rec, strings.NewReader(upstream), "", false, metrics, time.Now().Add(-30*time.Second)); err != nil {
 		t.Fatalf("handleGeminiStream: %v", err)
 	}
 
